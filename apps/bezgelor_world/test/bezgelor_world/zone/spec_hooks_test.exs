@@ -11,6 +11,7 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
   alias BezgelorData.Abilities
   alias BezgelorDb.ActionSets
   alias BezgelorProtocol.AbilityPackets
+  alias BezgelorProtocol.Handler.CastSpellHandler
   alias BezgelorProtocol.Packets.World.{ClientCommitAmpSpec, ClientNonSpellActionSetChanges}
   alias BezgelorProtocol.Packets.World.{ClientRequestActionSetChanges, ClientRespecAmps}
   alias BezgelorWorld.Ability.{Loadout, Persistence, Wallet}
@@ -45,7 +46,7 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
     {:ok, zone: {world_id, 1}, pid: pid}
   end
 
-  # A fake connection reporting every packet sent to it as {:sent, opcode, data}.
+  # A fake connection reporting packets and ability-slot updates in arrival order.
   defp connection do
     test = self()
 
@@ -53,6 +54,11 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
       loop = fn loop ->
         receive do
           {:"$gen_cast", {:send_packet, opcode, data}} -> send(test, {:sent, opcode, data})
+
+          {:ability_slots_changed, _entry_ref, slots, packets} ->
+            if slots, do: send(test, {:sent, :ability_slots_changed, slots})
+            for {opcode, data} <- packets, do: send(test, {:sent, opcode, data})
+
           _ -> :ok
         end
 
@@ -276,19 +282,23 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
       save_set_with_tremor()
       enter(zone, 25)
       settle(pid)
-      refute @tremor_base in info(pid).spells.abilities
+      known = info(pid).spells.abilities
+      refute @tremor_base in known
+
+      # Leave only the last learned slot available to exercise the reserved-slot boundary.
+      slot = AbilityPackets.mount_slot_base() - 1
+      slots_before = known ++ Enum.take(200_000..200_255, slot - length(known))
+      :sys.replace_state(pid, &put_in(&1.player_info[@guid].spells.abilities, slots_before))
+      granted_slots = slots_before ++ [@tremor_base]
+      empty_slots = slots_before ++ [{:vacant, @tremor_base}]
       _ = sent()
 
       Instance.spec_request(zone, @guid, {:set_spec, 1})
       settle(pid)
       info = info(pid)
-      assert @tremor_base in info.spells.abilities
-      slot = Enum.find_index(info.spells.abilities, &(&1 == @tremor_base))
+      assert info.spells.abilities == granted_slots
 
-      assert BezgelorProtocol.Handler.CastSpellHandler.ability_at(
-               %{abilities: info.spells.abilities},
-               slot
-             ) == @tremor_base
+      assert CastSpellHandler.ability_at(%{abilities: info.spells.abilities}, slot) == @tremor_base
 
       added = sent()
       assert :server_item_add in opcodes(added)
@@ -299,19 +309,10 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
       Instance.spec_request(zone, @guid, {:set_spec, 0})
       settle(pid)
       info = info(pid)
-      refute @tremor_base in BezgelorProtocol.AbilityPackets.present(info.spells.abilities)
-      assert Enum.at(info.spells.abilities, slot) == nil
-
-      assert info.spells.abilities ==
-               BezgelorProtocol.AbilityPackets.drop_abilities(info.spells.abilities, [
-                 @tremor_base
-               ])
+      assert info.spells.abilities == empty_slots
 
       # the client's Ability slot is empty now: a press from it is ignored
-      assert BezgelorProtocol.Handler.CastSpellHandler.ability_at(
-               %{abilities: info.spells.abilities},
-               slot
-             ) == nil
+      assert CastSpellHandler.ability_at(%{abilities: info.spells.abilities}, slot) == nil
 
       # The client keeps ability items apart from its other items: ServerItemDelete would leave
       # the item in its Ability slot and the client would go on casting from that slot, which
@@ -320,26 +321,74 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
       removed = sent()
       refute :server_item_delete in opcodes(removed)
       assert [data] = for({:server_ability_remove, data} <- removed, do: data)
-      assert ability_remove_fields(data) == {4, slot}
+      assert ability_location_fields(BezgelorProtocol.PacketReader.new(data)) == {4, slot}
       # ServerAbilityBook only adds entries: the ability is unlearned in every set (index 4), or
       # the builder would go on offering it and a set saved with it would be refused.
       assert {@tremor_base, 0, 4, false} in for({:server_spell_update, d} <- removed, do: spell_update_fields(d))
       assert :server_ability_book in opcodes(removed)
       assert :server_action_set in opcodes(removed)
 
-      # back to the set with the AMP: the ability returns in a new slot after the empty one
-      clear_switch_cooldown(pid)
+      # Switching repeatedly fills the same hole without moving any other spell's slot.
+      for _ <- 1..3 do
+        clear_switch_cooldown(pid)
+        Instance.spec_request(zone, @guid, {:set_spec, 1})
+        settle(pid)
+        regranted_slots = info(pid).spells.abilities
+
+        assert CastSpellHandler.ability_at(%{abilities: regranted_slots}, slot) == @tremor_base
+
+        assert regranted_slots == granted_slots
+        assert_tremor_added(sent(), granted_slots, slot)
+
+        clear_switch_cooldown(pid)
+        Instance.spec_request(zone, @guid, {:set_spec, 0})
+        settle(pid)
+        assert info(pid).spells.abilities == empty_slots
+        assert {:ability_slots_changed, empty_slots} in sent()
+      end
+    end
+
+    test "switching directly to a different AMP ability leaves casts from the retired slot invalid",
+         %{zone: zone, pid: pid} do
+      power_link = AbilityPackets.spell4_base(53_599)
+      assert is_integer(power_link)
+      character = %{id: @id, name: "Spec", race: 1, sex: 0, class: 1, level: 25, faction_id: 167}
+      spec = Persistence.load(character)
+      spec = put_in(spec.sets[0], %{Loadout.set(spec, 0) | amps: [@tremor_amp]})
+      spec = put_in(spec.sets[1], %{Loadout.set(spec, 1) | amps: [98]})
+      :ok = Persistence.save(@id, spec)
+
+      enter(zone, 25)
+      settle(pid)
+      slots = info(pid).spells.abilities
+      old_slot = Enum.find_index(slots, &(&1 == @tremor_base))
+      assert is_integer(old_slot)
+      refute power_link in slots
+      _ = sent()
+
       Instance.spec_request(zone, @guid, {:set_spec, 1})
       settle(pid)
-      info = info(pid)
-      assert @tremor_base in info.spells.abilities
-      new_slot = Enum.find_index(info.spells.abilities, &(&1 == @tremor_base))
-      assert new_slot == length(info.spells.abilities) - 1
+      swapped = info(pid).spells.abilities
+      power_link_slot = length(slots)
+      assert swapped == List.replace_at(slots, old_slot, {:vacant, @tremor_base}) ++ [power_link]
+      assert CastSpellHandler.ability_at(%{abilities: swapped}, old_slot) == nil
+      assert CastSpellHandler.ability_at(%{abilities: swapped}, power_link_slot) == power_link
 
-      assert BezgelorProtocol.Handler.CastSpellHandler.ability_at(
-               %{abilities: info.spells.abilities},
-               new_slot
-             ) == @tremor_base
+      packets = sent()
+
+      assert [server_ability_remove: removed, server_item_add: added] =
+               Enum.filter(packets, fn {opcode, _} -> opcode in [:server_ability_remove, :server_item_add] end)
+
+      assert ability_location_fields(BezgelorProtocol.PacketReader.new(removed)) == {4, old_slot}
+      assert ability_item_fields(added) == {power_link, {4, power_link_slot}}
+
+      clear_switch_cooldown(pid)
+      Instance.spec_request(zone, @guid, {:set_spec, 0})
+      settle(pid)
+      restored = info(pid).spells.abilities
+      assert restored == slots ++ [{:vacant, power_link}]
+      assert CastSpellHandler.ability_at(%{abilities: restored}, old_slot) == @tremor_base
+      assert CastSpellHandler.ability_at(%{abilities: restored}, power_link_slot) == nil
     end
 
     test "the builder keeps the ability listed, locked, while the active set's AMPs do not unlock it",
@@ -865,9 +914,23 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
     for {^base, spec, tier} <- entries, do: {spec, tier}
   end
 
-  # ServerAbilityRemove: Location 9 bits, then BagIndex 32 bits (LSB first).
-  defp ability_remove_fields(data) do
-    reader = BezgelorProtocol.PacketReader.new(data)
+  defp assert_tremor_added(packets, slots, slot) do
+    assert [{:ability_slots_changed, ^slots}, {:server_item_add, payload}] =
+             Enum.filter(packets, fn {kind, _} -> kind in [:ability_slots_changed, :server_item_add] end)
+
+    assert ability_item_fields(payload) == {@tremor_base, {4, slot}}
+  end
+
+  defp ability_item_fields(payload) do
+    reader = BezgelorProtocol.PacketReader.new(payload)
+    {:ok, _guid, reader} = BezgelorProtocol.PacketReader.read_uint64(reader)
+    {:ok, _unused, reader} = BezgelorProtocol.PacketReader.read_uint64(reader)
+    {:ok, base, reader} = BezgelorProtocol.PacketReader.read_bits(reader, 18)
+    {base, ability_location_fields(reader)}
+  end
+
+  # Ability items and ServerAbilityRemove both encode Location 9 bits, then BagIndex 32 bits.
+  defp ability_location_fields(reader) do
     {:ok, location, reader} = BezgelorProtocol.PacketReader.read_bits(reader, 9)
     {:ok, index, _reader} = BezgelorProtocol.PacketReader.read_bits(reader, 32)
     {location, index}

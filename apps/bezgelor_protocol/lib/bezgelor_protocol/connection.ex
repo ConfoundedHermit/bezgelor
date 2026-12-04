@@ -345,21 +345,18 @@ defmodule BezgelorProtocol.Connection do
     {:noreply, state}
   end
 
-  # Abilities granted in play (level up): their Ability bag indexes follow the
-  # ones sent at entry (see AbilityPackets.level_up_packets/2).
-  def handle_info({:abilities_added, spell4_base_ids}, state) do
-    {:noreply, update_in(state.session_data[:abilities], &((&1 || []) ++ spell4_base_ids))}
+  # A portal can rebuild the ability inventory before the outgoing zone's
+  # messages reach this mailbox. Discard both its slots and its packets.
+  def handle_info(
+        {:ability_slots_changed, ref, slots, packets},
+        %{session_data: %{map_entry_ref: ref}} = state
+      )
+      when is_reference(ref) do
+    state = if is_nil(slots), do: state, else: put_in(state.session_data[:abilities], slots)
+    {:noreply, Enum.reduce(packets, state, fn {opcode, payload}, acc -> deliver(acc, opcode, payload) end)}
   end
 
-  # Abilities taken away in play (an AMP removed): their Ability slots stay, empty, so the
-  # bag indexes of the others do not move; a cast from such a slot is ignored.
-  def handle_info({:abilities_removed, spell4_base_ids}, state) do
-    {:noreply,
-     update_in(
-       state.session_data[:abilities],
-       &BezgelorProtocol.AbilityPackets.drop_abilities(&1 || [], spell4_base_ids)
-     )}
-  end
+  def handle_info({:ability_slots_changed, _ref, _slots, _packets}, state), do: {:noreply, state}
 
   # The player levelled up in play (the zone's experience): the session's character, loaded at
   # world entry, takes the new level, which the instance portals check
@@ -522,6 +519,13 @@ defmodule BezgelorProtocol.Connection do
   @spec send_packet(pid(), atom(), binary()) :: :ok
   def send_packet(pid, opcode, payload) do
     GenServer.cast(pid, {:send_packet, opcode, payload})
+  end
+
+  @doc "Publish ability slots and their packets together for one map entry."
+  @spec update_ability_slots(pid(), reference() | nil, list() | nil, [{atom(), binary()}]) :: :ok
+  def update_ability_slots(pid, ref, slots, packets) do
+    send(pid, {:ability_slots_changed, ref, slots, packets})
+    :ok
   end
 
   @impl GenServer
@@ -1189,6 +1193,8 @@ defmodule BezgelorProtocol.Connection do
         :world_id,
         :instance_id,
         :zone_key,
+        :map_entry_ref,
+        :entered_map_entry_ref,
         :visible_creatures,
         :hidden_creatures,
         :last_view_sync,
@@ -1204,7 +1210,9 @@ defmodule BezgelorProtocol.Connection do
 
   defp abandon_ability_entry(%{session_data: %{ability_entry: _} = session} = state) do
     # A queued ClientEnteredWorld must not be able to join the old map after another owner edits it.
-    session = Map.drop(session, [:character, :character_id, :character_name, :spawn_location])
+    session =
+      Map.drop(session, [:character, :character_id, :character_name, :spawn_location, :map_entry_ref])
+
     finish_ability_entry(%{state | session_data: session})
   end
 

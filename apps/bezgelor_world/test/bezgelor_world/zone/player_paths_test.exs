@@ -286,21 +286,20 @@ defmodule BezgelorWorld.Zone.PlayerPathsTest do
   end
 
   describe "path XP and levels" do
-    test "XP up to a level with an ability adds it to the spell book" do
+    test "XP up to a level with an ability fills an empty spell-book slot" do
       # Soldier level 3 (120 XP); level 4 (270) grants "Back into the Fray" (69661).
       MemoryStore.save_entry(@character_id, %{path: 0, unlocked: true, total_xp: 120, level_rewarded: 3})
-      info = info()
+      info = put_in(info(), [:spells, :abilities], [18_309, nil, 18_585])
 
       {info, out} = PlayerPaths.add_xp(info, 150)
-      oracle!(out)
-
-      assert total_xp(payloads(out, :server_path_update_xp)) == 270
-      assert :server_item_add in opcodes(out)
-      assert :server_spell_update in opcodes(out)
-
       base = BezgelorProtocol.AbilityPackets.spell4_base(69661)
-      assert info.spells.abilities == [base]
-      assert_received {:abilities_added, [^base]}
+
+      {updates, out} = Enum.split_with(out, &match?({:ability_slots, _, _}, &1))
+      assert [{:ability_slots, [18_309, ^base, 18_585], grants}] = updates
+      assert [{:server_item_add, _}, {:server_spell_update, _}] = grants
+      oracle!(out ++ Enum.map(grants, fn {opcode, data} -> {:player, opcode, data} end))
+      assert total_xp(payloads(out, :server_path_update_xp)) == 270
+      assert info.spells.abilities == [18_309, base, 18_585]
       assert info.path.entries[0].level_rewarded == 4
       assert MemoryStore.dump(@character_id).entries[0].total_xp == 270
     end
