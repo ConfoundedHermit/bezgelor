@@ -48,7 +48,7 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
 
   alias BezgelorWorld.Zone.PlayerQuests
 
-  alias BezgelorProtocol.PacketWriter
+  alias BezgelorProtocol.{Connection, PacketWriter}
   alias BezgelorCore.Entity
   alias BezgelorWorld.Progress
   alias BezgelorWorld.TriggerManager
@@ -62,11 +62,16 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
   def handle(_payload, state) do
     character = state.session_data[:character]
 
-    if is_nil(character) do
-      Logger.warning("ClientEnteredWorld received without character selected")
-      {:error, :no_character_selected}
-    else
-      spawn_player(character, state)
+    cond do
+      is_nil(character) ->
+        Logger.warning("ClientEnteredWorld received without character selected")
+        {:error, :no_character_selected}
+
+      Connection.ability_entry_expired?(state) ->
+        {:error, :ability_entry_expired}
+
+      true ->
+        spawn_player(character, state)
     end
   end
 
@@ -198,6 +203,7 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
     # `:arriving`: the client has only just loaded (BezgelorWorld.Zone.Arrival).
     character = Map.merge(character, %{login: login?, arriving: true})
     enter_zone(zone_key, entity, character, carried_cooldowns(state))
+    state = Connection.finish_ability_entry(state)
 
     # The movement mode the client reported (it does so once, with its combat
     # options): the new zone needs it for Sprint mode (Zone.Mobility).

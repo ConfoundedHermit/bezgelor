@@ -2,6 +2,7 @@ defmodule BezgelorProtocol.Connection do
   @compile {:no_warn_undefined,
             [
               BezgelorWorld.WorldManager,
+              BezgelorWorld.Ability.EntryGuard,
               BezgelorWorld.VisibilityBroadcaster,
               BezgelorWorld.Progress,
               BezgelorWorld.Social.Presence,
@@ -56,6 +57,7 @@ defmodule BezgelorProtocol.Connection do
   @connection_type_auth 3
   # What the client accepts of a message that has no entry in its size table (most have none)
   @client_default_message_limit 131_070
+  @ability_entry_timeout_ms :timer.minutes(3)
 
   defstruct [
     :socket,
@@ -187,6 +189,16 @@ defmodule BezgelorProtocol.Connection do
 
     {:stop, :normal, disconnect_reason(%{state | state: :disconnected}, :tcp_error)}
   end
+
+  def handle_info(
+        {:timeout, timer, :ability_entry},
+        %{session_data: %{ability_entry: %{timer: timer}}} = state
+      ) do
+    state = abandon_ability_entry(state)
+    {:stop, :normal, disconnect_reason(%{state | state: :disconnected}, :ability_entry_timeout)}
+  end
+
+  def handle_info({:timeout, _timer, :ability_entry}, state), do: {:noreply, state}
 
   # Handle packets sent as structs (from handlers)
   def handle_info({:send_packet, packet}, state) when is_struct(packet) do
@@ -1024,6 +1036,45 @@ defmodule BezgelorProtocol.Connection do
     :ok
   end
 
+  @doc "Reserve a character's build until the connection admits it or the loading timer expires."
+  @spec start_ability_entry(map(), non_neg_integer()) ::
+          {:ok, map()} | {:error, :busy | :ability_entry_expired}
+  def start_ability_entry(state, character_id) do
+    cond do
+      ability_entry_expired?(state) ->
+        {:error, :ability_entry_expired}
+
+      match?(%{character_id: ^character_id}, state.session_data[:ability_entry]) ->
+        # A repeated selection must not extend the original deadline.
+        {:ok, state}
+
+      true ->
+        with :ok <- BezgelorWorld.Ability.EntryGuard.claim(character_id) do
+          state = abandon_ability_entry(state)
+          timer = :erlang.start_timer(@ability_entry_timeout_ms, self(), :ability_entry)
+          {:ok, put_in(state.session_data[:ability_entry], %{character_id: character_id, timer: timer})}
+        end
+    end
+  end
+
+  @doc "A pending initial entry has run out of loading time, even if its timer message is still queued."
+  @spec ability_entry_expired?(map()) :: boolean()
+  def ability_entry_expired?(%{session_data: %{ability_entry: %{timer: timer}}}),
+    do: Process.read_timer(timer) in [false, 0]
+
+  def ability_entry_expired?(_state), do: false
+
+  @doc "Cancel the pending timer and release the claim after admitting the character to its zone."
+  @spec finish_ability_entry(map()) :: map()
+  def finish_ability_entry(%{session_data: %{ability_entry: entry} = session} = state) do
+    state = %{state | session_data: Map.delete(session, :ability_entry)}
+    Process.cancel_timer(entry.timer)
+    BezgelorWorld.Ability.EntryGuard.release(entry.character_id)
+    state
+  end
+
+  def finish_ability_entry(state), do: state
+
   @doc """
   Take the connection's player out of the world: on logout back to character
   select (the connection stays open) and on disconnect.
@@ -1076,6 +1127,8 @@ defmodule BezgelorProtocol.Connection do
 
     BezgelorProtocol.CreatureView.clear(state.session_data)
 
+    state = abandon_ability_entry(state)
+
     update_in(
       state.session_data,
       &Map.drop(&1, [
@@ -1095,6 +1148,14 @@ defmodule BezgelorProtocol.Connection do
   end
 
   def leave_world(state, _reason), do: state
+
+  defp abandon_ability_entry(%{session_data: %{ability_entry: _} = session} = state) do
+    # A queued ClientEnteredWorld must not be able to join the old map after another owner edits it.
+    session = Map.drop(session, [:character, :character_id, :character_name, :spawn_location])
+    finish_ability_entry(%{state | session_data: session})
+  end
+
+  defp abandon_ability_entry(state), do: state
 
   # Why the connection ends, for the event stream's session.logout / session.disconnected.
   defp disconnect_reason(state, reason) do

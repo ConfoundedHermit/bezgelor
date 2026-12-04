@@ -617,11 +617,14 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   def admin(state, guid, action) do
     with %{spec: spec} = info <- state.player_info[guid],
          %Entity{} = entity <- state.entities[guid],
-         {:ok, new, []} <- save_spec(state, guid, info, admin_change(spec, action)) do
+         :ok <- admin_storage_available(info),
+         character = character_at(state, guid, info),
+         {:ok, saved} <- persist_admin_change(character, action) do
       level = entity.level || 1
+      new = live_admin_build(character, spec, saved, action)
       state = put_spec(state, guid, info, new)
       info = state.player_info[guid]
-      send_all(info, refresh_packets(info.character, new, level))
+      send_all(info, refresh_packets(character, info.spells.abilities, new, level))
       send_charges(state, guid)
       Logger.info("[Ability] admin change #{inspect(action)} on #{name(info)}", character_id: info.character.id)
       telemetry(:admin, %{}, state)
@@ -632,38 +635,99 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     end
   end
 
-  @doc "The state after an administrator's change (offline characters use this directly)."
-  @spec admin_change(BezgelorDb.ActionSets.state(), term()) :: BezgelorDb.ActionSets.state()
-  def admin_change(spec, {:reset, what}), do: Loadout.reset(spec, what)
+  @doc "Apply an administrator's change to an offline character's saved build."
+  @spec admin_offline(map(), term()) :: :ok | {:error, atom()}
+  def admin_offline(character, action) do
+    with {:ok, _saved} <- persist_admin_change(character, action), do: :ok
+  end
 
-  def admin_change(spec, {:unlock_spec, index}) do
+  # As for player edits, a session that loaded fallback defaults is read-only.
+  defp admin_storage_available(%{spells: %{spec_available?: false}}),
+    do: {:error, :storage_unavailable}
+
+  defp admin_storage_available(_info), do: :ok
+
+  defp live_admin_build(character, _live, saved, {:reset, :sets}),
+    do: AbilityPackets.with_defaults(saved, character)
+
+  # A Path switch adds to the session's book without removing the old Path's spells.
+  # Apply the edit to those live bars rather than pruning them as if the player relogged.
+  defp live_admin_build(character, live, saved, action) do
+    build = drop_lost(character, live, admin_change(live, action))
+    %{saved | sets: build.sets}
+  end
+
+  defp persist_admin_change(character, {:reset, :sets}) do
+    with {:ok, saved} <- Persistence.fetch_saved(character),
+         :ok <- Persistence.reset_sets(character.id) do
+      {:ok, Loadout.reset(saved, :sets)}
+    end
+  end
+
+  defp persist_admin_change(character, action) do
+    with {:ok, saved} <- Persistence.fetch_saved(character),
+         proposed = admin_change(saved, action),
+         :ok <- check_admin_budget(saved, proposed, character.level) do
+      new = drop_lost(character, saved, proposed)
+      changed_sets = Map.reject(new.sets, fn {index, set} -> saved.sets[index] == set end)
+
+      with :ok <- Persistence.save_partial(character.id, %{new | sets: changed_sets}),
+           do: {:ok, new}
+    end
+  end
+
+  defp check_admin_budget(old, new, level) do
+    power_reduced? = new.bonus_power < old.bonus_power
+    tiers_reduced? = new.bonus_tier_points < old.bonus_tier_points
+
+    if Enum.any?(Map.keys(new.sets), fn index ->
+         (power_reduced? and Loadout.available_power(new, index, level) < 0) or
+           (tiers_reduced? and Loadout.available_tier_points(new, index, level) < 0)
+       end) do
+      {:error, :ability_budget_exceeded}
+    else
+      :ok
+    end
+  end
+
+  defp admin_change(spec, {:reset, what}), do: Loadout.reset(spec, what)
+
+  defp admin_change(spec, {:unlock_spec, index}) do
     case Loadout.unlock_spec(spec, index) do
       {:ok, new} -> new
       :unchanged -> spec
     end
   end
 
-  def admin_change(spec, {:lock_spec, index}) when index in 1..3,
-    do: %{spec | unlocked_specs: List.delete(spec.unlocked_specs, index), active: if(spec.active == index, do: 0, else: spec.active)}
+  defp admin_change(spec, {:lock_spec, index}) when index in 1..3,
+    do: %{
+      spec
+      | unlocked_specs: List.delete(spec.unlocked_specs, index),
+        active: if(spec.active == index, do: 0, else: spec.active)
+    }
 
-  def admin_change(spec, {:bonus, power, points}) when is_integer(power) and power >= 0 and is_integer(points) and points >= 0,
-    do: %{spec | bonus_power: power, bonus_tier_points: points}
+  defp admin_change(spec, {:bonus, power, points})
+       when is_integer(power) and power >= 0 and is_integer(points) and points >= 0,
+       do: %{spec | bonus_power: power, bonus_tier_points: points}
 
-  def admin_change(spec, {:bonus_power, n}) when is_integer(n) and n >= 0, do: %{spec | bonus_power: n}
-  def admin_change(spec, {:bonus_tier_points, n}) when is_integer(n) and n >= 0, do: %{spec | bonus_tier_points: n}
+  defp admin_change(spec, {:bonus_power, n}) when is_integer(n) and n >= 0,
+    do: %{spec | bonus_power: n}
 
-  def admin_change(spec, {:unlock_amp, id}) do
+  defp admin_change(spec, {:bonus_tier_points, n}) when is_integer(n) and n >= 0,
+    do: %{spec | bonus_tier_points: n}
+
+  defp admin_change(spec, {:unlock_amp, id}) do
     case Loadout.unlock_amp(spec, id) do
       {:ok, new} -> new
       :unchanged -> spec
     end
   end
 
-  def admin_change(spec, _other), do: spec
+  defp admin_change(spec, _other), do: spec
 
   # Everything the client shows of a state, re-sent (an administrator's change).
-  defp refresh_packets(character, spec, level) do
-    known = AbilityPackets.abilities(character, Loadout.amps(spec))
+  defp refresh_packets(character, slots, spec, level) do
+    known = AbilityPackets.present(slots)
 
     for(index <- 0..(Abilities.max_specs() - 1), do: AbilityPackets.action_set_packet(spec, index, level)) ++
       for(index <- 0..(Abilities.max_specs() - 1), do: AbilityPackets.amp_list_packet(spec, index)) ++

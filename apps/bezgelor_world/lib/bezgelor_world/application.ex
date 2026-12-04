@@ -53,6 +53,7 @@ defmodule BezgelorWorld.Application do
       # zones' first ticks are recorded.
       BezgelorWorld.Telemetry,
       BezgelorWorld.WorldManager,
+      BezgelorWorld.Ability.EntryGuard,
       # Registry for zone instance processes
       {Registry, keys: :unique, name: BezgelorWorld.ZoneRegistry},
       # One supervisor per running world (Zone.WorldSupervisor), by world id
