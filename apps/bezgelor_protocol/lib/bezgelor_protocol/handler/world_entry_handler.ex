@@ -5,9 +5,9 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
   teleport) and the player joins it (NexusForever `Player.OnEnteredWorld`).
 
   This is the one world-entry path, and it is idempotent: it runs at login, after
-  every teleport (within a world, across worlds, into and out of instances) and
-  if the client sends ClientEnteredWorld twice. Each step either replaces what a
-  previous entry registered or is a no-op when already done:
+  every teleport that rebuilds the map (within a world, across worlds, into and
+  out of instances). A duplicate ClientEnteredWorld for a map already joined is
+  ignored:
 
   1. Leave any zone instance this connection is still in (`:zone_key`), unless
      it is the one being entered (the zone then replaces the registration).
@@ -61,6 +61,7 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
   @impl true
   def handle(_payload, state) do
     character = state.session_data[:character]
+    map_entry_ref = state.session_data[:map_entry_ref]
 
     cond do
       is_nil(character) ->
@@ -69,6 +70,9 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
 
       Connection.ability_entry_expired?(state) ->
         {:error, :ability_entry_expired}
+
+      is_reference(map_entry_ref) and map_entry_ref == state.session_data[:entered_map_entry_ref] ->
+        {:reply_multi_world_encrypted, [], state}
 
       true ->
         spawn_player(character, state)
@@ -202,7 +206,14 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
 
     # `:arriving`: the client has only just loaded (BezgelorWorld.Zone.Arrival).
     character = Map.merge(character, %{login: login?, arriving: true})
-    enter_zone(zone_key, entity, character, carried_cooldowns(state))
+    map_entry_ref = session[:map_entry_ref]
+
+    state =
+      case enter_zone(zone_key, entity, character, carried_cooldowns(state), map_entry_ref) do
+        :ok -> put_in(state.session_data[:entered_map_entry_ref], map_entry_ref)
+        {:error, _} -> state
+      end
+
     state = Connection.finish_ability_entry(state)
 
     # The movement mode the client reported (it does so once, with its combat
@@ -256,7 +267,7 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
   end
 
   # The connection is still in another zone instance: leave it. Same instance:
-  # the zone replaces the registration itself (Zone.Instance enter/5).
+  # the zone replaces the registration itself (Zone.Instance enter/6).
   defp leave_other_zone(nil, _zone_key, _guid), do: :ok
   defp leave_other_zone(zone_key, zone_key, _guid), do: :ok
 
@@ -276,7 +287,7 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
         do: {id, deadline - now}
   end
 
-  defp enter_zone({world_id, instance_id} = zone_key, entity, character, cooldowns) do
+  defp enter_zone({world_id, instance_id} = zone_key, entity, character, cooldowns, map_entry_ref) do
     # An instanced world's instance was started by BezgelorWorld.Instances (with
     # its spawns and owner); it starts it again if it stopped meanwhile.
     started =
@@ -286,12 +297,14 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
 
     case started do
       {:ok, _pid} ->
-        ZoneInstance.enter(zone_key, entity, character, self(), cooldowns)
+        ZoneInstance.enter(zone_key, entity, character, self(), cooldowns, map_entry_ref)
 
-      {:error, reason} ->
+      {:error, reason} = error ->
         Logger.error(
           "Could not enter zone instance #{world_id}/#{instance_id}: #{inspect(reason)}"
         )
+
+        error
     end
   end
 

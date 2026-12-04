@@ -76,7 +76,10 @@ defmodule BezgelorWorld.Zone.PlayerPaths do
   alias BezgelorWorld.Inventory
   alias BezgelorWorld.Path.{Missions, Store}
 
-  @type outbound :: [{:player | :all, atom(), binary()}]
+  @type outbound :: [
+          {:player | :all, atom(), binary()}
+          | {:ability_slots, [AbilityPackets.learned_slot()], [{atom(), binary()}]}
+        ]
 
   # GenericError
   @ok 0x00
@@ -718,16 +721,14 @@ defmodule BezgelorWorld.Zone.PlayerPaths do
     new =
       spell4_ids
       |> Enum.map(&AbilityPackets.spell4_base/1)
-      |> Enum.reject(&(is_nil(&1) or &1 in known))
-      |> Enum.uniq()
+      |> Enum.reject(&is_nil/1)
 
     if new == [] or not is_integer(character_id(info)) do
       {info, []}
     else
-      packets = AbilityPackets.added_packets(info.character, length(known), new)
-      if is_pid(Map.get(info, :connection)), do: send(info.connection, {:abilities_added, new})
-      info = if Map.has_key?(info, :spells), do: update_in(info.spells.abilities, &(&1 ++ new)), else: info
-      {info, Enum.map(packets, fn {opcode, data} -> {:player, opcode, data} end)}
+      {slots, added, packets} = AbilityPackets.grant_abilities(info.character, known, new)
+      info = if Map.has_key?(info, :spells), do: put_in(info.spells.abilities, slots), else: info
+      {info, if(added == [], do: [], else: [{:ability_slots, slots, packets}])}
     end
   end
 

@@ -86,6 +86,12 @@ defmodule BezgelorWorld.Zone.CreatureCombatTest do
             Agent.cast(log, &[{opcode, data} | &1])
             send(test, {:sent, opcode, data, :ok})
 
+          {:ability_slots_changed, _ref, _slots, packets} ->
+            Enum.each(packets, fn {opcode, data} ->
+              Agent.cast(log, &[{opcode, data} | &1])
+              send(test, {:sent, opcode, data, :ok})
+            end)
+
           {tag, guid} when tag in [:forget_creature, :remember_creature] ->
             send(test, {tag, guid})
         end

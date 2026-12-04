@@ -85,6 +85,8 @@ defmodule BezgelorProtocol.AbilityPackets do
   # to house", 801 EscapeHouse -> 41323 "Housing Escape".
   @system_formulas [{777, 8568}, {778, 38_408}, {801, 41_323}]
 
+  @type learned_slot :: non_neg_integer() | {:vacant, non_neg_integer()} | nil
+
   @class_spell_fields [
     :spell4IdInnateAbilityActive00,
     :spell4IdInnateAbilityActive01,
@@ -599,32 +601,44 @@ defmodule BezgelorProtocol.AbilityPackets do
   Packets for the abilities a character gains on reaching its current level
   from `old_level` (NexusForever `SpellManager.GrantSpells` on level up, which
   `AddSpell`s each new one: its ability item via `Inventory.SpellCreate`, then
-  ServerSpellUpdate). New ability items take the Ability slots after those
-  sent at entry. Returns the new Spell4Base ids and the encoded packets.
+  ServerSpellUpdate). Returns the new Spell4Base ids and the encoded packets.
   """
-  @spec level_up_packets(map(), pos_integer(), [non_neg_integer()] | nil, non_neg_integer() | nil) ::
+  @spec level_up_packets(map(), pos_integer(), [non_neg_integer()] | nil) ::
           {[non_neg_integer()], [{atom(), binary()}]}
-  def level_up_packets(character, old_level, amp_ids \\ nil, first_index \\ nil) do
+  def level_up_packets(character, old_level, amp_ids \\ nil) do
+    {_slots, added, packets} = grant_level_up_abilities(character, old_level, amp_ids, nil)
+    {added, packets}
+  end
+
+  @doc "Grant a new level's abilities against the player's current Ability slots."
+  def grant_level_up_abilities(character, old_level, amp_ids, slots) do
     before = abilities(%{character | level: old_level}, amp_ids)
     new = abilities(character, amp_ids) -- before
-    {new, added_packets(character, first_index || length(before), new)}
+    grant_abilities(character, slots || before, new)
   end
 
   @doc """
   The character's ability list as the client holds it in play, with a slot per Ability item:
-  a removed ability keeps its slot as `nil`, so the bag indexes of the others do not move
-  (`drop_abilities/2`). `present/1` is the list without those slots.
+  a removed ability keeps its slot reserved until the inventory is rebuilt.
+  Casts carry only the index, so another spell must not take that slot.
   """
-  @spec drop_abilities([non_neg_integer() | nil], [non_neg_integer()]) :: [
-          non_neg_integer() | nil
-        ]
+  @spec drop_abilities([learned_slot()], [non_neg_integer()]) :: [learned_slot()]
   def drop_abilities(list, bases) do
-    Enum.map(list, fn base -> if base in bases, do: nil, else: base end)
+    Enum.map(list, fn slot -> if slot in bases, do: {:vacant, slot}, else: slot end)
   end
 
-  @doc "The Spell4Base ids of an ability list with its removed slots (`nil`) taken out."
-  @spec present([non_neg_integer() | nil]) :: [non_neg_integer()]
-  def present(list), do: Enum.reject(list, &is_nil/1)
+  @doc "The Spell4Base ids in occupied ability slots."
+  @spec present([learned_slot()]) :: [non_neg_integer()]
+  def present(list), do: Enum.filter(list, &is_integer/1)
+
+  @doc "The active learned spell at an index, if any."
+  @spec learned_at([learned_slot()], non_neg_integer()) :: non_neg_integer() | nil
+  def learned_at(slots, index) do
+    case Enum.at(slots, index) do
+      base when is_integer(base) -> base
+      _ -> nil
+    end
+  end
 
   @doc """
   Packets that take abilities out of a character's spell book in play, per `{index, base}`:
@@ -662,15 +676,39 @@ defmodule BezgelorProtocol.AbilityPackets do
   end
 
   @doc """
-  Packets that add abilities to a character's spell book in play (NexusForever
-  `SpellManager.AddSpell`): per Spell4Base id its ability item at the next
-  Ability slots from `first_index` (the length of the ability list the client
-  has), then ServerSpellUpdate.
+  Grant learned abilities in play without moving occupied slots. A vacated
+  slot can only be filled by its former spell. New spells use never-assigned
+  slots below the mount range. Return the new slot list, the bases actually
+  placed, and their ServerItemAdd and ServerSpellUpdate packets.
   """
-  @spec added_packets(map(), non_neg_integer(), [non_neg_integer()]) :: [{atom(), binary()}]
-  def added_packets(character, first_index, bases) do
-    bases
-    |> Enum.with_index(first_index)
+  @spec grant_abilities(map(), [learned_slot()], [non_neg_integer()]) ::
+          {[learned_slot()], [non_neg_integer()], [{atom(), binary()}]}
+  def grant_abilities(character, slots, bases) do
+    {returning, pending} =
+      Enum.split_with(Enum.uniq(bases) -- slots, &({:vacant, &1} in slots))
+
+    {slots, {remaining, reused}} =
+      slots
+      |> Enum.with_index()
+      |> Enum.map_reduce({pending, []}, fn
+        {{:vacant, base} = slot, index}, {rest, added} when index < @mount_slot_base ->
+          if base in returning, do: {base, {rest, [{base, index} | added]}}, else: {slot, {rest, added}}
+
+        {nil, index}, {[base | rest], added} when index < @mount_slot_base ->
+          {base, {rest, [{base, index} | added]}}
+
+        {base, _index}, acc ->
+          {base, acc}
+      end)
+
+    first_index = length(slots)
+    appended = Enum.take(remaining, max(0, @mount_slot_base - first_index))
+    placed = Enum.reverse(reused, Enum.with_index(appended, first_index))
+    {slots ++ appended, Enum.map(placed, &elem(&1, 0)), added_packets(character, placed)}
+  end
+
+  defp added_packets(character, placed) do
+    placed
     |> Enum.flat_map(fn {base, index} ->
       [
         encode(%ServerItemAdd{

@@ -85,6 +85,9 @@ defmodule BezgelorWorld.Travel.WorldEntryTest do
 
   test "entering twice, and teleporting within the world, leaves one registration", %{character: character, state: state} do
     {:reply_multi_world_encrypted, map_packets, state} = CharacterSelectHandler.handle(<<character.id::little-64>>, state)
+    ref = state.session_data.map_entry_ref
+    assert is_reference(ref)
+
     guid = EntityId.player(character.id)
     own_creates = fn packets -> Enum.filter(packets, &match?({:server_entity_create, <<^guid::little-32, _::bitstring>>}, &1)) end
 
@@ -95,13 +98,15 @@ defmodule BezgelorWorld.Travel.WorldEntryTest do
     # World entry doesn't send it again (NF AddVisible(self) is in OnAddToMap).
     assert own_creates.(entry_packets) == []
 
-    {:reply_multi_world_encrypted, _again, state} = WorldEntryHandler.handle(<<>>, state)
+    assert {:reply_multi_world_encrypted, [], ^state} = WorldEntryHandler.handle(<<>>, state)
+    assert state.session_data.entered_map_entry_ref == ref
     assert Instance.player_count({@world, 1}) == 1
     assert state.session_data.zone_key == {@world, 1}
     assert WorldManager.get_session_by_character(character.id)
 
     # Within the world: moved in place (no world change), still registered once.
     {:ok, _packets, state} = Teleport.teleport_to(state, %{world_id: @world, position: {5.0, 2.0, 3.0}})
+    assert state.session_data.map_entry_ref == ref
     assert state.session_data.zone_key == {@world, 1}
     assert Instance.player_count({@world, 1}) == 1
     assert {:ok, %{position: {5.0, 2.0, 3.0}}} = Instance.get_entity({@world, 1}, guid)
@@ -110,13 +115,24 @@ defmodule BezgelorWorld.Travel.WorldEntryTest do
     Application.put_env(:bezgelor_world, :in_world_teleport, false)
     on_exit(fn -> Application.delete_env(:bezgelor_world, :in_world_teleport) end)
     {:ok, _packets, state} = Teleport.teleport_to(state, %{world_id: @world, position: {6.0, 2.0, 3.0}})
+    destination_ref = state.session_data.map_entry_ref
+    assert is_reference(destination_ref) and destination_ref != ref
     refute Map.has_key?(state.session_data, :zone_key)
+
+    assert {:noreply, ^state} =
+             Connection.handle_info(
+               {:ability_slots_changed, ref, [21806], [{:server_item_add, <<0>>}]},
+               state
+             )
+
     {:reply_multi_world_encrypted, _p, state} = WorldEntryHandler.handle(<<>>, state)
+    assert state.session_data.entered_map_entry_ref == destination_ref
     assert Instance.player_count({@world, 1}) == 1
     assert {:ok, %{position: {6.0, 2.0, 3.0}, health: h, max_health: h}} = Instance.get_entity({@world, 1}, guid)
     assert h == PlayerProperties.max_health(PlayerProperties.for_character(character, []))
 
-    _ = Connection.leave_world(state)
+    state = Connection.leave_world(state)
+    refute Map.has_key?(state.session_data, :map_entry_ref)
     assert Instance.player_count({@world, 1}) == 0
   end
 
@@ -141,7 +157,10 @@ defmodule BezgelorWorld.Travel.WorldEntryTest do
     updated_set = %{ActionSets.empty_set() | slots: starter}
     {:server_action_set, refreshed_bar} =
       encoded_first_bar(%{original | sets: %{0 => updated_set}}, character.level)
-    assert_receive {:"$gen_cast", {:send_packet, :server_action_set, ^refreshed_bar}}
+
+    ref = state.session_data.map_entry_ref
+    assert_receive {:ability_slots_changed, ^ref, nil, packets}
+    assert {:server_action_set, refreshed_bar} in packets
 
     shortcut = %ClientNonSpellActionSetChanges{
       action_bar_index: 12,

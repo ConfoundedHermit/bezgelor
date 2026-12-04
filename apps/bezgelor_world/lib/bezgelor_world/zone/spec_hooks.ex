@@ -206,7 +206,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     %{
       level: entity.level || 1,
       class: Map.get(info.character, :class),
-      known: info.spells.abilities,
+      known: AbilityPackets.present(info.spells.abilities),
       alive?: info.ghost == nil and (entity.health || 0) > 0,
       in_combat?: MapSet.member?(state.players_in_combat, guid),
       now: DateTime.utc_now()
@@ -864,11 +864,8 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     %{new | sets: sets}
   end
 
-  # The zone's list of abilities (`info.spells.abilities`, removed slots as nil) follows the
-  # active AMPs: the gated abilities that left are emptied out of it and out of the client's
-  # Ability slots (ServerAbilityRemove), the ones that joined are added at the next slots
-  # (ServerItemAdd, ServerSpellUpdate), and the ability book and action sets are re-sent. The
-  # connection's copy of the list follows (`{:abilities_removed, ...}`, `{:abilities_added, ...}`).
+  # Removed abilities keep their slot reserved for a later regrant of the same spell.
+  # The connection applies the slot list and its ordered packets only on this map entry.
   defp sync_amp_abilities(guid, info, character, gone) do
     known = info.spells.abilities
     spec = info.spec
@@ -876,35 +873,27 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
     positions = for {base, index} <- Enum.with_index(known), base in gone, do: {index, base}
     kept = AbilityPackets.drop_abilities(known, gone)
-    added = AbilityPackets.abilities(character, info.spells.amp_ids) -- kept
-
-    for {opcode, data} <-
-          AbilityPackets.removal_packets(character, positions) ++
-            AbilityPackets.added_packets(character, length(kept), added),
-        do: Connection.send_packet(info.connection, opcode, data)
+    wanted = AbilityPackets.abilities(character, info.spells.amp_ids)
+    {slots, added, packets} = AbilityPackets.grant_abilities(character, kept, wanted)
 
     if gone != [] or added != [] do
-      book = AbilityPackets.book_packet(character, AbilityPackets.present(kept ++ added), spec)
-      send_all(info, [book])
-    end
+      book = AbilityPackets.book_packet(character, AbilityPackets.present(slots), spec)
 
-    if gone != [] do
-      send_all(
-        info,
-        for(
-          index <- 0..(Abilities.max_specs() - 1),
-          do: AbilityPackets.action_set_packet(spec, index, level)
-        )
-      )
+      bars =
+        if gone == [] do
+          []
+        else
+          for index <- 0..(Abilities.max_specs() - 1),
+              do: AbilityPackets.action_set_packet(spec, index, level)
+        end
 
-      if is_pid(info.connection), do: send(info.connection, {:abilities_removed, gone})
-      send(self(), {:spec_auras, guid, gated_spell4s(character, gone), []})
-    end
+      packets =
+        AbilityPackets.removal_packets(character, positions) ++ packets ++ Enum.map([book | bars], &AbilityPackets.encode/1)
 
-    if is_pid(info.connection) and added != [],
-      do: send(info.connection, {:abilities_added, added})
+      Connection.update_ability_slots(info.connection, info[:map_entry_ref], slots, packets)
 
-    if gone != [] or added != [] do
+      if gone != [], do: send(self(), {:spec_auras, guid, gated_spell4s(character, gone), []})
+
       Logger.info(
         "[Ability] #{name(info)} AMPs changed: #{length(added)} ability(ies) added #{inspect(added)}, " <>
           "#{length(gone)} removed #{inspect(gone)}",
@@ -912,7 +901,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
       )
     end
 
-    put_in(info.spells.abilities, kept ++ added)
+    put_in(info.spells.abilities, slots)
   end
 
   # The Spell4 ids of the gated SpellLevel rows of these abilities (their own lasting spells, if any, go).
@@ -944,17 +933,18 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     state
   end
 
-  defp send_money(info, structs), do: send_all(info, structs)
+  defp send_money(info, structs), do: send_packets(info.connection, Enum.map(structs, &AbilityPackets.encode/1))
 
   defp spell_update(base, tier, spec),
     do: %ServerSpellUpdate{spell4_base_id: base, tier_index: tier, spec_index: spec, activated: true}
 
-  defp send_all(info, packets) do
-    Enum.each(packets, fn packet ->
-      {opcode, data} = AbilityPackets.encode(packet)
-      Connection.send_packet(info.connection, opcode, data)
-    end)
-  end
+  defp send_all(%{map_entry_ref: ref, connection: connection}, packets) when is_reference(ref),
+    do: Connection.update_ability_slots(connection, ref, nil, Enum.map(packets, &AbilityPackets.encode/1))
+
+  defp send_all(info, packets), do: send_packets(info.connection, Enum.map(packets, &AbilityPackets.encode/1))
+
+  defp send_packets(connection, packets),
+    do: Enum.each(packets, fn {opcode, data} -> Connection.send_packet(connection, opcode, data) end)
 
   # The charges of the abilities that have them at the tier now held (PlayerResources.charge_packets/1):
   # after a tier change or a switch of action set the client shows none until it is told.
