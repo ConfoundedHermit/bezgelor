@@ -13,6 +13,7 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
   alias BezgelorProtocol.Packets.World.{ClientCommitAmpSpec, ClientNonSpellActionSetChanges}
   alias BezgelorProtocol.Packets.World.{ClientRequestActionSetChanges, ClientRespecAmps}
   alias BezgelorWorld.Ability.{Loadout, Persistence, Wallet}
+  alias BezgelorWorld.AmpWire
   alias BezgelorWorld.Spell.PropertyModifiers
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
@@ -249,6 +250,8 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
     # switching the active set is the in-play change of the active AMPs.
     @tremor_base 21806
     @tremor_amp 40
+
+    defp tremor_allocation, do: AmpWire.cheapest_set(1, [@tremor_amp])
 
     defp clear_switch_cooldown(pid),
       do:
@@ -492,6 +495,76 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
       assert info.spells.action_set == [@tremor_base]
       assert Loadout.tier(info.spec, @tremor_base) == 2
       assert Loadout.available_tier_points(info.spec, 1, 25) == Abilities.tier_points(25) - 1
+    end
+
+    test "one save can buy an AMP and tier the spell it places", %{zone: zone, pid: pid} do
+      enter(zone, 25)
+      refute @tremor_base in info(pid).spells.abilities
+      amps = tremor_allocation()
+
+      request(zone, [@tremor_base], amps: amps, tiers: [{@tremor_base, 2}])
+      flush(pid)
+
+      assert_receive {:sent, :server_action_set, data}
+      assert {0, 1, 0x01} = action_set_fields(data)
+      info = info(pid)
+
+      assert %{amps: ^amps, slots: %{0 => @tremor_base}, tiers: %{@tremor_base => 2}} =
+               info.spec.sets[0]
+
+      assert @tremor_base in info.spells.abilities
+      assert Persistence.load(info.character).sets[0] == info.spec.sets[0]
+    end
+
+    test "an inactive set can tier a spell from its own AMPs", %{zone: zone, pid: pid} do
+      character = %{id: @id, class: 1, level: 25}
+      spec = Persistence.load(character)
+      set1 = %{Loadout.set(spec, 1) | amps: tremor_allocation()}
+      :ok = Persistence.save(@id, put_in(spec.sets[1], set1))
+
+      enter(zone, 25)
+      refute @tremor_base in info(pid).spells.abilities
+
+      request(zone, [@tremor_base], spec: 1, tiers: [{@tremor_base, 2}])
+      flush(pid)
+
+      assert_receive {:sent, :server_action_set, data}
+      assert {1, 1, 0x01} = action_set_fields(data)
+      expected = %{set1 | slots: %{0 => @tremor_base}, tiers: %{@tremor_base => 2}}
+      assert info(pid).spec.sets[1] == expected
+      assert info(pid).spec.sets[0] == spec.sets[0]
+      refute @tremor_base in info(pid).spells.abilities
+
+      Instance.spec_request(zone, @guid, {:set_spec, 1})
+      flush(pid)
+      assert info(pid).spells.action_set == [@tremor_base]
+      assert Loadout.tier(info(pid).spec, @tremor_base) == 2
+
+      Instance.leave(zone, @guid)
+      flush(pid)
+      enter(zone, 25)
+      assert info(pid).spec.active == 1
+      assert info(pid).spec.sets[1] == expected
+      assert info(pid).spells.action_set == [@tremor_base]
+    end
+
+    test "an inactive set cannot use the active set's AMP grant", %{zone: zone, pid: pid} do
+      character = %{id: @id, class: 1, level: 25}
+      spec = Persistence.load(character)
+      set0 = %{Loadout.set(spec, 0) | amps: tremor_allocation()}
+      :ok = Persistence.save(@id, put_in(spec.sets[0], set0))
+
+      enter(zone, 25)
+      assert @tremor_base in info(pid).spells.abilities
+      before = info(pid).spec
+
+      request(zone, [@tremor_base], spec: 1, amps: [@crit_amp], tiers: [{@tremor_base, 2}])
+      flush(pid)
+
+      assert_receive {:sent, :server_action_set, data}
+      assert {1, 1, 0x03} = action_set_fields(data)
+      assert info(pid).spec == before
+      assert Persistence.load(character) == before
     end
 
     test "respeccing the AMP out of a set takes its ability off that set's bar", %{zone: zone, pid: pid} do

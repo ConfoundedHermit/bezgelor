@@ -27,6 +27,7 @@ defmodule BezgelorWorld.Ability.Loadout do
 
   alias BezgelorData.{Abilities, Amps, Store}
   alias BezgelorDb.ActionSets
+  alias BezgelorProtocol.AbilityPackets
   alias BezgelorWorld.Spell.Unit
 
   @type ctx :: %{
@@ -110,7 +111,7 @@ defmodule BezgelorWorld.Ability.Loadout do
   `ClientRequestActionSetChangesHandler`, which checks none of this).
 
     * `actions` name the Spell4Base for slot 0, 1, ... (0 empties a slot); each
-      must be known, in an open slot, and on the set once.
+      must be known with this set's proposed AMPs, in an open slot, and on the set once.
     * `tiers` are the `{base, tier}` the player picked; the ability must be on
       the set, the tier exist and have its level (Spell4TierRequirements), and
       the points spent (the tier costs of every placed ability) fit the
@@ -130,9 +131,9 @@ defmodule BezgelorWorld.Ability.Loadout do
 
     with :ok <- editable(ctx),
          :ok <- usable_spec(state, ctx, spec),
-         {:ok, slots} <- slots(request.actions, ctx),
-         {:ok, tiers} <- tiers(set, slots, request.tiers, state, ctx),
-         {:ok, amps} <- add_amps(set.amps, request.amps, state, ctx) do
+         {:ok, amps} <- add_amps(set.amps, request.amps, state, ctx),
+         {:ok, slots} <- slots(request.actions, ctx.level, known_for_amps(ctx, amps(state), amps)),
+         {:ok, tiers} <- tiers(set, slots, request.tiers, state, ctx) do
       new_set = %{set | slots: slots, tiers: tiers, amps: amps}
 
       changes = %{
@@ -158,7 +159,17 @@ defmodule BezgelorWorld.Ability.Loadout do
     end
   end
 
-  defp slots(actions, ctx) do
+  # Keep the live book's non-AMP grants (including Path abilities). Only the AMP
+  # grants differ between the active set and the set being edited.
+  defp known_for_amps(%{known: known}, amps, amps), do: known
+
+  defp known_for_amps(%{known: known, class: class, level: level}, active, proposed) do
+    character = %{class: class, level: level}
+    ungated = known -- AbilityPackets.amp_granted(character, active)
+    ungated ++ AbilityPackets.amp_granted(character, proposed)
+  end
+
+  defp slots(actions, level, known) do
     if length(actions) > @las_slots and Enum.any?(Enum.drop(actions, @las_slots), &(&1 != 0)) do
       {:error, :invalid_action_set_size}
     else
@@ -171,8 +182,8 @@ defmodule BezgelorWorld.Ability.Loadout do
 
         {base, slot}, {:ok, slots} ->
           cond do
-            not Abilities.slot_unlocked?(slot, ctx.level) -> {:halt, {:error, :slot_unlock_prereq_false}}
-            base not in ctx.known -> {:halt, {:error, :unknown_spell_id}}
+            not Abilities.slot_unlocked?(slot, level) -> {:halt, {:error, :slot_unlock_prereq_false}}
+            base not in known -> {:halt, {:error, :unknown_spell_id}}
             base in Map.values(slots) -> {:halt, {:error, :duplicate_spell}}
             true -> {:cont, {:ok, Map.put(slots, slot, base)}}
           end
