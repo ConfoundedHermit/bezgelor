@@ -78,6 +78,19 @@ defmodule BezgelorDb.ActionSetsTest do
     assert ActionSets.load(c.id).sets == two.sets
   end
 
+  test "saving an empty first set is distinct from removing saved sets", %{character: c} do
+    empty = ActionSets.empty_set()
+    saved = %{ActionSets.new_state() | bonus_power: 2, unlocked_amps: [20], sets: %{0 => empty}}
+
+    assert :ok = ActionSets.save(c.id, saved)
+    assert :ok = ActionSets.save(c.id, %{saved | sets: %{}})
+    assert ActionSets.load(c.id) == saved
+
+    assert :ok = ActionSets.reset_sets(c.id)
+    assert :ok = ActionSets.reset_sets(c.id)
+    assert ActionSets.load(c.id) == %{saved | sets: %{}}
+  end
+
   test "action set 0 is always unlocked in the mask" do
     assert ActionSets.mask_from_specs([1, 2]) == 7
     assert ActionSets.specs_from_mask(6) == [0, 1, 2]

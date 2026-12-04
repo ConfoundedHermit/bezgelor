@@ -20,7 +20,7 @@ defmodule BezgelorWorld.Ability.Persistence do
   @doc "Read a build with its defaults, keeping storage failures distinct from an unsaved build."
   @spec fetch(map()) :: {:ok, ActionSets.state()} | {:error, :storage_unavailable}
   def fetch(character) do
-    with {:ok, state} <- fetch_state(character) do
+    with {:ok, state} <- fetch_saved(character) do
       {:ok, AbilityPackets.with_defaults(state, character)}
     end
   end
@@ -41,6 +41,35 @@ defmodule BezgelorWorld.Ability.Persistence do
   @spec save(integer(), ActionSets.state()) :: :ok | {:error, :storage_unavailable}
   def save(character_id, state) do
     with {:ok, nil} <- save(character_id, state, 0), do: :ok
+  end
+
+  @doc "Save progression and only the supplied sets, leaving omitted sets unchanged."
+  @spec save_partial(integer(), ActionSets.state()) :: :ok | {:error, :storage_unavailable}
+  def save_partial(character_id, state) do
+    case store() do
+      :db ->
+        save(character_id, state)
+
+      :memory ->
+        saved = memory_state(%{id: character_id})
+        save(character_id, %{state | sets: Map.merge(saved.sets, state.sets)})
+    end
+  end
+
+  @doc "Remove saved action sets while retaining the character's progression."
+  @spec reset_sets(integer()) :: :ok | {:error, :storage_unavailable}
+  def reset_sets(character_id) do
+    case store() do
+      :db ->
+        case ActionSets.reset_sets(character_id) do
+          :ok -> :ok
+          {:error, reason} -> storage_failure(character_id, "resetting", reason)
+        end
+
+      :memory ->
+        saved = memory_state(%{id: character_id})
+        save(character_id, %{saved | sets: %{}})
+    end
   end
 
   @doc "Save a change and its optional charge, returning the committed balance for a paid database write."
@@ -89,7 +118,9 @@ defmodule BezgelorWorld.Ability.Persistence do
 
   defp store, do: Application.get_env(:bezgelor_world, :ability_store, :db)
 
-  defp fetch_state(character) do
+  @doc "Read stored sets for mutation without filling defaults or pruning the bars."
+  @spec fetch_saved(map()) :: {:ok, ActionSets.state()} | {:error, :storage_unavailable}
+  def fetch_saved(character) do
     {:ok,
      case store() do
        :db when is_integer(character.id) -> ActionSets.load(character.id)

@@ -8,17 +8,29 @@ defmodule BezgelorWorld.Travel.WorldEntryTest do
   use BezgelorDb.DataCase
 
   alias BezgelorCore.EntityId
-  alias BezgelorDb.{Accounts, Characters, Realms}
-  alias BezgelorProtocol.{Connection, MapEntry, Teleport}
+  alias BezgelorDb.{Accounts, ActionSets, Characters, Realms, Repo}
+  alias BezgelorProtocol.{AbilityPackets, Connection, MapEntry, Teleport}
   alias BezgelorProtocol.Handler.{CharacterSelectHandler, WorldEntryHandler}
-  alias BezgelorProtocol.Packets.World.ServerEntityCreate
+  alias BezgelorProtocol.Packets.World.{ClientNonSpellActionSetChanges, ServerEntityCreate}
   alias BezgelorWorld.Spell.PlayerProperties
-  alias BezgelorWorld.WorldManager
+  alias BezgelorWorld.{Portal, WorldManager}
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
   @world 625
 
-  setup do
+  setup tags do
+    if tags[:database_ability_store] do
+      previous = Application.fetch_env(:bezgelor_world, :ability_store)
+      Application.put_env(:bezgelor_world, :ability_store, :db)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, store} -> Application.put_env(:bezgelor_world, :ability_store, store)
+          :error -> Application.delete_env(:bezgelor_world, :ability_store)
+        end
+      end)
+    end
+
     {:ok, account} = Accounts.create_account("entry#{System.unique_integer([:positive])}@test.com", "password123")
 
     realm =
@@ -106,5 +118,187 @@ defmodule BezgelorWorld.Travel.WorldEntryTest do
 
     _ = Connection.leave_world(state)
     assert Instance.player_count({@world, 1}) == 0
+  end
+
+  @tag :database_ability_store
+  test "a reset is refused between the login bars and zone admission, then updates the live build",
+       %{character: character, state: state} do
+    original = save_pre_reset_build(character.id)
+    old_bar = encoded_first_bar(original, character.level)
+
+    assert {:reply_multi_world_encrypted, packets, state} = select(character, state)
+    assert old_bar in packets
+    assert WorldManager.get_session_by_character(character.id) == nil
+
+    assert {:error, :zone_unavailable} = Portal.ability_command(character.id, {:reset, :sets})
+    assert ActionSets.load(character.id) == original
+
+    assert {:reply_multi_world_encrypted, _packets, state} = WorldEntryHandler.handle(<<>>, state)
+    assert :ok = Portal.ability_command(character.id, {:reset, :sets})
+    assert ActionSets.load(character.id).sets == %{}
+
+    starter = AbilityPackets.default_action_set(character)
+    updated_set = %{ActionSets.empty_set() | slots: starter}
+    {:server_action_set, refreshed_bar} =
+      encoded_first_bar(%{original | sets: %{0 => updated_set}}, character.level)
+    assert_receive {:"$gen_cast", {:send_packet, :server_action_set, ^refreshed_bar}}
+
+    shortcut = %ClientNonSpellActionSetChanges{
+      action_bar_index: 12,
+      shortcut_type: 3,
+      object_id: 26,
+      spec_index: 0
+    }
+
+    guid = EntityId.player(character.id)
+    Instance.spec_request({@world, 1}, guid, {:shortcut, shortcut})
+    assert {:ok, _entity} = Instance.get_entity({@world, 1}, guid)
+    assert ActionSets.load(character.id).sets[0] == %{updated_set | shortcuts: %{12 => {3, 26}}}
+    _state = Connection.leave_world(state)
+  end
+
+  @tag :database_ability_store
+  test "character select can retry after a reset reserved just before login",
+       %{character: character, state: state} do
+    original = save_pre_reset_build(character.id)
+    old_bar = encoded_first_bar(original, character.level)
+    test = self()
+    barrier = make_ref()
+
+    # Pause the portal after it has claimed the edit and read the saved sets,
+    # but before its delete transaction. Ecto has checked the shared connection back in.
+    :ok =
+      :telemetry.attach(
+        barrier,
+        Repo.config()[:telemetry_prefix] ++ [:query],
+        &__MODULE__.pause_after_reset_read/4,
+        barrier
+      )
+
+    on_exit(fn -> :telemetry.detach(barrier) end)
+
+    reset =
+      Task.async(fn ->
+        Process.put(barrier, test)
+        Portal.ability_command(character.id, {:reset, :sets})
+      end)
+
+    assert_receive {^barrier, :admin_reserved}, 1_000
+    assert {:reply_world_encrypted, :server_character_select_fail, _packet, ^state} =
+             select(character, state)
+    assert ActionSets.load(character.id) == original
+
+    send(reset.pid, {barrier, :finish_reset})
+    assert :ok = Task.await(reset)
+
+    assert {:reply_multi_world_encrypted, packets, state} = select(character, state)
+    refute old_bar in packets
+
+    starter = %{ActionSets.empty_set() | slots: AbilityPackets.default_action_set(character)}
+    assert encoded_first_bar(%{original | sets: %{0 => starter}}, character.level) in packets
+
+    assert {:reply_multi_world_encrypted, _packets, state} = WorldEntryHandler.handle(<<>>, state)
+    assert ActionSets.load(character.id).sets == %{}
+    _state = Connection.leave_world(state)
+  end
+
+  @tag :database_ability_store
+  test "abandoning character select releases the load and cannot admit the old map",
+       %{character: character, state: state} do
+    save_pre_reset_build(character.id)
+    assert {:reply_multi_world_encrypted, _packets, state} = select(character, state)
+
+    state = Connection.leave_world(state)
+    assert :ok = Portal.ability_command(character.id, {:reset, :sets})
+    assert ActionSets.load(character.id).sets == %{}
+    assert {:error, :no_character_selected} = WorldEntryHandler.handle(<<>>, state)
+    assert WorldManager.get_session_by_character(character.id) == nil
+  end
+
+  @tag :database_ability_store
+  test "an expired selection releases a live connection's claim and rejects its late entry",
+       %{character: character, state: state} do
+    save_pre_reset_build(character.id)
+    test = self()
+
+    first =
+      Task.async(fn ->
+        assert {:reply_multi_world_encrypted, _packets, loading} = select(character, state)
+        assert %{character_id: id, timer: timer} = loading.session_data.ability_entry
+        assert id == character.id
+        assert is_integer(Process.read_timer(timer))
+        send(test, :first_selection_waiting)
+
+        receive do
+          :expire_selection -> :ok
+        end
+
+        # Model the deadline passing while its timer message waits in the mailbox.
+        assert is_integer(Process.cancel_timer(timer))
+        assert {:error, :ability_entry_expired} = WorldEntryHandler.handle(<<>>, loading)
+
+        assert {:stop, :normal, expired} =
+                 Connection.handle_info({:timeout, timer, :ability_entry}, loading)
+
+        send(test, :first_selection_expired)
+
+        receive do
+          :late_entry -> WorldEntryHandler.handle(<<>>, expired)
+        end
+      end)
+
+    assert_receive :first_selection_waiting, 1_000
+    assert {:error, :zone_unavailable} = Portal.ability_command(character.id, {:reset, :sets})
+
+    assert {:reply_world_encrypted, :server_character_select_fail, _packet, ^state} =
+             select(character, state)
+
+    send(first.pid, :expire_selection)
+    assert_receive :first_selection_expired, 1_000
+    assert Process.alive?(first.pid)
+    assert :ok = Portal.ability_command(character.id, {:reset, :sets})
+    assert {:reply_multi_world_encrypted, _packets, retry} = select(character, state)
+    assert %{timer: retry_timer} = retry.session_data.ability_entry
+
+    send(first.pid, :late_entry)
+    assert {:error, :no_character_selected} = Task.await(first)
+    assert WorldManager.get_session_by_character(character.id) == nil
+
+    assert {:reply_multi_world_encrypted, _packets, entered} = WorldEntryHandler.handle(<<>>, retry)
+    refute Process.read_timer(retry_timer)
+
+    assert {:noreply, ^entered} =
+             Connection.handle_info({:timeout, retry_timer, :ability_entry}, entered)
+
+    assert ActionSets.load(character.id).sets == %{}
+    _state = Connection.leave_world(entered)
+  end
+
+  @doc false
+  def pause_after_reset_read(_event, _measurements, %{source: "character_action_sets"}, barrier) do
+    if test = Process.delete(barrier) do
+      send(test, {barrier, :admin_reserved})
+
+      receive do
+        {^barrier, :finish_reset} -> :ok
+      end
+    end
+  end
+
+  def pause_after_reset_read(_event, _measurements, _metadata, _barrier), do: :ok
+
+  defp select(character, state), do: CharacterSelectHandler.handle(<<character.id::little-64>>, state)
+
+  defp save_pre_reset_build(character_id) do
+    set = %{ActionSets.empty_set() | slots: %{4 => 18309}, amps: [23]}
+    state = %{ActionSets.new_state() | sets: %{0 => set}}
+    :ok = ActionSets.save(character_id, state)
+    state
+  end
+
+  defp encoded_first_bar(state, level) do
+    state
+    |> AbilityPackets.action_set_packet(0, level)
+    |> AbilityPackets.encode()
   end
 end

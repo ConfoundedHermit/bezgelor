@@ -57,6 +57,7 @@ defmodule BezgelorWorld.Application do
       # zones' first ticks are recorded.
       BezgelorWorld.Telemetry,
       BezgelorWorld.WorldManager,
+      BezgelorWorld.Ability.EntryGuard,
       # Registry for zone instance processes
       {Registry, keys: :unique, name: BezgelorWorld.ZoneRegistry},
       # Every authenticated world connection by account id, in the world or not, for kicks
