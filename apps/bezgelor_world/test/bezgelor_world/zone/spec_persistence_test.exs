@@ -269,22 +269,110 @@ defmodule BezgelorWorld.Zone.SpecPersistenceTest do
     refute_receive {:"$gen_cast", {:send_packet, :server_ability_book, _}}
   end
 
+  test "only the equipped Gadget may fill the gadget slot", ctx do
+    {:ok, [item]} = Inventory.add_item(ctx.character_id, 14_924, 1)
+    {:ok, equipped} = Inventory.move_item(item, :equipped, 0, 11)
+    gadget = AbilityPackets.spell4_base(52_552)
+    assert is_integer(gadget)
+    prefix = [@relentless | List.duplicate(0, 7)]
+    packet = %ClientRequestActionSetChanges{actions: prefix ++ [gadget], action_set_index: 0}
+
+    request(ctx, {:changes, packet})
+    assert info(ctx).spec.sets[0].slots == %{0 => @relentless, 8 => gadget}
+    assert ActionSets.load(ctx.character_id).sets[0].slots[8] == gadget
+    assert AbilityPackets.spec_state(ctx.character).sets[0].slots[8] == gadget
+
+    request(ctx, {:changes, %{packet | actions: prefix ++ [@reserves]}})
+    assert info(ctx).spec.sets[0].slots[8] == gadget
+    assert ActionSets.load(ctx.character_id).sets[0].slots[8] == gadget
+
+    {:ok, _} = Inventory.move_item(equipped, :bag, 0, item.slot)
+    actions = [@reserves | List.duplicate(0, 7)] ++ [gadget]
+    request(ctx, {:changes, %{packet | actions: actions}})
+    assert info(ctx).spec.sets[0].slots == %{0 => @reserves}
+    assert ActionSets.load(ctx.character_id).sets[0].slots == %{0 => @reserves}
+  end
+
+  test "an inventory read failure leaves the Gadget and shared zone intact", ctx do
+    {:ok, [item]} = Inventory.add_item(ctx.character_id, 14_924, 1)
+    {:ok, _} = Inventory.move_item(item, :equipped, 0, 11)
+    gadget = AbilityPackets.spell4_base(52_552)
+    actions = fn class_spell -> [class_spell | List.duplicate(0, 7)] ++ [gadget] end
+    packet = %ClientRequestActionSetChanges{actions: actions.(@relentless), action_set_index: 0}
+
+    request(ctx, {:changes, packet})
+    before = info(ctx).spec
+    saved = ActionSets.load(ctx.character_id)
+    assert saved.sets[0].slots[8] == gadget
+
+    Repo.query!("ALTER TABLE inventory_items RENAME TO cls06_saved_inventory_items")
+    edit = {:changes, %{packet | actions: actions.(@reserves)}}
+    request(ctx, edit)
+
+    assert info(ctx).spec == before
+    assert ActionSets.load(ctx.character_id) == saved
+    assert {:error, :storage_unavailable} = AbilityPackets.equipped_gadget_base(ctx.character)
+    assert AbilityPackets.spec_state(ctx.character).sets[0].slots[8] == gadget
+
+    Repo.query!("ALTER TABLE cls06_saved_inventory_items RENAME TO inventory_items")
+    request(ctx, edit)
+    assert info(ctx).spec.sets[0].slots == %{0 => @reserves, 8 => gadget}
+    assert ActionSets.load(ctx.character_id).sets[0].slots == %{0 => @reserves, 8 => gadget}
+  end
+
   @tag build: :path_switch
-  test "an online bonus edit preserves the live Path spell through the next shortcut save", ctx do
+  test "repeated class-bar saves ignore a revoked Path selection when the new Path has none", ctx do
     assert info(ctx).spec.sets[0].slots[9] == @campfire
+    :ok = Instance.path(ctx.zone, ctx.guid, {:change, 0, false})
+    assert info(ctx).character.active_path == 0
+
+    packet = %ClientRequestActionSetChanges{action_set_index: 0}
+    actions = fn class_spell, path_spell -> [class_spell | List.duplicate(0, 8)] ++ [path_spell] end
+
+    for class_spell <- [@reserves, @relentless] do
+      request(ctx, {:changes, %{packet | actions: actions.(class_spell, @campfire)}})
+      assert info(ctx).spec.sets[0].slots == %{0 => class_spell}
+      assert ActionSets.load(ctx.character_id).sets[0].slots == %{0 => class_spell}
+      refute @campfire in AbilityPackets.present(info(ctx).spells.abilities)
+    end
+
+    before = ActionSets.load(ctx.character_id)
+
+    for invalid <- [@relentless, 999_999] do
+      request(ctx, {:changes, %{packet | actions: actions.(@reserves, invalid)}})
+      assert info(ctx).spec.sets[0].slots == %{0 => @relentless}
+      assert ActionSets.load(ctx.character_id) == before
+    end
+  end
+
+  @tag build: :path_switch
+  test "switching Path immediately clears the old saved ability without changing the other build entries",
+       ctx do
+    assert info(ctx).spec.sets[0].slots[9] == @campfire
+    old_index = Enum.find_index(info(ctx).spells.abilities, &(&1 == @campfire))
+    assert is_integer(old_index)
 
     :ok = Instance.path(ctx.zone, ctx.guid, {:change, 0, false})
     before = info(ctx)
     assert before.character.active_path == 0
-    assert before.spec.sets[0].slots[9] == @campfire
-    assert @campfire in before.spells.abilities
-    refute @campfire in AbilityPackets.abilities(before.character, before.spells.amp_ids)
+    refute Map.has_key?(before.spec.sets[0].slots, 9)
+    refute @campfire in before.spells.action_set
+    assert Enum.at(before.spells.abilities, old_index) == {:vacant, @campfire}
+
+    {:server_ability_remove, removal} =
+      before.character |> AbilityPackets.removal_packets([{old_index, @campfire}]) |> hd()
+
+    assert_receive {:ability_slots_changed, _, _, [{:server_ability_remove, ^removal} | packets]}
+    assert Keyword.has_key?(packets, :server_action_set)
+
+    expected_saved = update_in(ctx.saved, [:sets, 0, :slots], &Map.delete(&1, 9))
+    assert ActionSets.load(ctx.character_id) == expected_saved
 
     assert :ok = Instance.spec_admin(ctx.zone, ctx.guid, {:bonus, 1, 0})
     updated = info(ctx)
     assert updated.spec.sets == before.spec.sets
-    assert @campfire in updated.spells.action_set
-    assert ActionSets.load(ctx.character_id) == %{ctx.saved | bonus_power: 1}
+    refute @campfire in updated.spells.action_set
+    assert ActionSets.load(ctx.character_id) == %{expected_saved | bonus_power: 1}
 
     {:server_ability_book, book} =
       before.spells.abilities
@@ -304,7 +392,7 @@ defmodule BezgelorWorld.Zone.SpecPersistenceTest do
     request(ctx, {:shortcut, shortcut})
 
     assert info(ctx).spec.sets[0].shortcuts == %{12 => {3, 26}}
-    assert ActionSets.load(ctx.character_id).sets[0].slots[9] == @campfire
+    refute Map.has_key?(ActionSets.load(ctx.character_id).sets[0].slots, 9)
   end
 
   @tag build: :missing

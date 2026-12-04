@@ -110,7 +110,20 @@ defmodule BezgelorProtocol.AbilityPackets do
   saved active set's AMPs, read only when a gated row is within the character's level.
   """
   @spec abilities(map(), [non_neg_integer()] | nil) :: [non_neg_integer()]
-  def abilities(%{class: class_id} = character, amp_ids \\ nil) do
+  def abilities(%{class: _} = character, amp_ids \\ nil) do
+    from_class = class_abilities(character, amp_ids)
+
+    from_path =
+      for spell4_id <- BezgelorProtocol.PathPackets.ability_spells(character),
+          base = spell4_base_id(spell4_id),
+          do: base
+
+    Enum.uniq(from_class ++ from_path)
+  end
+
+  @doc "The character's class and AMP-granted Spell4Base ids, without Path abilities."
+  @spec class_abilities(map(), [non_neg_integer()] | nil) :: [non_neg_integer()]
+  def class_abilities(%{class: class_id} = character, amp_ids) do
     level = Map.get(character, :level) || 1
     amps = if amp_ids == nil, do: fn -> saved_amp_ids(character) end, else: fn -> amp_ids end
 
@@ -134,12 +147,7 @@ defmodule BezgelorProtocol.AbilityPackets do
           []
       end
 
-    from_path =
-      for spell4_id <- BezgelorProtocol.PathPackets.ability_spells(character),
-          base = spell4_base_id(spell4_id),
-          do: base
-
-    Enum.uniq(from_levels ++ from_class ++ from_path)
+    Enum.uniq(from_levels ++ from_class)
   end
 
   # No prerequisite grants; an AMP gate (every condition of type 227) grants when it is met
@@ -431,6 +439,10 @@ defmodule BezgelorProtocol.AbilityPackets do
     known = abilities(character, active)
     ungated = known -- amp_granted(character, active)
 
+    gadget =
+      if Enum.any?(state.sets, fn {_spec, set} -> Map.has_key?(set.slots, 8) end),
+        do: equipped_gadget_base(character)
+
     sets =
       Map.new(0..(@max_action_sets - 1), fn spec ->
         set =
@@ -441,13 +453,45 @@ defmodule BezgelorProtocol.AbilityPackets do
           end
 
         # A set keeps the gated abilities its own AMPs grant, whichever set is active.
-        allowed = if set.amps == active, do: known, else: ungated ++ amp_granted(character, set.amps)
-        slots = Map.filter(set.slots, fn {_slot, base} -> base in allowed end)
+        allowed =
+          if set.amps == active, do: known, else: ungated ++ amp_granted(character, set.amps)
+
+        slots =
+          Map.filter(set.slots, fn
+            # An unavailable inventory cannot establish that a saved Gadget is stale.
+            {8, base} -> gadget == {:ok, base} or gadget == {:error, :storage_unavailable}
+            {_slot, base} -> base in allowed
+          end)
+
         placed = Map.values(slots)
         {spec, %{set | slots: slots, tiers: Map.filter(set.tiers, fn {base, _} -> base in placed end)}}
       end)
 
     %{state | sets: sets}
+  end
+
+  @doc "Read the equipped Gadget's activation Spell4Base, distinguishing an empty slot from a failed read."
+  @spec equipped_gadget_base(map()) :: {:ok, non_neg_integer() | nil} | {:error, :storage_unavailable}
+  def equipped_gadget_base(%{id: id}) when is_integer(id) do
+    with {:ok, %{item_id: item_id}} <- read_equipped_gadget(id),
+         %{spell4IdOnActivate: spell} when is_integer(spell) and spell > 0 <-
+           Store.get_item_special(item_id) do
+      {:ok, spell4_base_id(spell)}
+    else
+      {:error, :storage_unavailable} = error -> error
+      _ -> {:ok, nil}
+    end
+  end
+
+  def equipped_gadget_base(_character), do: {:ok, nil}
+
+  defp read_equipped_gadget(id) do
+    # ActionSlotPrereq 8243 names ItemSlot 46 (ArmorGadget), whose equipped bit is 11.
+    {:ok, BezgelorDb.Inventory.get_item_at(id, :equipped, 0, 11)}
+  rescue
+    _ -> {:error, :storage_unavailable}
+  catch
+    :exit, _ -> {:error, :storage_unavailable}
   end
 
   defp load_state(%{id: id}) when is_integer(id) do

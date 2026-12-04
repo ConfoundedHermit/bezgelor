@@ -10,7 +10,7 @@ defmodule BezgelorWorld.Zone.PlayerPathsTest do
 
   import Bitwise
 
-  alias BezgelorProtocol.{ClientOracle, PacketReader}
+  alias BezgelorProtocol.{AbilityPackets, ClientOracle, PacketReader}
   alias BezgelorWorld.Path.MemoryStore
   alias BezgelorWorld.Zone.PlayerPaths
 
@@ -329,6 +329,43 @@ defmodule BezgelorWorld.Zone.PlayerPathsTest do
   end
 
   describe "path change" do
+    test "changes learned Path abilities without moving class or returning Path cast indexes" do
+      for path <- [0, 1] do
+        MemoryStore.save_entry(@character_id, %{
+          path: path,
+          unlocked: true,
+          total_xp: 270,
+          level_rewarded: 4
+        })
+      end
+
+      soldier = AbilityPackets.spell4_base(69_661)
+      settler = AbilityPackets.spell4_base(32_759)
+      info = put_in(info(), [:spells, :abilities], [18_309, soldier])
+
+      {settler_info, out} = PlayerPaths.change_path(info, 1, false)
+      assert settler_info.spells.abilities == [18_309, {:vacant, soldier}, settler]
+
+      assert [{:ability_slots, _, packets}] =
+               Enum.filter(out, &match?({:ability_slots, _, _}, &1))
+
+      assert [
+               {:server_ability_remove, _},
+               {:server_spell_update, _},
+               {:server_item_add, _},
+               {:server_spell_update, _}
+             ] =
+               packets
+
+      assert Enum.take(packets, 2) ==
+               AbilityPackets.removal_packets(info.character, [{1, soldier}])
+
+      oracle!(Enum.map(packets, fn {opcode, data} -> {:player, opcode, data} end))
+
+      {soldier_info, _} = PlayerPaths.change_path(settler_info, 0, false, force: true)
+      assert soldier_info.spells.abilities == [18_309, soldier, {:vacant, settler}]
+    end
+
     test "a locked path can't be activated; a GM can" do
       {info, _} = PlayerPaths.entered(info(), @northern_wilds_sub)
 
