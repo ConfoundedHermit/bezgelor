@@ -10,37 +10,72 @@ defmodule BezgelorWorld.Ability.Persistence do
 
   alias BezgelorDb.ActionSets
   alias BezgelorProtocol.AbilityPackets
+  alias BezgelorWorld.Ability.Wallet
+  alias BezgelorWorld.ItemUse
 
   require Logger
 
   @table __MODULE__
 
-  @doc "The character's state with the defaults filled in (`AbilityPackets.spec_state/1`)."
-  @spec load(map()) :: ActionSets.state()
-  def load(character) do
-    case store() do
-      :db -> AbilityPackets.spec_state(character)
-      :memory -> character |> memory_state() |> AbilityPackets.with_defaults(character)
+  @doc "Read a build with its defaults, keeping storage failures distinct from an unsaved build."
+  @spec fetch(map()) :: {:ok, ActionSets.state()} | {:error, :storage_unavailable}
+  def fetch(character) do
+    with {:ok, state} <- fetch_state(character) do
+      {:ok, AbilityPackets.with_defaults(state, character)}
     end
   end
 
-  @doc "Save the state. A failure is logged, not raised: the zone keeps the state it has."
-  @spec save(integer(), ActionSets.state()) :: :ok
+  @doc "The character's build for display only, falling back to defaults if storage is unavailable."
+  @spec load(map()) :: ActionSets.state()
+  def load(character) do
+    case fetch(character) do
+      {:ok, state} ->
+        state
+
+      {:error, :storage_unavailable} ->
+        AbilityPackets.with_defaults(ActionSets.new_state(), character)
+    end
+  end
+
+  @doc "Save a free change, or return its storage error."
+  @spec save(integer(), ActionSets.state()) :: :ok | {:error, :storage_unavailable}
   def save(character_id, state) do
+    with {:ok, nil} <- save(character_id, state, 0), do: :ok
+  end
+
+  @doc "Save a change and its optional charge, returning the committed balance for a paid database write."
+  @spec save(integer(), ActionSets.state(), non_neg_integer()) ::
+          {:ok, non_neg_integer() | nil} | {:error, :insufficient | :storage_unavailable}
+  def save(character_id, state, price) do
     case store() do
       :memory ->
         ensure_table()
-        :ets.insert(@table, {character_id, state})
-        :ok
+
+        with {:ok, []} <- Wallet.charge(character_id, price) do
+          :ets.insert(@table, {character_id, state})
+          {:ok, nil}
+        end
+
+      :db when price == 0 ->
+        result = with :ok <- ActionSets.save(character_id, state), do: {:ok, nil}
+        save_result(character_id, result)
 
       :db ->
-        case ActionSets.save(character_id, state) do
-          :ok ->
-            :ok
+        save_result(character_id, ActionSets.save_with_charge(character_id, state, price))
+    end
+  end
 
-          {:error, reason} ->
-            Logger.warning("[Ability] saving the action sets of character #{character_id} failed: #{inspect(reason)}")
-            :ok
+  @doc "Save a progression item grant only with the item's consumption."
+  def save_with_item(character_id, state, use) do
+    case store() do
+      :db ->
+        ItemUse.consume_with(use, fn -> save(character_id, state) end)
+
+      :memory ->
+        # The test store cannot join SQL. Update it only after the inventory commits.
+        with {:ok, receipt} <- ItemUse.consume_with(use, fn -> :ok end),
+             :ok <- save(character_id, state) do
+          {:ok, receipt}
         end
     end
   end
@@ -53,6 +88,31 @@ defmodule BezgelorWorld.Ability.Persistence do
   end
 
   defp store, do: Application.get_env(:bezgelor_world, :ability_store, :db)
+
+  defp fetch_state(character) do
+    {:ok,
+     case store() do
+       :db when is_integer(character.id) -> ActionSets.load(character.id)
+       :db -> ActionSets.new_state()
+       :memory -> memory_state(character)
+     end}
+  rescue
+    error -> storage_failure(Map.get(character, :id), "loading", error)
+  catch
+    :exit, reason -> storage_failure(Map.get(character, :id), "loading", reason)
+  end
+
+  defp save_result(_id, {:ok, _} = result), do: result
+  defp save_result(_id, {:error, :insufficient} = error), do: error
+  defp save_result(id, {:error, reason}), do: storage_failure(id, "saving", reason)
+
+  defp storage_failure(id, operation, reason) do
+    Logger.warning(
+      "[Ability] #{operation} the action sets of character #{id} failed: #{inspect(reason)}"
+    )
+
+    {:error, :storage_unavailable}
+  end
 
   defp memory_state(%{id: id}) when is_integer(id) do
     ensure_table()

@@ -21,14 +21,14 @@ defmodule BezgelorDb.ActionSets do
         shortcuts: %{slot => {type, object_id}}  # item / macro / game command shortcuts, slots 12..47
       }
 
-  `load/1` and `save/2` are the whole interface; `save/2` writes everything
-  idempotently in one transaction.
+  Saves write the whole state in one transaction, together with the credit
+  debit when the change has a price.
   """
 
   import Ecto.Query
 
-  alias BezgelorDb.Repo
-  alias BezgelorDb.Schema.{ActionSet, Character, CharacterAbilityState}
+  alias BezgelorDb.{Repo, WriteBehind}
+  alias BezgelorDb.Schema.{ActionSet, Character, CharacterAbilityState, CharacterCurrency}
 
   @type set :: %{
           slots: %{non_neg_integer() => non_neg_integer()},
@@ -114,9 +114,48 @@ defmodule BezgelorDb.ActionSets do
   """
   @spec save(integer(), state()) :: :ok | {:error, term()}
   def save(character_id, state) do
+    case save_transaction(character_id, state, 0) do
+      {:ok, nil} -> :ok
+      {:error, _} = error -> error
+    end
+  end
+
+  @doc "Save a paid change and return the new credit balance only if both writes commit."
+  @spec save_with_charge(integer(), state(), pos_integer()) ::
+          {:ok, non_neg_integer()} | {:error, term()}
+  def save_with_charge(character_id, state, price) when is_integer(price) and price > 0 do
+    # Drain queued currency gains before locking the character and wallet.
+    with :ok <- WriteBehind.flush(character_id, [:currency]) do
+      save_transaction(character_id, state, price)
+    end
+  end
+
+  defp debit!(_character_id, 0, _now), do: nil
+
+  defp debit!(character_id, price, now) do
+    # As in Trades, check funds in the same update that changes them.
+    query =
+      from(c in CharacterCurrency,
+        where: c.character_id == ^character_id and c.gold >= ^price,
+        select: c.gold
+      )
+
+    case Repo.update_all(query, inc: [gold: -price], set: [updated_at: now]) do
+      {1, [balance]} -> balance
+      {0, _} -> Repo.rollback(:insufficient)
+    end
+  end
+
+  defp save_transaction(character_id, state, price) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     Repo.transaction(fn ->
+      # Match salvage and crafting: take the character lock before the wallet.
+      from(c in Character, where: c.id == ^character_id)
+      |> Repo.update_all(set: [active_spec: state.active, innate_index: state.innate])
+
+      balance = debit!(character_id, price, now)
+
       for {spec, set} <- state.sets, spec in 0..(@max_specs - 1) do
         attrs = %{
           slots: Map.new(set.slots, fn {slot, base} -> {Integer.to_string(slot), base} end),
@@ -134,9 +173,6 @@ defmodule BezgelorDb.ActionSets do
         )
       end
 
-      from(c in Character, where: c.id == ^character_id)
-      |> Repo.update_all(set: [active_spec: state.active, innate_index: state.innate])
-
       progression = %{
         unlocked_specs: mask_from_specs(state.unlocked_specs),
         unlocked_amps: state.unlocked_amps,
@@ -151,13 +187,13 @@ defmodule BezgelorDb.ActionSets do
         on_conflict: [set: Keyword.new(progression) ++ [updated_at: now]],
         conflict_target: [:character_id]
       )
+
+      balance
     end)
-    |> case do
-      {:ok, _} -> :ok
-      {:error, reason} -> {:error, reason}
-    end
   rescue
     error -> {:error, error}
+  catch
+    :exit, reason -> {:error, reason}
   end
 
   @doc "The bitmask of unlocked action sets for a list of set indexes."

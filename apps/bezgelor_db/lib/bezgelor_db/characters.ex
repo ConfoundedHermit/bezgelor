@@ -24,7 +24,7 @@ defmodule BezgelorDb.Characters do
   """
 
   import Ecto.Query
-  alias BezgelorDb.Repo
+  alias BezgelorDb.{Inventory, Repo}
   alias BezgelorDb.Schema.{Character, CharacterAppearance, CharacterCurrency}
 
   # The most character slots an account can have: the base 2 plus the BaseCharacterSlots
@@ -407,21 +407,22 @@ defmodule BezgelorDb.Characters do
   - `{:error, changeset}` on database error
   """
   @spec add_currency(integer(), atom(), non_neg_integer()) ::
-          {:ok, CharacterCurrency.t()} | {:error, :character_not_found | Ecto.Changeset.t()}
+          {:ok, CharacterCurrency.t()} | {:error, term()}
   def add_currency(character_id, currency_type, amount)
       when is_integer(character_id) and is_atom(currency_type) and amount >= 0 do
-    # Earlier queued gains first (BezgelorDb.WriteBehind), so the total includes them.
-    BezgelorDb.WriteBehind.flush(character_id, [:currency])
-    # Get or create currency record for character
-    case get_or_create_currency(character_id) do
-      {:ok, currency} ->
-        case CharacterCurrency.modify_changeset(currency, currency_type, amount) do
-          {:ok, changeset} -> Repo.update(changeset)
-          {:error, reason} -> {:error, reason}
-        end
+    Inventory.modify_currency(character_id, currency_type, amount)
+  end
 
-      {:error, reason} ->
-        {:error, reason}
+  @doc "Lock the character before its wallet or inventory rows in an ongoing transaction."
+  @spec lock_for_write(integer()) :: :ok | {:error, :character_not_found}
+  def lock_for_write(character_id) do
+    # A non-key lock still allows foreign-key references to the character.
+    query =
+      from(c in Character, where: c.id == ^character_id, select: c.id, lock: "FOR NO KEY UPDATE")
+
+    case Repo.one(query) do
+      nil -> {:error, :character_not_found}
+      _id -> :ok
     end
   end
 

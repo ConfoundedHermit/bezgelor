@@ -1,0 +1,366 @@
+defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
+  use ExUnit.Case, async: false
+
+  import BezgelorDb.DataCase, only: [create_account: 1, create_character!: 2]
+
+  alias BezgelorDb.{ActionSets, Inventory, Repo}
+  alias BezgelorDb.Schema.{CharacterCurrency, InventoryItem}
+  alias BezgelorProtocol.PacketWriter
+  alias BezgelorWorld.Ability.Persistence
+  alias BezgelorWorld.Handler.{ItemMoveHandler, ItemSplitHandler, VendorPurchaseHandler}
+  alias BezgelorWorld.{TestHelpers, Vendor}
+  alias Ecto.Adapters.SQL.Sandbox
+
+  @moduletag :database
+  @amp_power_upgrade 41_261
+  @merchant_gigax 55_030
+  @wait 10_000
+
+  setup do
+    :ok = Sandbox.checkout(Repo, sandbox: false)
+    previous = Application.get_env(:bezgelor_world, :ability_store, :db)
+    Application.put_env(:bezgelor_world, :ability_store, :db)
+    account = create_account("progression_stack")
+
+    on_exit(fn ->
+      Application.put_env(:bezgelor_world, :ability_store, previous)
+      Sandbox.unboxed_run(Repo, fn -> Repo.delete!(account) end)
+    end)
+
+    character = create_character!(account.id, %{level: 50})
+
+    item =
+      Repo.insert!(%InventoryItem{
+        character_id: character.id,
+        item_id: @amp_power_upgrade,
+        slot: 0,
+        quantity: 2,
+        max_stack: 99
+      })
+
+    %{character: character, item: item}
+  end
+
+  test "a split cannot put an item spent by a concurrent progression grant back into inventory",
+       %{character: %{id: id}, item: item} do
+    granted = %{ActionSets.new_state() | bonus_power: 1}
+    session = %{session_data: %{character_id: id}}
+    test = self()
+
+    # Use the real item-and-build transaction, with an outer transaction only
+    # to pause its commit after both writes have been made.
+    {progression, progression_pid} =
+      worker(fn ->
+        Repo.transaction(fn ->
+          assert {:ok, _receipt} =
+                   Persistence.save_with_item(id, granted, %{character_id: id, guid: item.id})
+
+          send(test, :progression_saved)
+          await_commit()
+        end)
+      end)
+
+    assert_receive :progression_saved, @wait
+
+    {split, split_pid} =
+      worker(fn -> ItemSplitHandler.handle(split_packet(item.id), session) end)
+
+    # The old handler read two items, then blocked writing a source count of
+    # one. The correction must not insert a destination from that stale read.
+    wait_for_lock(split_pid, progression_pid)
+
+    send(progression.pid, :commit)
+    assert {:ok, :ok} = Task.await(progression, @wait)
+    assert {:ok, ^session} = Task.await(split, @wait)
+
+    assert [%{id: source, quantity: 1}] = upgrade_stacks(id)
+    assert source == item.id
+    assert ActionSets.load(id) == granted
+  end
+
+  test "if the split saves first, the progression grant spends the remaining source item",
+       %{character: %{id: id}, item: item} do
+    granted = %{ActionSets.new_state() | bonus_power: 1}
+    session = %{session_data: %{character_id: id}}
+    test = self()
+
+    {split, split_pid} =
+      worker(fn ->
+        Repo.transaction(fn ->
+          assert {:reply_multi_world_encrypted, packets, ^session} =
+                   ItemSplitHandler.handle(split_packet(item.id), session)
+
+          assert Enum.map(packets, &elem(&1, 0)) == [
+                   :server_item_add,
+                   :server_item_stack_count_update
+                 ]
+
+          send(test, :split_saved)
+          await_commit()
+        end)
+      end)
+
+    assert_receive :split_saved, @wait
+
+    {progression, progression_pid} =
+      worker(fn ->
+        Persistence.save_with_item(id, granted, %{character_id: id, guid: item.id})
+      end)
+
+    wait_for_lock(progression_pid, split_pid)
+    send(split.pid, :commit)
+
+    assert {:ok, :ok} = Task.await(split, @wait)
+    assert {:ok, _receipt} = Task.await(progression, @wait)
+    assert [%{slot: 1, quantity: 1}] = upgrade_stacks(id)
+    assert ActionSets.load(id) == granted
+  end
+
+  test "a merge cannot restore an item spent from its destination by a concurrent grant", context do
+    assert_stale_merge_refused(context, :destination)
+  end
+
+  test "a merge cannot transfer an item spent from its source by a concurrent grant", context do
+    assert_stale_merge_refused(context, :source)
+  end
+
+  test "buying an upgrade waits for a concurrent progression spend without restoring the item",
+       %{character: %{id: id}, item: item} do
+    granted = %{ActionSets.new_state() | bonus_power: 1}
+    session = %{session_data: %{character_id: id}}
+    test = self()
+    {currency, _balance} = fund_gigax_purchase!(id)
+
+    {progression, progression_pid} =
+      worker(fn ->
+        Repo.transaction(fn ->
+          assert {:ok, _receipt} =
+                   Persistence.save_with_item(id, granted, %{character_id: id, guid: item.id})
+
+          send(test, :progression_saved)
+          await_commit()
+        end)
+      end)
+
+    assert_receive :progression_saved, @wait
+
+    {purchase, purchase_pid} = worker(fn -> purchase_upgrade(session) end)
+
+    wait_for_lock(purchase_pid, progression_pid)
+    send(progression.pid, :commit)
+
+    assert {:ok, :ok} = Task.await(progression, @wait)
+    assert {:reply_multi_world_encrypted, packets, ^session} = Task.await(purchase, @wait)
+
+    assert Enum.map(packets, &elem(&1, 0)) == [
+             :server_combat_reward,
+             :server_item_stack_count_update
+           ]
+
+    item_id = item.id
+    assert [%{id: ^item_id, quantity: 2}] = upgrade_stacks(id)
+    assert Inventory.get_currency(id, currency) == 1
+    assert ActionSets.load(id) == granted
+  end
+
+  test "a concurrent merge invalidates a stale purchase without charging the wallet",
+       %{character: %{id: id}, item: destination} do
+    Repo.insert!(%InventoryItem{
+      character_id: id,
+      item_id: @amp_power_upgrade,
+      slot: 1,
+      quantity: 1,
+      max_stack: 99
+    })
+
+    {currency, balance} = fund_gigax_purchase!(id)
+    session = %{session_data: %{character_id: id}}
+    test = self()
+
+    {merge, merge_pid} =
+      worker(fn ->
+        Repo.transaction(fn ->
+          assert {:reply_multi_world_encrypted, packets, ^session} =
+                   ItemMoveHandler.handle(move_packet(1, 0), session)
+
+          assert Enum.map(packets, &elem(&1, 0)) == [
+                   :server_item_stack_count_update,
+                   :server_item_delete
+                 ]
+
+          send(test, :merge_saved)
+          await_commit()
+        end)
+      end)
+
+    assert_receive :merge_saved, @wait
+    {purchase, purchase_pid} = worker(fn -> purchase_upgrade(session) end)
+
+    # The merge locks the stack, but not the character. The purchase can
+    # plan from the old count and must refuse once its guard sees the merge.
+    wait_for_lock(purchase_pid, merge_pid)
+    send(merge.pid, :commit)
+
+    assert {:ok, :ok} = Task.await(merge, @wait)
+    assert {:ok, ^session} = Task.await(purchase, @wait)
+
+    destination_id = destination.id
+    assert [%{id: ^destination_id, quantity: 3}] = upgrade_stacks(id)
+    assert Inventory.get_currency(id, currency) == balance
+  end
+
+  defp fund_gigax_purchase!(id) do
+    [{currency_id, price}] =
+      Enum.filter(Vendor.buy_price(@amp_power_upgrade), fn {type, amount} ->
+        type != 0 and amount > 0
+      end)
+
+    currency = Inventory.currency_field(currency_id)
+    assert currency in CharacterCurrency.currency_fields()
+    assert Vendor.buy_stack_count(@amp_power_upgrade) == 1
+
+    # Seed the actual client price directly so the normal rewards cap does
+    # not prevent this fixture from having enough to buy the item.
+    balance = price + 1
+
+    id
+    |> Inventory.get_or_create_currency()
+    |> CharacterCurrency.changeset(%{currency => balance})
+    |> Repo.update!()
+
+    {currency, balance}
+  end
+
+  defp purchase_upgrade(session) do
+    assert {:ok, %{items: stock}} = Vendor.open(@merchant_gigax, 88)
+    assert %{index: index} = Enum.find(stock, &(&1.item_id == @amp_power_upgrade))
+
+    packet =
+      PacketWriter.new()
+      |> PacketWriter.write_uint32(index)
+      |> PacketWriter.write_uint32(1)
+      |> PacketWriter.to_binary()
+
+    VendorPurchaseHandler.handle(packet, session)
+  end
+
+  defp assert_stale_merge_refused(%{character: %{id: id}, item: destination}, spent_stack) do
+    # The source is inserted after the destination so the guarded lookup sees
+    # the changed row in each position of its ID lock order across the tests.
+    if spent_stack == :source do
+      destination |> InventoryItem.stack_changeset(%{quantity: 1}) |> Repo.update!()
+    end
+
+    source =
+      Repo.insert!(%InventoryItem{
+        character_id: id,
+        item_id: @amp_power_upgrade,
+        slot: 1,
+        quantity: if(spent_stack == :source, do: 2, else: 1),
+        max_stack: 99
+      })
+
+    assert destination.id < source.id
+    spent = if spent_stack == :source, do: source, else: destination
+    granted = %{ActionSets.new_state() | bonus_power: 1}
+    session = %{session_data: %{character_id: id}}
+    packet = move_packet(1, 0)
+    test = self()
+
+    {progression, progression_pid} =
+      worker(fn ->
+        Repo.transaction(fn ->
+          assert {:ok, _receipt} =
+                   Persistence.save_with_item(id, granted, %{character_id: id, guid: spent.id})
+
+          send(test, :progression_saved)
+          await_commit()
+        end)
+      end)
+
+    assert_receive :progression_saved, @wait
+    {merge, merge_pid} = worker(fn -> ItemMoveHandler.handle(packet, session) end)
+
+    # The move read the old counts before it reached the locked stack. The
+    # grant commits while it waits, invalidating the planned merge.
+    wait_for_lock(merge_pid, progression_pid)
+    send(progression.pid, :commit)
+
+    assert {:ok, :ok} = Task.await(progression, @wait)
+    assert {:ok, ^session} = Task.await(merge, @wait)
+
+    assert Enum.map(upgrade_stacks(id), &{&1.id, &1.quantity}) == [
+             {destination.id, 1},
+             {source.id, 1}
+           ]
+
+    assert ActionSets.load(id) == granted
+
+    # A fresh merge of the remaining stacks succeeds without changing the total.
+    assert {:reply_multi_world_encrypted, packets, ^session} =
+             ItemMoveHandler.handle(packet, session)
+
+    assert Enum.map(packets, &elem(&1, 0)) == [
+             :server_item_stack_count_update,
+             :server_item_delete
+           ]
+
+    assert [%{slot: 0, quantity: 2}] = upgrade_stacks(id)
+    assert ActionSets.load(id) == granted
+  end
+
+  defp upgrade_stacks(id) do
+    id |> Inventory.get_items() |> Enum.filter(&(&1.item_id == @amp_power_upgrade))
+  end
+
+  defp split_packet(source) do
+    PacketWriter.new()
+    |> PacketWriter.write_uint64(source)
+    |> PacketWriter.write_bits(1, 9)
+    |> PacketWriter.write_uint32(1)
+    |> PacketWriter.write_uint32(1)
+    |> PacketWriter.to_binary()
+  end
+
+  defp move_packet(from_slot, to_slot) do
+    PacketWriter.new()
+    |> PacketWriter.write_bits(1, 9)
+    |> PacketWriter.write_uint32(from_slot)
+    |> PacketWriter.write_bits(1, 9)
+    |> PacketWriter.write_uint32(to_slot)
+    |> PacketWriter.to_binary()
+  end
+
+  defp worker(fun) do
+    test = self()
+
+    task =
+      Task.async(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        %{rows: [[backend]]} = Repo.query!("SELECT pg_backend_pid()")
+        send(test, {:backend, self(), backend})
+        fun.()
+      end)
+
+    pid = task.pid
+    assert_receive {:backend, ^pid, backend}, @wait
+    {task, backend}
+  end
+
+  defp wait_for_lock(waiting, blocking) do
+    assert waiting != blocking
+
+    TestHelpers.wait_until(fn ->
+      Repo.query!("SELECT $2::int = ANY(pg_blocking_pids($1::int))", [waiting, blocking]).rows ==
+        [[true]]
+    end, @wait)
+  end
+
+  defp await_commit do
+    receive do
+      :commit -> :ok
+    after
+      @wait -> flunk("transaction was not released")
+    end
+  end
+end

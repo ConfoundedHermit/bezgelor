@@ -417,7 +417,8 @@ defmodule BezgelorWorld.Portal do
   playing. What an online character holds is saved as it changes, so the
   stored state is current either way.
   """
-  @spec ability_state(non_neg_integer()) :: {:ok, map(), boolean()} | {:error, :no_character}
+  @spec ability_state(non_neg_integer()) ::
+          {:ok, map(), boolean()} | {:error, :no_character | :storage_unavailable}
   def ability_state(character_id) do
     case BezgelorDb.Characters.get_character(character_id) do
       nil ->
@@ -425,8 +426,11 @@ defmodule BezgelorWorld.Portal do
 
       character ->
         character = %{id: character.id, class: character.class, level: character.level || 1}
-        state = BezgelorWorld.Ability.Persistence.load(character)
-        {:ok, BezgelorWorld.Ability.View.summary(state, character), online_session(character_id) != nil}
+
+        with {:ok, state} <- BezgelorWorld.Ability.Persistence.fetch(character) do
+          {:ok, BezgelorWorld.Ability.View.summary(state, character),
+           WorldManager.get_session_by_character(character_id) != nil}
+        end
     end
   end
 
@@ -439,13 +443,9 @@ defmodule BezgelorWorld.Portal do
   @spec ability_command(non_neg_integer(), term()) :: :ok | {:error, term()}
   def ability_command(character_id, action) do
     result =
-      with {:session, %{zone_id: zone_id, entity_guid: guid} = session}
-           when is_integer(zone_id) and is_integer(guid) <- {:session, online_session(character_id)},
-           :ok <-
-             BezgelorWorld.Zone.Instance.spec_admin({zone_id, Map.get(session, :instance_id) || 1}, guid, action) do
-        :ok
-      else
-        _ -> offline_ability_command(character_id, action)
+      case WorldManager.get_session_by_character(character_id) do
+        nil -> offline_ability_command(character_id, action)
+        session -> online_ability_command(session, action)
       end
 
     Logger.info("[Portal] Ability #{inspect(action)} for character #{character_id}: #{inspect(result)}")
@@ -459,6 +459,19 @@ defmodule BezgelorWorld.Portal do
     result
   end
 
+  defp online_ability_command(%{zone_id: zone_id, entity_guid: guid} = session, action)
+       when is_integer(zone_id) and is_integer(guid) do
+    BezgelorWorld.Zone.Instance.spec_admin(
+      {zone_id, Map.get(session, :instance_id) || 1},
+      guid,
+      action
+    )
+  catch
+    :exit, _ -> {:error, :zone_unavailable}
+  end
+
+  defp online_ability_command(_session, _action), do: {:error, :zone_unavailable}
+
   defp offline_ability_command(character_id, action) do
     case BezgelorDb.Characters.get_character(character_id) do
       nil ->
@@ -466,16 +479,11 @@ defmodule BezgelorWorld.Portal do
 
       character ->
         character = %{id: character.id, class: character.class, level: character.level || 1}
-        state = BezgelorWorld.Ability.Persistence.load(character)
-        new = BezgelorWorld.Zone.SpecHooks.admin_change(state, action)
-        BezgelorWorld.Ability.Persistence.save(character_id, new)
-    end
-  end
 
-  defp online_session(character_id) do
-    case WorldManager.get_session_by_character(character_id) do
-      %{zone_id: zone_id, entity_guid: guid} = session when is_integer(zone_id) and is_integer(guid) -> session
-      _ -> nil
+        with {:ok, state} <- BezgelorWorld.Ability.Persistence.fetch(character) do
+          new = BezgelorWorld.Zone.SpecHooks.admin_change(state, action)
+          BezgelorWorld.Ability.Persistence.save(character_id, new)
+        end
     end
   end
 
