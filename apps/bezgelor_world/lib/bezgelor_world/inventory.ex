@@ -70,7 +70,13 @@ defmodule BezgelorWorld.Inventory do
   ]
   @locations %{equipped: @equipped, bag: @inventory, bank: @bank}
 
-  defstruct character_id: nil, bags: %{}, original: %{}, new_items: [], packets: [], next_ref: 1
+  defstruct character_id: nil,
+            bags: %{},
+            original: %{},
+            new_items: [],
+            checked_stacks: MapSet.new(),
+            packets: [],
+            next_ref: 1
 
   @type t :: %__MODULE__{}
 
@@ -329,12 +335,19 @@ defmodule BezgelorWorld.Inventory do
         |> push(%ServerItemMove{guid: item.id, location: item.location, bag_index: item.index})
         |> bind_if_equipped(item)
 
+      dst when dst.id == item.id ->
+        model
+
       dst ->
         cond do
           stack_merge?(item, dst) ->
             new_count = min(dst.quantity + item.quantity, dst.info.max_stack)
             old_count = item.quantity - (new_count - dst.quantity)
-            model = stack_count_update(model, dst, new_count)
+
+            model =
+              model
+              |> expect_stack_counts([item.id, dst.id])
+              |> stack_count_update(dst, new_count)
 
             if old_count == 0,
               do: delete_item(model, item, :loot),
@@ -510,6 +523,9 @@ defmodule BezgelorWorld.Inventory do
     |> push(%ServerItemStackCountUpdate{guid: item.id, stack_count: count, reason: reason})
   end
 
+  defp expect_stack_counts(model, ids),
+    do: %{model | checked_stacks: Enum.into(ids, model.checked_stacks)}
+
   defp delete_item(model, item, reason) do
     model
     |> drop(item)
@@ -572,6 +588,7 @@ defmodule BezgelorWorld.Inventory do
 
         model =
           %{model | next_ref: ref + 1, new_items: model.new_items ++ [new_item.id]}
+          |> expect_stack_counts([guid])
           |> put(new_item)
           |> push({:item_add, new_item.id, :no_reason})
           |> stack_count_update(item, item.quantity - count)
@@ -896,6 +913,11 @@ defmodule BezgelorWorld.Inventory do
   def changes(%__MODULE__{} = model, ids \\ %{}) do
     current = Map.new(items(model), &{&1.id, &1})
 
+    stack_checks =
+      for id <- model.checked_stacks,
+          %{stored: stored} <- [Map.get(model.original, id)],
+          do: {:check_stack, stored}
+
     updates =
       Enum.flat_map(model.original, fn {id, before} ->
         case Map.get(current, id) do
@@ -955,7 +977,7 @@ defmodule BezgelorWorld.Inventory do
          |> put_id(Map.get(ids, ref))}
       end
 
-    updates ++ inserts
+    stack_checks ++ updates ++ inserts
   end
 
   defp put_id(attrs, nil), do: attrs
@@ -991,7 +1013,10 @@ defmodule BezgelorWorld.Inventory do
   `load/1` returns the inventory as this commit left it. Without it (or
   inside a transaction: mail, trade, crafting, vendor, quest rewards) the
   write is done here, after the queued ones, and `{:error, reason}` means
-  nothing changed.
+  nothing changed. A caller that flushed before taking its own row lock
+  can pass `flush_pending: false` to avoid waiting on a writer behind it.
+  Confirmed transactions can pass `check_stack_changes: true` to reject
+  mismatches on existing stacks they resize or remove.
 
   The item counts that changed go on the event stream (`item.acquired` /
   `item.removed`, `BezgelorWorld.EconomyEvents`) with `opts[:reason]` as the
@@ -1002,7 +1027,7 @@ defmodule BezgelorWorld.Inventory do
   @spec commit(%__MODULE__{}, keyword()) :: {:ok, [struct()]} | {:error, term()}
   def commit(%__MODULE__{} = model, opts \\ []) do
     with {:ok, ids} <- reserve_ids(model),
-         changes = changes(model, ids),
+         changes = check_stack_changes(changes(model, ids), opts),
          :ok <- persist(model, changes, ids, opts) do
       rows = new_rows(changes)
 
@@ -1032,6 +1057,21 @@ defmodule BezgelorWorld.Inventory do
     end
   end
 
+  defp check_stack_changes(changes, opts) do
+    if Keyword.get(opts, :check_stack_changes, false) do
+      checks =
+        Enum.flat_map(changes, fn
+          {:quantity, before, _} -> [{:check_stack, before}]
+          {:delete, before} -> [{:check_stack, before}]
+          _ -> []
+        end)
+
+      checks ++ changes
+    else
+      changes
+    end
+  end
+
   defp persist(_model, [], _ids, _opts), do: :ok
 
   defp persist(%{character_id: cid} = model, changes, ids, opts) do
@@ -1045,7 +1085,8 @@ defmodule BezgelorWorld.Inventory do
       )
     else
       # Queued commits first: these changes may refer to their rows.
-      if is_integer(cid), do: WriteBehind.flush(cid, [:inventory])
+      if is_integer(cid) and Keyword.get(opts, :flush_pending, true),
+        do: WriteBehind.flush(cid, [:inventory])
 
       case Db.apply_changes(changes) do
         {:ok, _rows} -> :ok

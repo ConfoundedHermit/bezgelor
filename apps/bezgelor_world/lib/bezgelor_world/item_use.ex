@@ -9,6 +9,8 @@ defmodule BezgelorWorld.ItemUse do
   `use` is `%{guid: item guid, character_id: id, zone: {world, instance}, entity_guid: guid}`.
   """
 
+  alias BezgelorDb.{Characters, Repo, WriteBehind}
+  alias BezgelorDb.Inventory, as: DbInventory
   alias BezgelorProtocol.{Connection, PacketWriter}
   alias BezgelorWorld.Inventory
   alias BezgelorWorld.Zone.Instance, as: ZoneInstance
@@ -18,21 +20,9 @@ defmodule BezgelorWorld.ItemUse do
   @doc "Use the item up (a charge or one of the stack) and tell the client."
   @spec consume(map(), pid()) :: :ok
   def consume(%{guid: guid, character_id: character_id} = use, connection) do
-    model = Inventory.load(character_id)
-
-    with %{} = item <- Inventory.get_item_by_guid(model, guid),
-         {:ok, model} <- Inventory.use_item(model, item),
+    with {:ok, model} <- use_item(character_id, guid),
          {:ok, packets} <- Inventory.commit(model) do
-      for packet <- packets do
-        {:ok, writer} = packet.__struct__.write(packet, PacketWriter.new())
-        Connection.send_packet(connection, packet.__struct__.opcode(), PacketWriter.to_binary(writer))
-      end
-
-      # CollectItem quest objectives count what is in the bags.
-      with {world_id, instance_id} <- use[:zone],
-           do: ZoneInstance.items_changed({world_id, instance_id}, use[:entity_guid], :all)
-
-      :ok
+      notify(use, connection, packets)
     else
       other ->
         Logger.debug("[ItemUse] #{guid} not used up: #{inspect(other)}")
@@ -42,5 +32,67 @@ defmodule BezgelorWorld.ItemUse do
     error ->
       Logger.warning("[ItemUse] using item #{inspect(guid)} up failed: #{Exception.message(error)}")
       :ok
+  end
+
+  @doc "Consume an item and save its effect in one database transaction, without publishing either."
+  @spec consume_with(map(), (-> :ok | {:error, term()})) ::
+          {:ok, {[struct()], [{integer(), integer()}]}} | {:error, term()}
+  def consume_with(%{guid: guid, character_id: character_id}, save_effect) do
+    with :ok <- WriteBehind.flush(character_id, [:inventory]) do
+      Repo.transaction(fn ->
+        with :ok <- Characters.lock_for_write(character_id),
+             {:ok, model} <- use_locked_item(character_id, guid),
+             {:ok, packets} <- Inventory.commit(model, emit: false, flush_pending: false),
+             :ok <- save_effect.() do
+          {packets, Inventory.item_deltas(model)}
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+    end
+  rescue
+    error -> {:error, error}
+  catch
+    :exit, reason -> {:error, reason}
+  end
+
+  @doc "Notify the player and quest system after a combined use has committed."
+  def publish(use, connection, {packets, deltas}) do
+    BezgelorWorld.EconomyEvents.items(use.character_id, deltas, :consume_charge)
+    notify(use, connection, packets)
+  end
+
+  defp use_item(character_id, guid) do
+    model = Inventory.load(character_id)
+    spend(model, guid)
+  end
+
+  # A competing stack edit must not make this cast write the same quantity
+  # another operation already wrote. Price the use from the locked row.
+  defp use_locked_item(character_id, guid) do
+    case DbInventory.get_item_for_update(character_id, guid) do
+      nil -> {:error, :no_item}
+      row -> spend(Inventory.new(character_id, [row]), guid)
+    end
+  end
+
+  defp spend(model, guid) do
+    case Inventory.get_item_by_guid(model, guid) do
+      nil -> {:error, :no_item}
+      item -> Inventory.use_item(model, item)
+    end
+  end
+
+  defp notify(use, connection, packets) do
+    for packet <- packets do
+      {:ok, writer} = packet.__struct__.write(packet, PacketWriter.new())
+      Connection.send_packet(connection, packet.__struct__.opcode(), PacketWriter.to_binary(writer))
+    end
+
+    # CollectItem quest objectives count what is in the bags.
+    with {world_id, instance_id} <- use[:zone],
+         do: ZoneInstance.items_changed({world_id, instance_id}, use[:entity_guid], :all)
+
+    :ok
   end
 end

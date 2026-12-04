@@ -11,7 +11,7 @@ defmodule BezgelorWorld.Handler.VendorPurchaseHandler do
   def handle(payload, state) do
     case ClientVendorPurchase.read(PacketReader.new(payload)) do
       {:ok, p, _} ->
-        InventoryHandler.run(
+        InventoryHandler.run_vendor(
           state,
           "ClientVendorPurchase",
           fn model, money -> Vendor.purchase(model, money, p.vendor_index, p.vendor_item_qty) end,
@@ -52,7 +52,7 @@ defmodule BezgelorWorld.Handler.VendorSellHandler do
   def handle(payload, state) do
     case ClientVendorSell.read(PacketReader.new(payload)) do
       {:ok, p, _} ->
-        InventoryHandler.run(
+        InventoryHandler.run_vendor(
           state,
           "ClientSellItemToVendor",
           fn model -> Vendor.sell(model, p.item_location, p.quantity) end,
@@ -78,7 +78,7 @@ defmodule BezgelorWorld.Handler.VendorSellJunkHandler do
   def handle(payload, state) do
     {:ok, _, _} = ClientSellJunkToVendor.read(PacketReader.new(payload))
 
-    InventoryHandler.run(
+    InventoryHandler.run_vendor(
       state,
       "ClientSellJunkToVendor",
       &Vendor.sell_junk/1,
@@ -100,7 +100,7 @@ defmodule BezgelorWorld.Handler.VendorBuybackHandler do
   def handle(payload, state) do
     case ClientBuybackItemFromVendor.read(PacketReader.new(payload)) do
       {:ok, p, _} ->
-        InventoryHandler.run(
+        InventoryHandler.run_vendor(
           state,
           "ClientBuybackItemFromVendor",
           fn model, money -> Vendor.buyback(model, money, p.unique_id) end,

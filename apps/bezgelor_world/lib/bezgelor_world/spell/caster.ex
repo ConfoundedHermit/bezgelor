@@ -397,6 +397,7 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:summon_trap, non_neg_integer(), map()}
           | {:summon_creature, non_neg_integer(), map()}
           | {:item_used, map()}
+          | {:progression_item_used, map(), term(), map()}
           | {:rapid_transport_fare, non_neg_integer(), non_neg_integer() | nil}
 
   @typedoc """
@@ -1411,11 +1412,6 @@ defmodule BezgelorWorld.Spell.Caster do
 
         caster = %{caster | pending: pending}
 
-        # An item's cast uses the item up when it executes, not when it starts:
-        # a cast that is cancelled or interrupted first costs nothing.
-        item_actions =
-          if index == 0 and Map.get(cast, :item_use), do: [{:item_used, cast.item_use}], else: []
-
         # Threshold spells start their cooldown when their window closes;
         # others on their first execution.
         {caster, cooldown_actions} =
@@ -1503,6 +1499,9 @@ defmodule BezgelorWorld.Spell.Caster do
 
         effect_actions = activation_actions(effect_actions, cast, spell4, unit, index)
         {caster, effect_actions} = dedupe_activations(caster, cast_id, cast, effect_actions)
+
+        {item_actions, effect_actions} =
+          item_execution(cast, spell4, unit.guid, index, last?, effect_actions)
 
         # ModifySpellCooldown effects change the caster's own cooldowns. The
         # client applies the effect itself when ServerSpellGo lists it
@@ -1652,6 +1651,36 @@ defmodule BezgelorWorld.Spell.Caster do
            completed_action(last?, unit, spell4, hit) ++ teleports ++ proxy_actions ++ next}
     end
   end
+
+  # Items are used up at execution, not at cast start. A one-step item whose
+  # only effect is a self-grant of ability progression must do both writes
+  # together. Even a spell that produced no grant must not consume it.
+  defp item_execution(%{item_use: use} = cast, spell4, guid, 0, last?, actions) when is_map(use) do
+    case last? && Store.get_spell4_effects(spell4.id) do
+      [%{effectType: type, targetFlags: @target_caster}]
+      when type in [
+             @effect_unlock_action_bar,
+             @effect_unlock_inlaid_augment,
+             @effect_give_ability_points,
+             @effect_give_augment_power
+           ] ->
+        {grants, actions} = Enum.split_with(actions, &match?({:spec_grant, ^guid, _}, &1))
+
+        grant =
+          case grants do
+            [{:spec_grant, ^guid, grant}] -> grant
+            _ -> nil
+          end
+
+        request = %{spell4_id: spell4.id, client_cast_id: cast.client_cast_id}
+        {[{:progression_item_used, use, grant, request}], actions}
+
+      _ ->
+        {[{:item_used, use}], actions}
+    end
+  end
+
+  defp item_execution(_cast, _spell4, _guid, _index, _last?, actions), do: {[], actions}
 
   # The cast of a unit's activate spell (ClientActivateUnitCast, `activate_unit`): the
   # activation counts when the spell executes, not when the client asked. The quest steps
