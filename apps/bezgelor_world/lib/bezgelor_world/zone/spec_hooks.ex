@@ -28,6 +28,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   alias BezgelorCore.Entity
   alias BezgelorData.{Abilities, Amps, Store}
+  alias BezgelorData.Paths, as: PathData
   alias BezgelorProtocol.{AbilityPackets, Connection}
 
   alias BezgelorProtocol.Packets.World.{
@@ -46,7 +47,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   alias BezgelorWorld.Ability.{Loadout, Persistence, Result, Wallet}
   alias BezgelorWorld.ItemUse
-  alias BezgelorWorld.Zone.PlayerResources
+  alias BezgelorWorld.Zone.{PlayerPaths, PlayerResources}
 
   require Logger
 
@@ -223,8 +224,34 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     }
   end
 
+  defp active_path_bases(%{path: %{active: path}} = info), do: path_bases(info, path)
+  defp active_path_bases(_info), do: []
+
+  defp inactive_path_base?(%{path: %{active: active, entries: entries}} = info, base) do
+    Enum.any?(entries, fn
+      {path, %{unlocked: true}} when path != active -> base in path_bases(info, path)
+      _ -> false
+    end)
+  end
+
+  defp inactive_path_base?(_info, _base), do: false
+
+  defp path_bases(info, path) do
+    path
+    |> PathData.ability_spells(PlayerPaths.level(info, path))
+    |> Enum.map(&AbilityPackets.spell4_base/1)
+    |> Enum.reject(&is_nil/1)
+  end
+
   # ClientRequestActionSetChanges
   defp handle(state, guid, info, spec, ctx, {:changes, %ClientRequestActionSetChanges{} = packet}) do
+    ctx =
+      Map.merge(ctx, %{
+        gadget_base: fn -> AbilityPackets.equipped_gadget_base(info.character) end,
+        path_bases: active_path_bases(info),
+        inactive_path_base?: fn base -> inactive_path_base?(info, base) end
+      })
+
     request = %{
       spec: packet.action_set_index,
       actions: packet.actions,
@@ -410,10 +437,18 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   end
 
   # ClientNonSpellActionSetChanges
-  defp handle(state, guid, info, spec, _ctx, {:shortcut, %ClientNonSpellActionSetChanges{} = packet}) do
+  defp handle(
+         state,
+         guid,
+         info,
+         spec,
+         ctx,
+         {:shortcut, %ClientNonSpellActionSetChanges{} = packet}
+       ) do
     result =
       Loadout.set_shortcut(
         spec,
+        ctx,
         packet.spec_index,
         packet.action_bar_index,
         packet.shortcut_type,

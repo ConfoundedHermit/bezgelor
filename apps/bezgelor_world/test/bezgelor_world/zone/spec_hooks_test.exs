@@ -855,7 +855,32 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
 
       flush(pid)
       assert info(pid).spec.sets[0].shortcuts == %{12 => {3, 26}}
-      assert Persistence.load(%{id: @id, class: 1, level: 15}).sets[0].shortcuts == %{12 => {3, 26}}
+
+      assert Persistence.load(%{id: @id, class: 1, level: 15}).sets[0].shortcuts == %{
+               12 => {3, 26}
+             }
+    end
+
+    test "a shortcut edit cannot change the saved bar of a locked set", %{zone: zone, pid: pid} do
+      enter(zone)
+      before = info(pid).spec
+      character = %{id: @id, class: 1, level: 15}
+      saved = Persistence.load(character)
+
+      Instance.spec_request(
+        zone,
+        @guid,
+        {:shortcut,
+         %ClientNonSpellActionSetChanges{
+           action_bar_index: 12,
+           shortcut_type: 3,
+           object_id: 26,
+           spec_index: 2
+         }}
+      )
+
+      assert info(pid).spec == before
+      assert Persistence.load(character) == saved
     end
   end
 
