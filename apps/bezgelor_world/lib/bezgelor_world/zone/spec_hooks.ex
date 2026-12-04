@@ -325,7 +325,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     with true <- type != :invalid or {:error, :invalid_respec_type},
          {:ok, new, changes} <- Loadout.respec_amps(spec, ctx, packet.spec_index, type),
          {:ok, new, wallet_packets} <- save_spec(state, guid, info, new, changes.price) do
-      state = put_spec(state, guid, info, new)
+      state = put_spec(state, guid, info, new, packet.spec_index)
       send_money(info, wallet_packets)
 
       send_all(info, [
@@ -365,7 +365,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   defp handle(state, guid, info, spec, ctx, {:commit_amps, %ClientCommitAmpSpec{amps: amps}}) do
     with {:ok, new, changes} <- Loadout.commit_amps(spec, ctx, amps),
          {:ok, new, wallet_packets} <- save_spec(state, guid, info, new, changes.price) do
-      state = put_spec(state, guid, info, new)
+      state = put_spec(state, guid, info, new, new.active)
       send_money(info, wallet_packets)
       send_all(info, [AbilityPackets.amp_list_packet(new, new.active)])
       # An ability the AMPs just granted may be one with charges.
@@ -777,8 +777,9 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # what stays on that set's bar: an ability leaves a set when that set's AMPs stop granting it
   # (drop_lost/3), as the login does (with_defaults), before the state is saved; a switch of the
   # active set changes no set's AMPs, so every set keeps its abilities and their tiers.
-  defp put_spec(state, guid, info, new) do
-    old_amps = Loadout.amps(info.spec)
+  defp put_spec(state, guid, info, new, amp_edit_index \\ nil) do
+    old = info.spec
+    old_amps = Loadout.amps(old)
     new_amps = Loadout.amps(new)
     amps_changed? = old_amps != new_amps
     character = character_at(state, guid, info)
@@ -800,7 +801,24 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
     info = if amps_changed?, do: sync_amp_abilities(guid, info, character, gone), else: info
 
+    if is_integer(amp_edit_index) do
+      refresh_amp_edit(info, old, amp_edit_index, character.level, gone == [])
+    end
+
     put_in(state.player_info[guid], info)
+  end
+
+  defp refresh_amp_edit(%{spec: new} = info, old, index, level, refresh_bar?) do
+    # A global book removal already resends all bars. An inactive edit can prune a bar without one.
+    if refresh_bar? and Loadout.set(old, index).slots != Loadout.set(new, index).slots do
+      send_all(info, [AbilityPackets.action_set_packet(new, index, level)])
+    end
+
+    # This packet has no set index. An inactive set's balance is sent when it becomes active.
+    if index == new.active do
+      points = AbilityPackets.ability_points_packet(new, level)
+      if points != AbilityPackets.ability_points_packet(old, level), do: send_all(info, [points])
+    end
   end
 
   defp character_at(state, guid, info) do

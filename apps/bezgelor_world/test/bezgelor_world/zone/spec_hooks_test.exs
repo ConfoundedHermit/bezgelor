@@ -10,6 +10,7 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
   alias BezgelorCore.{Entity, EntityId}
   alias BezgelorData.Abilities
   alias BezgelorDb.ActionSets
+  alias BezgelorProtocol.AbilityPackets
   alias BezgelorProtocol.Packets.World.{ClientCommitAmpSpec, ClientNonSpellActionSetChanges}
   alias BezgelorProtocol.Packets.World.{ClientRequestActionSetChanges, ClientRespecAmps}
   alias BezgelorWorld.Ability.{Loadout, Persistence, Wallet}
@@ -567,24 +568,102 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
       assert Persistence.load(character) == before
     end
 
-    test "respeccing the AMP out of a set takes its ability off that set's bar", %{zone: zone, pid: pid} do
-      character = %{id: @id, name: "Spec", race: 1, sex: 0, class: 1, level: 25, faction_id: 167}
-      state = Persistence.load(character)
-      set1 = %{Loadout.set(state, 1) | amps: [@tremor_amp], slots: %{0 => @tremor_base}, tiers: %{@tremor_base => 2}}
-      :ok = Persistence.save(@id, %{put_in(state.sets[1], set1) | active: 1})
+    defp tiered_tremor(set, tier) do
+      %{
+        set
+        | amps: [@tremor_amp],
+          slots: %{0 => @tremor_base, 1 => @reserves},
+          tiers: %{@tremor_base => tier}
+      }
+    end
+
+    for {kind, request} <- [
+          respec: {:respec, %ClientRespecAmps{spec_index: 1, respec_type: 2, value: @tremor_amp}},
+          commit: {:commit_amps, %ClientCommitAmpSpec{amps: []}}
+        ] do
+      test "an active AMP #{kind} republishes the pruned bar and refunded points", %{
+        zone: zone,
+        pid: pid
+      } do
+        character = %{id: @id, class: 1, level: 25}
+        state = Persistence.load(character)
+        set1 = tiered_tremor(Loadout.set(state, 1), 2)
+        :ok = Persistence.save(@id, %{put_in(state.sets[1], set1) | active: 1})
+        Wallet.set_memory(@id, 1_000_000)
+
+        enter(zone, 25)
+        assert @tremor_base in info(pid).spells.action_set
+        total = Abilities.tier_points(25)
+        assert Loadout.available_tier_points(info(pid).spec, 1, 25) == total - 1
+        _ = sent()
+
+        Instance.spec_request(zone, @guid, unquote(Macro.escape(request)))
+        flush(pid)
+        packets = sent()
+        info = info(pid)
+        expected = %{set1 | amps: [], slots: %{1 => @reserves}, tiers: %{}}
+        assert info.spec.sets[1] == expected
+        assert Persistence.load(character).sets[1] == expected
+        refute @tremor_base in AbilityPackets.present(info.spells.abilities)
+
+        bar = AbilityPackets.encode(AbilityPackets.action_set_packet(info.spec, 1, 25))
+        assert Enum.count(packets, &(&1 == bar)) == 1
+        assert points(packets) == [{total, total}]
+      end
+    end
+
+    test "an inactive AMP respec refreshes only its bar without changing the active balance", %{
+      zone: zone,
+      pid: pid
+    } do
+      character = %{id: @id, class: 1, level: 25}
+      spec = Persistence.load(character)
+      set0 = tiered_tremor(Loadout.set(spec, 0), 3)
+      set1 = tiered_tremor(Loadout.set(spec, 1), 2)
+      :ok = Persistence.save(@id, %{spec | sets: %{0 => set0, 1 => set1}})
       Wallet.set_memory(@id, 1_000_000)
 
       enter(zone, 25)
-      settle(pid)
-      assert info(pid).spells.action_set == [@tremor_base]
+      before = info(pid)
+      assert @tremor_base in before.spells.abilities
+      _ = sent()
 
-      Instance.spec_request(zone, @guid, {:respec, %ClientRespecAmps{spec_index: 1, respec_type: 2, value: @tremor_amp}})
-      settle(pid)
+      Instance.spec_request(
+        zone,
+        @guid,
+        {:respec, %ClientRespecAmps{spec_index: 1, respec_type: 2, value: @tremor_amp}}
+      )
+
+      flush(pid)
       info = info(pid)
-      assert info.spec.sets[1].amps == []
-      assert info.spec.sets[1].slots == %{}
-      assert info.spec.sets[1].tiers == %{}
-      refute @tremor_base in BezgelorProtocol.AbilityPackets.present(info.spells.abilities)
+      expected = %{set1 | amps: [], slots: %{1 => @reserves}, tiers: %{}}
+      assert info.spec.sets[1] == expected
+      assert info.spec.sets[0] == set0
+      assert info.spells.abilities == before.spells.abilities
+
+      packets = sent()
+      bar = AbilityPackets.encode(AbilityPackets.action_set_packet(info.spec, 1, 25))
+      assert Enum.filter(packets, &(elem(&1, 0) == :server_action_set)) == [bar]
+      refute :server_ability_book in opcodes(packets)
+      assert points(packets) == []
+
+      Instance.spec_request(zone, @guid, {:set_spec, 1})
+      flush(pid)
+      total = Abilities.tier_points(25)
+      assert points(sent()) == [{total, total}]
+      assert info(pid).spells.action_set == [@reserves]
+
+      Instance.leave(zone, @guid)
+      flush(pid)
+      enter(zone, 25)
+      assert info(pid).spec.active == 1
+      assert info(pid).spec.sets[0] == set0
+      assert info(pid).spec.sets[1] == expected
+      assert info(pid).spells.action_set == [@reserves]
+    end
+
+    defp points(packets) do
+      for {:server_ability_points, data} <- packets, do: AmpWire.decode_ability_points(data)
     end
   end
 
