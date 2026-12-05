@@ -414,6 +414,12 @@ defmodule BezgelorWorld.Ability.Loadout do
     end
   end
 
+  @doc "The selected stance if still usable at this level, otherwise the first stance."
+  @spec effective_stance(non_neg_integer(), non_neg_integer(), pos_integer()) :: non_neg_integer()
+  def effective_stance(class, index, level) do
+    if index in stances(class, level), do: index, else: 0
+  end
+
   @doc "How many stances the class defines (the indexes the client may send)."
   @spec stance_count(non_neg_integer()) :: non_neg_integer()
   def stance_count(class) do

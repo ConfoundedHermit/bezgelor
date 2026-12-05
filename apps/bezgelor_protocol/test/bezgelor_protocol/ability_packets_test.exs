@@ -145,5 +145,47 @@ defmodule BezgelorProtocol.AbilityPacketsTest do
       assert st.sets[0].slots == %{1 => 38017}
       assert st.sets[0].tiers == %{}
     end
+
+    test "retained spells use only ranks and slots that fit the entry level" do
+      rampage = 37968
+      kick = 38017
+
+      set = %{
+        ActionSets.empty_set()
+        | slots: %{0 => @relentless, 1 => rampage, 7 => kick},
+          tiers: %{@relentless => 3, rampage => 2}
+      }
+
+      saved = %{ActionSets.new_state() | sets: %{0 => set}, bonus_tier_points: 1}
+      character = %{@warrior | level: 10}
+      projected = AbilityPackets.with_defaults(saved, character)
+      assert projected.sets[0].tiers == %{@relentless => 2, rampage => 2}
+
+      overspent = AbilityPackets.with_defaults(%{saved | bonus_tier_points: 0}, character)
+      assert overspent.sets[0].tiers == %{}
+      assert overspent.sets[0].slots == set.slots
+
+      locked = AbilityPackets.with_defaults(saved, %{character | level: 9})
+      assert locked.sets[0].slots == %{0 => @relentless, 1 => rampage}
+    end
+
+    test "the preferred allocation still respects the current rank and point limits" do
+      rampage = 37968
+      set = %{
+        ActionSets.empty_set()
+        | slots: %{0 => @relentless, 1 => rampage},
+          tiers: %{@relentless => 3, rampage => 2}
+      }
+
+      chosen = Map.put(set, :preferred_tiers, %{@relentless => 3, 999_999 => 2})
+      saved = %{ActionSets.new_state() | sets: %{0 => chosen}}
+      character = %{@warrior | level: 10}
+      projected = AbilityPackets.with_defaults(saved, character)
+      assert projected.sets[0].tiers == %{@relentless => 2}
+      refute Map.has_key?(projected.sets[0], :preferred_tiers)
+
+      over_budget = put_in(saved, [:sets, 0, :preferred_tiers], set.tiers)
+      assert AbilityPackets.with_defaults(over_budget, character).sets[0].tiers == %{}
+    end
   end
 end

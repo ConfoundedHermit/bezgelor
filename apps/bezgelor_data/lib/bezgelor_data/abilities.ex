@@ -157,6 +157,11 @@ defmodule BezgelorData.Abilities do
   def tier_level(tier) when tier <= 1, do: 0
   def tier_level(tier), do: Map.get(Store.spell_tier_levels(), tier, 0)
 
+  @doc "The highest rank at or below the saved `tier` that the character's level allows."
+  @spec tier_at_level(pos_integer(), pos_integer()) :: pos_integer()
+  def tier_at_level(tier, _level) when tier <= 1, do: 1
+  def tier_at_level(tier, level), do: Enum.find(tier..1//-1, &(tier_level(&1) <= level))
+
   # -- LAS slots ----------------------------------------------------------------------------
 
   @doc """

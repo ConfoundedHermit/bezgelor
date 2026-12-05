@@ -274,10 +274,18 @@ defmodule BezgelorWorld.Zone.Instance do
   @doc """
   Remove a player that is teleporting: like `leave/2`, and also returns its
   running spell cooldowns (`%{spell4_id => remaining_ms}`) for the destination.
+  With `:with_spec`, include the active action set at the moment it left.
   """
   @spec transfer_out({non_neg_integer(), instance_id()}, non_neg_integer()) ::
           {:ok, Entity.t(), map()} | :error
-  def transfer_out({zone_id, instance_id}, guid) do
+  def transfer_out(zone, guid) do
+    with {:ok, entity, cooldowns, _active_spec} <- transfer_out(zone, guid, :with_spec),
+         do: {:ok, entity, cooldowns}
+  end
+
+  @spec transfer_out({non_neg_integer(), instance_id()}, non_neg_integer(), :with_spec) ::
+          {:ok, Entity.t(), map(), non_neg_integer()} | :error
+  def transfer_out({zone_id, instance_id}, guid, :with_spec) do
     GenServer.call(via_tuple(zone_id, instance_id), {:transfer_out, guid}, @call_timeout)
   end
 
@@ -876,12 +884,21 @@ defmodule BezgelorWorld.Zone.Instance do
   def spec_grant({zone_id, instance_id}, guid, grant),
     do: GenServer.cast(via_tuple(zone_id, instance_id), {:spec_grant, guid, grant})
 
-  @doc "An administrator's change to a player's action sets (`SpecHooks.admin/3`)."
-  @spec spec_admin({non_neg_integer(), instance_id()}, non_neg_integer(), term()) ::
+  @doc "An administrator's change to a player's action sets (`SpecHooks.admin/4`)."
+  @spec spec_admin(
+          {non_neg_integer(), instance_id()},
+          non_neg_integer(),
+          term(),
+          pos_integer() | nil
+        ) ::
           :ok | {:error, term()}
-  def spec_admin({zone_id, instance_id}, guid, action),
+  def spec_admin({zone_id, instance_id}, guid, action, stored_level \\ nil),
     do:
-      GenServer.call(via_tuple(zone_id, instance_id), {:spec_admin, guid, action}, @call_timeout)
+      GenServer.call(
+        via_tuple(zone_id, instance_id),
+        {:spec_admin, guid, action, stored_level},
+        @call_timeout
+      )
 
   @doc """
   A player activated (used) a unit: ClientActivateUnitCast (`:cast`, credits
@@ -2405,8 +2422,8 @@ defmodule BezgelorWorld.Zone.Instance do
   end
 
   @impl true
-  def handle_call({:spec_admin, guid, action}, _from, state) do
-    {reply, state} = SpecHooks.admin(state, guid, action)
+  def handle_call({:spec_admin, guid, action, stored_level}, _from, state) do
+    {reply, state} = SpecHooks.admin(state, guid, action, stored_level)
     {:reply, reply, state}
   end
 
@@ -2438,10 +2455,10 @@ defmodule BezgelorWorld.Zone.Instance do
 
   def handle_call({:transfer_out, guid}, _from, state) do
     case {Map.get(state.entities, guid), Map.get(state.player_info, guid)} do
-      {%Entity{type: :player} = entity, %{caster: caster}} ->
+      {%Entity{type: :player} = entity, %{caster: caster, spec: spec}} ->
         cooldowns = Caster.remaining_cooldowns(caster, System.monotonic_time(:millisecond))
         state = duel_hook(state, &DuelHooks.left(&1, guid, :teleport))
-        {:reply, {:ok, entity, cooldowns}, drop_player(state, guid, :disconnect)}
+        {:reply, {:ok, entity, cooldowns, spec.active}, drop_player(state, guid, :disconnect)}
 
       _ ->
         {:reply, :error, state}
