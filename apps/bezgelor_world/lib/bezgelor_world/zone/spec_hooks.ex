@@ -985,10 +985,14 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   defp spell_update(base, tier, spec),
     do: %ServerSpellUpdate{spell4_base_id: base, tier_index: tier, spec_index: spec, activated: true}
 
-  defp send_all(%{map_entry_ref: ref, connection: connection}, packets) when is_reference(ref),
-    do: Connection.update_ability_slots(connection, ref, nil, Enum.map(packets, &AbilityPackets.encode/1))
+  defp send_all(info, packets), do: send_map_packets(info, Enum.map(packets, &AbilityPackets.encode/1))
 
-  defp send_all(info, packets), do: send_packets(info.connection, Enum.map(packets, &AbilityPackets.encode/1))
+  defp send_map_packets(_info, []), do: :ok
+
+  defp send_map_packets(%{map_entry_ref: ref, connection: connection}, packets) when is_reference(ref),
+    do: Connection.update_ability_slots(connection, ref, nil, packets)
+
+  defp send_map_packets(info, packets), do: send_packets(info.connection, packets)
 
   defp send_packets(connection, packets),
     do: Enum.each(packets, fn {opcode, data} -> Connection.send_packet(connection, opcode, data) end)
@@ -996,9 +1000,9 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # The charges of the abilities that have them at the tier now held (PlayerResources.charge_packets/1):
   # after a tier change or a switch of action set the client shows none until it is told.
   defp send_charges(state, guid) do
-    with %{connection: connection} = info <- state.player_info[guid] do
-      for {:to_player, opcode, data} <- PlayerResources.charge_packets(info),
-          do: Connection.send_packet(connection, opcode, data)
+    with %{connection: _} = info <- state.player_info[guid] do
+      packets = for {:to_player, opcode, data} <- PlayerResources.charge_packets(info), do: {opcode, data}
+      send_map_packets(info, packets)
     end
 
     :ok

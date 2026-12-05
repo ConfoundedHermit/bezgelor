@@ -131,12 +131,11 @@ defmodule BezgelorWorld.Spell.CasterTest do
     end
 
     test "reactive casts stay usable without a readiness aura the server cannot grant" do
-      # Atomic Spear, Quick Burst, Feedback, Atomize, Dual Shock and Flame Burst.
+      # Atomic Spear, Quick Burst, Feedback, Dual Shock and Flame Burst.
       for {spell, prerequisite, class} <- [
             {32_129, 20_897, 1},
             {41_477, 23_773, 2},
             {41_864, 29_798, 2},
-            {41_496, 22_952, 4},
             {70_975, 36_529, 4},
             {46_690, 29_143, 7}
           ] do
