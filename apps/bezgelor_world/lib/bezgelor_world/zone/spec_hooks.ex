@@ -139,7 +139,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   defp stance_passives(character, spec, level) do
     class = Map.get(character, :class)
-    index = effective_stance(class, spec.innate, level)
+    index = Loadout.effective_stance(class, spec.innate, level)
 
     with {:ok, row} <- Store.get_class(class),
          passive when is_integer(passive) and passive > 0 <- Map.get(row, :"spell4IdInnateAbilityPassive0#{index}", 0) do
@@ -147,11 +147,6 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     else
       _ -> []
     end
-  end
-
-  # The stance in use: the chosen one if the character can use it, else the first.
-  defp effective_stance(class, index, level) do
-    if index in Loadout.stances(class, level), do: index, else: 0
   end
 
   @doc "A player just entered: its lasting spells go on."
@@ -535,7 +530,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
          true <- Map.get(info.spells, :spec_available?, true),
          level = entity.level || 1,
          {:ok, new} <- item_grant(spec, level, grant),
-         {:ok, receipt} <- Persistence.save_with_item(character_id, new, use) do
+         {:ok, receipt} <- Persistence.edit_with_item(character_id, spec, new, use) do
       state = put_spec(state, guid, info, new)
       ItemUse.publish(use, info.connection, receipt)
       {:ok, publish_grant(state, info, new, level, grant)}
@@ -646,13 +641,17 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   `{:lock_spec, index}`, `{:bonus, power, tier_points}`, `{:bonus_power, n}`,
   `{:bonus_tier_points, n}`, `{:unlock_amp, id}`.
   """
-  @spec admin(map(), non_neg_integer(), term()) :: {:ok | {:error, atom()}, map()}
-  def admin(state, guid, action) do
+  @spec admin(map(), non_neg_integer(), term(), pos_integer() | nil) ::
+          {:ok | {:error, atom()}, map()}
+  def admin(state, guid, action, stored_level \\ nil) do
     with %{spec: spec} = info <- state.player_info[guid],
          %Entity{} = entity <- state.entities[guid],
          :ok <- admin_storage_available(info),
          character = character_at(state, guid, info),
-         {:ok, saved} <- persist_admin_change(character, action) do
+         # A portal level edit takes effect on re-entry. A bonus reduction must
+         # fit both the player still in this zone and the next login.
+         budget_level = min(character.level, stored_level || character.level),
+         {:ok, saved} <- persist_admin_change(character, action, budget_level) do
       level = entity.level || 1
       new = live_admin_build(character, spec, saved, action)
       state = put_spec(state, guid, info, new)
@@ -671,7 +670,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   @doc "Apply an administrator's change to an offline character's saved build."
   @spec admin_offline(map(), term()) :: :ok | {:error, atom()}
   def admin_offline(character, action) do
-    with {:ok, _saved} <- persist_admin_change(character, action), do: :ok
+    with {:ok, _saved} <- persist_admin_change(character, action, character.level), do: :ok
   end
 
   # As for player edits, a session that loaded fallback defaults is read-only.
@@ -687,20 +686,20 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # Apply the edit to those live bars rather than pruning them as if the player relogged.
   defp live_admin_build(character, live, saved, action) do
     build = drop_lost(character, live, admin_change(live, action))
-    %{saved | sets: build.sets}
+    %{saved | sets: build.sets, active: build.active, innate: build.innate}
   end
 
-  defp persist_admin_change(character, {:reset, :sets}) do
+  defp persist_admin_change(character, {:reset, :sets}, _budget_level) do
     with {:ok, saved} <- Persistence.fetch_saved(character),
          :ok <- Persistence.reset_sets(character.id) do
       {:ok, Loadout.reset(saved, :sets)}
     end
   end
 
-  defp persist_admin_change(character, action) do
+  defp persist_admin_change(character, action, budget_level) do
     with {:ok, saved} <- Persistence.fetch_saved(character),
          proposed = admin_change(saved, action),
-         :ok <- check_admin_budget(saved, proposed, character.level) do
+         :ok <- check_admin_budget(saved, proposed, budget_level) do
       new = drop_lost(character, saved, proposed)
       changed_sets = Map.reject(new.sets, fn {index, set} -> saved.sets[index] == set end)
 
@@ -797,10 +796,11 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     do: {:error, :storage_unavailable}
 
   defp save_spec(state, guid, info, new, price) do
-    new = drop_lost(character_at(state, guid, info), info.spec, new)
+    character = character_at(state, guid, info)
+    new = drop_lost(character, info.spec, new)
 
-    with {:ok, balance} <- Persistence.save(info.character.id, new, price) do
-      {:ok, new, Wallet.committed_charge(info.character.id, price, balance)}
+    with {:ok, balance} <- Persistence.edit(character, info.spec, new, price) do
+      {:ok, new, Wallet.committed_charge(character.id, price, balance)}
     end
   end
 
