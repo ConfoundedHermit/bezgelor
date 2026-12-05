@@ -17,6 +17,7 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
   alias BezgelorWorld.Ability.{Loadout, Persistence, Wallet}
   alias BezgelorWorld.AmpWire
   alias BezgelorWorld.Spell.PropertyModifiers
+  alias BezgelorWorld.TestHelpers
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
   # Warrior abilities: Emergency Reserves (self cast, 9 tiers), Relentless Strikes, Kick
@@ -69,7 +70,7 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
     end)
   end
 
-  defp enter(zone, level \\ 15) do
+  defp enter(zone, level \\ 15, class \\ 1) do
     conn = connection()
 
     player = %Entity{
@@ -83,7 +84,15 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
       max_health: 1000
     }
 
-    character = %{id: @id, name: "Spec", race: 1, sex: 0, class: 1, level: level, faction_id: 167}
+    character = %{
+      id: @id,
+      name: "Spec",
+      race: 1,
+      sex: 0,
+      class: class,
+      level: level,
+      faction_id: 167
+    }
     :ok = Instance.enter(zone, player, character, conn)
     conn
   end
@@ -257,6 +266,8 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
     # switching the active set is the in-play change of the active AMPs.
     @tremor_base 21806
     @tremor_amp 40
+    @mirage 33_366
+    @mirage_base 19_362
 
     defp tremor_allocation, do: AmpWire.cheapest_set(1, [@tremor_amp])
 
@@ -275,6 +286,58 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
           @id,
           put_in(state.sets[1], %{Loadout.set(state, 1) | amps: [@tremor_amp]})
         )
+    end
+
+    test "Mirage is never cast by an AMP commit, switch or re-entry", %{zone: zone, pid: pid} do
+      amps = [51, 207, 354, 816, 941]
+      state = %{ActionSets.new_state() | bonus_power: 1}
+      :ok = Persistence.save(@id, state)
+      enter(zone, 15, 3)
+      initial_vitals = info(pid).vitals
+
+      Instance.spec_request(zone, @guid, {:commit_amps, %ClientCommitAmpSpec{amps: amps}})
+      assert_mirage_idle(pid, false)
+      assert info(pid).spec.sets[0].amps == amps
+      assert info(pid).vitals == initial_vitals
+
+      Instance.spec_request(zone, @guid, {:set_spec, 1})
+      flush(pid)
+      assert info(pid).spec.active == 1
+      clear_switch_cooldown(pid)
+      Instance.spec_request(zone, @guid, {:set_spec, 0})
+      assert_mirage_idle(pid, false)
+      assert info(pid).spec.active == 0
+      assert info(pid).vitals == initial_vitals
+
+      Instance.leave(zone, @guid)
+      enter(zone, 15, 3)
+      assert info(pid).spec.sets[0].amps == amps
+      assert_mirage_idle(pid, false)
+      assert info(pid).vitals == initial_vitals
+
+      Instance.leave(zone, @guid)
+      enter(zone, 16, 3)
+      assert_mirage_idle(pid, true)
+
+      Instance.cast_spell(zone, @guid, %{spell4_base_id: @mirage_base, target_id: @guid})
+      TestHelpers.wait_until(fn ->
+        Enum.any?(BezgelorWorld.Zone.Traps.traps(flush(pid)), fn {_guid, trap} ->
+          trap.source_spell4_id == @mirage
+        end)
+      end)
+      assert @mirage in for({:server_spell_start, data} <- sent(), do: spell_start_id(data))
+    end
+
+    defp assert_mirage_idle(pid, known?) do
+      settle(pid)
+      state = flush(pid)
+      player = state.player_info[@guid]
+      known = @mirage_base in AbilityPackets.present(player.spells.abilities)
+      assert known == known?
+      refute Map.has_key?(player.caster.cooldowns, @mirage)
+      refute @mirage in aura_spells(pid)
+      assert BezgelorWorld.Zone.Traps.traps(state) == %{}
+      refute @mirage in for({:server_spell_start, data} <- sent(), do: spell_start_id(data))
     end
 
     test "switching to the set with the AMP puts the ability in the book; switching away takes it out",

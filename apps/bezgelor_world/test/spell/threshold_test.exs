@@ -99,7 +99,7 @@ defmodule BezgelorWorld.Spell.ThresholdTest do
     assert [:server_spell_cast_result] = ops(a)
   end
 
-  test "Rampage needs 250 Kinetic Energy to start, not to continue" do
+  test "Rampage needs at least 250 Kinetic Energy or Overdrive to start, not to continue" do
     poor = %{@unit | vitals: %{6 => 249.0}}
 
     {_c, a} =
@@ -119,10 +119,17 @@ defmodule BezgelorWorld.Spell.ThresholdTest do
                }
              )
 
-    # Opened with enough, the follow-ups don't need it.
-    {c, _a} = press(Caster.new(), @rampage_base, 0)
-    {_c, _a, spell} = cast_spell_as(c, @rampage_base, 600, poor)
-    assert spell == 66987
+    eligible = [{250, []}, {251, []}, {249, [42_908]}, {250, [42_908]}, {251, [42_908]}]
+
+    for {energy, auras} <- eligible do
+      unit = Map.merge(@unit, %{auras: auras, vitals: %{6 => energy}})
+      {c, _a, spell} = cast_spell_as(Caster.new(), @rampage_base, 0, unit)
+      assert spell == 58524
+
+      # Later taps in the opened chain need neither Kinetic Energy nor Overdrive.
+      {_c, _a, spell} = cast_spell_as(c, @rampage_base, 600, poor)
+      assert spell == 66987
+    end
   end
 
   test "all threshold packets parse in the client" do

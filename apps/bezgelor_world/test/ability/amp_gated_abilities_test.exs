@@ -133,26 +133,36 @@ defmodule BezgelorWorld.Ability.AmpGatedAbilitiesTest do
   describe "the lasting spells of the AMPs (Zone.SpecHooks.aura_spells/3)" do
     alias BezgelorWorld.Zone.SpecHooks
 
-    # Stalker Bloodthirst (Spell4 39497): its AMP 939 names the ability's own Spell4 as the augment.
     defp with_amps(amps), do: %{BezgelorDb.ActionSets.new_state() | sets: %{0 => %{BezgelorDb.ActionSets.empty_set() | amps: amps}}}
 
-    test "a granted AMP ability is not also put on the player as a lasting spell" do
-      assert {:ok, %{spell4IdAugment: 39_497}} = BezgelorData.Amps.get(939)
-      character = %{class: 5, level: 25}
+    test "AMP abilities are not passives at either side of their book grant level" do
+      same_spell =
+        for {class, spell4, base, amp, 16} <- gated_rows(),
+            {:ok, %{spell4IdAugment: ^spell4}} <- [BezgelorData.Amps.get(amp)],
+            do: {class, spell4, base, amp}
 
-      refute 39_497 in SpecHooks.aura_spells(character, with_amps([939]), 25)
-    end
+      # Includes Bloodthirst, which previously appeared in the level-15 passive list.
+      assert {5, 39_497, AbilityPackets.spell4_base(39_497), 939} in same_spell
 
-    test "below level 16 it is left as it was (the ability is not granted there)" do
-      character = %{class: 5, level: 15}
+      for {class, spell4, base, amp} <- same_spell do
+        spec = with_amps([amp])
+        below = %{class: class, level: 15}
+        eligible = %{class: class, level: 16}
 
-      assert 39_497 in SpecHooks.aura_spells(character, with_amps([939]), 15)
+        refute base in AbilityPackets.abilities(below, [amp])
+        assert base in AbilityPackets.abilities(eligible, [amp])
+        refute spell4 in SpecHooks.aura_spells(below, spec, 15)
+        refute spell4 in SpecHooks.aura_spells(eligible, spec, 16)
+      end
     end
 
     test "augment spells of other AMPs stay" do
       # Medic Annihilation (Spell4 42892): AMP 643's augment is a separate passive, 58907
       assert {:ok, %{spell4IdAugment: 58_907}} = BezgelorData.Amps.get(643)
-      assert 58_907 in SpecHooks.aura_spells(%{class: 4, level: 25}, with_amps([643]), 25)
+
+      for level <- [15, 16] do
+        assert 58_907 in SpecHooks.aura_spells(%{class: 4, level: level}, with_amps([643]), level)
+      end
     end
   end
 

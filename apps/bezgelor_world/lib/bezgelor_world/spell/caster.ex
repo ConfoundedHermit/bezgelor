@@ -143,7 +143,7 @@ defmodule BezgelorWorld.Spell.Caster do
   alias BezgelorProtocol.{PacketWriter, Teleport}
   alias BezgelorWorld.Zone.HealThreat
   alias BezgelorWorld.Faction
-  alias BezgelorWorld.Zone.ClientSideInteractions
+  alias BezgelorWorld.Zone.{ClientSideInteractions, Pets}
 
   alias BezgelorWorld.Spell.{
     AoeTargets,
@@ -194,6 +194,9 @@ defmodule BezgelorWorld.Spell.Caster do
   @cast_result_spell_already_casting 0x0D
   @cast_result_spell_global_cooldown 0x0E
   @cast_result_spell_cooldown 0x0F
+  # Spell4CastResult.tbl: Prereq_CasterCast and Prereq_TargetCast.
+  @cast_result_prereq_caster_cast 0x97
+  @cast_result_prereq_target_cast 0x119
   # CasterMovement is 0x22 (WildStar64.exe 0x14053e1b0 removes all of a spell's telegraphs
   # for this result only; 0x16 is ItemBad in the client's and NexusForever's lists).
   @cast_result_caster_movement 0x22
@@ -459,10 +462,11 @@ defmodule BezgelorWorld.Spell.Caster do
 
   @doc """
   Start casting. `unit` is the caster's entity (guid, position, rotation).
+  `world` supplies a lookup for a spell's explicit target.
   Returns the new state and the actions to perform.
   """
-  @spec cast(t(), request(), map(), integer()) :: {t(), [action()]}
-  def cast(%__MODULE__{} = caster, request, unit, now) do
+  @spec cast(t(), request(), map(), integer(), world()) :: {t(), [action()]}
+  def cast(%__MODULE__{} = caster, request, unit, now, world \\ %{}) do
     tier = Map.get(request, :tier, 1)
     client_cast_id = Map.get(request, :client_cast_id, 0)
 
@@ -471,7 +475,7 @@ defmodule BezgelorWorld.Spell.Caster do
          {:ok, spell4, cast_request, threshold} <- threshold_step(caster, spell4, request, now),
          :ok <- check_threshold_costs(threshold, unit),
          :ok <- check_not_casting(caster, spell4, cast_request, threshold, now),
-         :ok <- check_cast(caster, spell4, cast_request, unit, now) do
+         :ok <- check_cast(caster, spell4, cast_request, unit, now, world) do
       cast_request =
         Map.put(cast_request, :confirm_cast, confirm_cast?(cast_request, pressed, spell4))
 
@@ -780,11 +784,11 @@ defmodule BezgelorWorld.Spell.Caster do
   The global cooldown `channel` a queued cast was waiting for has ended: cast it
   (it's queued again if the global cooldown was extended meanwhile).
   """
-  @spec cast_queued(t(), channel(), map(), integer()) :: {t(), [action()]}
-  def cast_queued(%__MODULE__{} = caster, channel, unit, now) do
+  @spec cast_queued(t(), channel(), map(), integer(), world()) :: {t(), [action()]}
+  def cast_queued(%__MODULE__{} = caster, channel, unit, now, world \\ %{}) do
     case Map.pop(caster.queued, channel) do
       {nil, _} -> {caster, []}
-      {request, queued} -> cast(%{caster | queued: queued}, request, unit, now)
+      {request, queued} -> cast(%{caster | queued: queued}, request, unit, now, world)
     end
   end
 
@@ -2218,19 +2222,23 @@ defmodule BezgelorWorld.Spell.Caster do
   #
   # Also: ability charges (NexusForever CheckCast: SpellNoCharges) and the
   # innate costs (affordable when the cast starts; spent when it executes).
-  defp check_cast(caster, spell4, request, unit, now) do
+  defp check_cast(caster, spell4, request, unit, now, world) do
     requirements = Map.get(spell4, :caster_innate_requirements, [])
+    casting = Store.get_spell4_casting(spell4.id)
+    vital_override? = requirements not in [nil, []] and vital_prerequisite_override?(casting)
 
     with :ok <- check_caster_state(spell4, request, unit),
          false <- active?(Map.get(caster.cooldowns, spell4.id), now),
          true <- Charges.available?(caster.charges, spell4) || :no_charges,
-         :ok <- Vital.check_requirements(unit, requirements),
-         :ok <- Vital.check_costs(unit, Vital.scale_costs(Vital.costs(spell4), unit)) do
+         :ok <- check_cast_vitals(requirements, casting, vital_override?, request, unit, world),
+         :ok <- Vital.check_costs(unit, Vital.scale_costs(Vital.costs(spell4), unit)),
+         :ok <- check_cast_prerequisites(spell4, casting, vital_override?, request, unit, world) do
       check_global_cooldown(caster, spell4, request, now)
     else
       true -> {:error, @cast_result_spell_cooldown, spell4.id}
       :no_charges -> {:error, @cast_result_spell_no_charges, spell4.id}
       {:caster_state, result} -> {:error, result, spell4.id}
+      {:prerequisite, result} -> {:error, result, spell4.id}
       {:error, vital} -> {:error, Vital.cast_result(vital, Map.get(unit, :class)), spell4.id}
     end
   end
@@ -2247,6 +2255,72 @@ defmodule BezgelorWorld.Spell.Caster do
     if user_initiated?(request) or activation?(request) do
       with :ok <- check_conditions(Map.get(spell4, :caster_conditions_id, 0), unit) do
         check_cc_conditions(Map.get(spell4, :caster_cc_conditions_id, 0), unit)
+      end
+    else
+      :ok
+    end
+  end
+
+  # Build 16042 maps Spell4.propertyFlags bit 0x4 to the flag read by the
+  # vital failure path (0x1403b1d20). Then the caster prerequisite can waive
+  # a vital requirement, rather than being an additional requirement.
+  defp vital_prerequisite_override?(casting),
+    do: Bitwise.band(Map.get(casting, :propertyFlags) || 0, 0x4) != 0
+
+  defp check_cast_vitals(requirements, casting, vital_override?, request, unit, world) do
+    # Fresh casting rows for spells with vital requirements include the caster
+    # prerequisite key even when zero. Old exports cannot supply the waiver.
+    mode = if Map.has_key?(casting, :prerequisiteIdCasterCast), do: :all, else: :legacy
+
+    case Vital.check_requirements(unit, requirements, mode) do
+      :ok ->
+        :ok
+
+      {:error, _vital} = error ->
+        id = Map.get(casting, :prerequisiteIdCasterCast)
+
+        if vital_override? and user_initiated?(request) and Prerequisite.handled?(id) and
+             Prerequisite.met?(id, unit, cast_prerequisite_target(request, unit, world)),
+           do: :ok,
+           else: error
+    end
+  end
+
+  # Keep the prior admission behavior for these reactive abilities until
+  # their readiness effects can be gained through normal combat (CLS-19/21).
+  # Atomic Spear, Quick Burst, Flame Burst, Feedback and Dual Shock.
+  # Atomize is checked: the Medic's Multi-Hit passive grants its readiness aura.
+  # Each prerequisite id is shared by all nine ranks of the ability.
+  @unavailable_readiness_prerequisites [20_897, 23_773, 29_143, 29_798, 36_529]
+
+  # Check player presses before queueing or changing cast state, not the server's
+  # triggered casts. As with effect target gates, leave undecoded conditions alone.
+  defp check_cast_prerequisites(spell4, casting, vital_override?, request, unit, world) do
+    if user_initiated?(request) do
+      caster_id = Map.get(casting, :prerequisiteIdCasterCast)
+      target_id = Map.get(casting, :prerequisiteIdTargetCast)
+      check_caster? =
+        not vital_override? and caster_id not in @unavailable_readiness_prerequisites and
+          Prerequisite.handled?(caster_id)
+      check_target? = Prerequisite.handled?(target_id)
+
+      if check_caster? or check_target? do
+        unit = Pets.cast_prerequisite_unit(unit, caster_id, spell4.id)
+        target = cast_prerequisite_target(request, unit, world)
+
+        cond do
+          check_caster? and not Prerequisite.met?(caster_id, unit, target) ->
+            {:prerequisite, @cast_result_prereq_caster_cast}
+
+          check_target? and
+              not cast_target_prerequisite_met?(target_id, spell4, request, target, unit, world) ->
+            {:prerequisite, @cast_result_prereq_target_cast}
+
+          true ->
+            :ok
+        end
+      else
+        :ok
       end
     else
       :ok
@@ -2340,6 +2414,37 @@ defmodule BezgelorWorld.Spell.Caster do
 
   defp caster_condition(unit, :dead?), do: Map.get(unit, :alive?, true) == false
   defp caster_condition(unit, field), do: Map.get(unit, field) == true
+
+  defp cast_prerequisite_target(%{target_id: guid}, %{guid: guid} = unit, _world), do: unit
+
+  defp cast_prerequisite_target(%{target_id: guid}, _unit, %{unit: lookup})
+       when is_integer(guid) and guid > 0 and is_function(lookup, 1),
+       do: lookup.(guid)
+
+  defp cast_prerequisite_target(_request, _unit, _world), do: nil
+
+  # Self-or-ally spells apply their target effects to the caster if the
+  # selected unit cannot receive them. A vanished explicit target is still
+  # TargetUnknown at execution, not a self-cast.
+  defp cast_target_prerequisite_met?(id, spell4, request, target, unit, world) do
+    target =
+      cond do
+        not self_or_ally?(spell4) ->
+          target
+
+        is_nil(target) ->
+          if Map.get(request, :target_id) in [0, nil], do: unit
+
+        SupportEffects.healable?(target, unit) and
+            primary_reach(spell4, unit, target, world) == :ok ->
+          target
+
+        true ->
+          unit
+      end
+
+    not is_map(target) or Prerequisite.met?(id, target, unit)
+  end
 
   # A player-started cast of an ability with charges uses one.
   defp use_charge(caster, spell4, request) do
@@ -2982,7 +3087,7 @@ defmodule BezgelorWorld.Spell.Caster do
                false <- id == unit.guid,
                lookup when is_function(lookup, 1) <- Map.get(world, :unit),
                %{} = target <- lookup.(id) do
-            case primary_reach(cast, unit, target, world) do
+            case primary_reach(cast.spell4, unit, target, world) do
               :ok -> {[target(@target_primary, target)], nil}
               why -> {[], why}
             end
@@ -3085,13 +3190,13 @@ defmodule BezgelorWorld.Spell.Caster do
   # creature out of its range. Checked at each execution; a hit the client times (a missile, a
   # swing) checks the line again when it lands (`on_impact/6`). Other pairs (allies, pets,
   # players in a duel) are as before. `:ok`, or why not.
-  defp primary_reach(cast, unit, target, world) do
+  defp primary_reach(spell4, unit, target, world) do
     with true <- player_creature_pair?(unit, target),
          why when why != :ok <-
-           BezgelorWorld.Sight.reaches(unit, target, cast.spell4, Map.get(world, :world_id)),
+           BezgelorWorld.Sight.reaches(unit, target, spell4, Map.get(world, :world_id)),
          true <- can_damage?(target, unit) do
       Logger.debug(
-        "[Spell] #{unit.type} #{unit.guid} spell4 #{cast.spell4.id}: primary target #{target.guid} not hit (#{inspect(why)})"
+        "[Spell] #{unit.type} #{unit.guid} spell4 #{spell4.id}: primary target #{target.guid} not hit (#{inspect(why)})"
       )
 
       why

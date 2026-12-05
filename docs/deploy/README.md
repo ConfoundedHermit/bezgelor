@@ -286,7 +286,10 @@ built with them stay on the server; they are never published or offered for down
 
 ## 4. Operate
 
-* **Update:** deploy again (section 3).
+* **Update:** deploy again (section 3). When upgrading to the new spell cast checks, use the updated
+  [extractor](../../tools/extract/README.md) to regenerate `Spell4Casting.json` from your client. Copy the
+  refreshed file as described under [Game data](#game-data) and restart the server. With older casting
+  data, the server keeps its previous vital checks.
 * **Status:** `deploy/deploy.sh --host <server> --instance <i> status` lists the releases (current and previous
   marked, with tag and commit), the service state and the health report; `bezgelor-instance list` shows every
   instance.
