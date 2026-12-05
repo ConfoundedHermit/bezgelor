@@ -121,7 +121,7 @@ defmodule BezgelorWorld.Spell.CritProcsTest do
   end
 
   # The client checks Breaching Strikes' cast prerequisite 22726 (type 15, under spell 54378)
-  # itself and only lights the ability while the Fluff is on the player; the server does not.
+  # and only lights the ability while the Fluff is on the player.
   test "Breaching Strikes asks for the Fluff; the proc's cast puts it on the Warrior for 6 s" do
     {:ok, %{prerequisiteTypeId0: 15, value0: @breaching_fluff}} = Store.get_prerequisite(22_726)
     {:ok, %{base_spell_id: _}} = Store.get(:spells, 32_353)

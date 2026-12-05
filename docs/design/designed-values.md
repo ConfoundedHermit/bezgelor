@@ -466,10 +466,13 @@ Within each area the most gameplay-relevant entries come first.
   (config, `spell/caster.ex` `moved/3`). Status: designed, to tune.
 - **Stack types (Spell4StackGroup.stackTypeEnum):** 0 and 2 count a group's
   applications per caster, 1 and 3 across casters; 4 and 5 (and group 2, the
-  default for 26,699 spells) don't group. The same spell again replaces its
-  earlier application, carrying one more stack up to stackCap; a different
-  spell of a full group replaces the lowest stackPriority (oldest first) or is
-  refused when everything there outranks it. Basis: how the tables use the
+  default for 26,699 spells) don't group. Upgraded Bolster (group 2410) counts
+  per caster because its type-60 cast prerequisite limits only that caster's
+  stacks. Each upgraded Bolster cast keeps its own tick and expiry timers up
+  to the group's two-application cap. Other same-spell reapplications replace
+  the earlier application, carrying one more stack up to stackCap. A cast
+  competing for a full group's slot replaces the lowest stackPriority (oldest
+  first) or is refused when everything there outranks it. Basis: how the tables use the
   types (debuffs from several players are type 1, self buffs type 0); no
   client or NF source names them. Where: `spell/auras.ex` `rule/1`,
   `add_application/3`. Status: designed.

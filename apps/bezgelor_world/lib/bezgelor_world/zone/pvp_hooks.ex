@@ -44,7 +44,7 @@ defmodule BezgelorWorld.Zone.PvpHooks do
   alias BezgelorProtocol.PacketWriter
   alias BezgelorProtocol.Packets.World, as: W
   alias BezgelorWorld.Pvp.{Deathmatch, Rules}
-  alias BezgelorWorld.Zone.{PublicEvents, ScriptHooks}
+  alias BezgelorWorld.Zone.{CreatureCombat, PublicEvents, ScriptHooks}
 
   require Logger
 
@@ -89,8 +89,12 @@ defmodule BezgelorWorld.Zone.PvpHooks do
   defp set_active(state, active?) do
     players =
       Map.new(state.player_info, fn
-        {guid, %{pvp_team: t} = info} when t != nil -> {guid, Map.put(info, :pvp_active, active?)}
-        other -> other
+        {guid, %{pvp_team: t} = info} when t != nil ->
+          info = if active?, do: info, else: Map.delete(info, :last_pvp_hit_at)
+          {guid, Map.put(info, :pvp_active, active?)}
+
+        other ->
+          other
       end)
 
     %{state | player_info: players}
@@ -199,7 +203,7 @@ defmodule BezgelorWorld.Zone.PvpHooks do
       ending: nil
     }
 
-    state = Map.put(state, :pvp, pvp)
+    state = state |> Map.put(:pvp, pvp) |> set_active(false)
     # Players already inside (a GM test) join their teams now.
     state = Enum.reduce(Map.keys(state.player_info), state, &entered(&2, &1, effect))
     ScriptHooks.pvp_state(state, :initialized, effect)
@@ -293,6 +297,7 @@ defmodule BezgelorWorld.Zone.PvpHooks do
     with %{teams: teams} <- get(state),
          %{character: %{id: cid}} <- state.player_info[guid],
          team when team in [0, 1] <- Map.get(teams, cid) do
+      state = update_in(state.player_info[guid], &Map.delete(&1, :last_pvp_hit_at))
       state = put_in(state.player_info[guid][:pvp_team], team)
       state = put_in(state.player_info[guid][:pvp_active], active?(state))
       Logger.debug("[Pvp] #{inspect(guid)} joined team #{team}", zone_id: state.zone_id, character_id: cid)
@@ -331,25 +336,73 @@ defmodule BezgelorWorld.Zone.PvpHooks do
 
   # -- combat ----------------------------------------------------------------------------------
 
-  @doc "A player hit another for `dealt` health."
-  def damaged(state, victim, attacker, dealt) when dealt > 0 do
-    if hit_allowed?(state, victim, attacker) do
-      state
-      |> add_stat(attacker, :damage, dealt)
-      |> add_stat(victim, :damage_received, dealt)
-      |> note_damage(victim, attacker)
+  @doc "Living players who dealt or took a landed hit in the current PvP fight."
+  def in_combat(state, now) do
+    if active?(state) do
+      cutoff = now - CreatureCombat.threat_timeout_ms()
+
+      for {guid, %{last_pvp_hit_at: at}} <- state.player_info,
+          at >= cutoff,
+          living?(state, guid),
+          into: MapSet.new(),
+          do: guid
     else
-      state
+      MapSet.new()
     end
   end
 
-  def damaged(state, _victim, _attacker, _dealt), do: state
+  @doc "A player hit another for `dealt` health. Returns `{state, pvp_hit?}`."
+  def damaged(state, victim, attacker, dealt) when dealt > 0 do
+    if hit_allowed?(state, victim, attacker) do
+      state =
+        state
+        |> add_stat(attacker, :damage, dealt)
+        |> add_stat(victim, :damage_received, dealt)
+        |> note_damage(victim, attacker)
+
+      {state, true}
+    else
+      {state, false}
+    end
+  end
+
+  def damaged(state, _victim, _attacker, _dealt), do: {state, false}
+
+  @doc "A landed hit depleted `spent` from a player's shield or absorb pool, without adding score."
+  def absorbed(state, victim, attacker, spent) when spent > 0 do
+    if hit_allowed?(state, victim, attacker) and living?(state, victim) do
+      {mark_contact(state, victim, attacker, now()), true}
+    else
+      {state, false}
+    end
+  end
+
+  def absorbed(state, _victim, _attacker, _spent), do: {state, false}
 
   defp note_damage(state, victim, attacker) do
     pvp = get(state)
-    by = Map.update(pvp.damaged_by, victim, %{attacker => now()}, &Map.put(&1, attacker, now()))
-    Map.put(state, :pvp, %{pvp | damaged_by: by})
+    at = now()
+    by = Map.update(pvp.damaged_by, victim, %{attacker => at}, &Map.put(&1, attacker, at))
+
+    state
+    |> Map.put(:pvp, %{pvp | damaged_by: by})
+    |> mark_contact(victim, attacker, at)
   end
+
+  defp mark_contact(state, victim, attacker, at) do
+    state
+    |> mark_combat(victim, at)
+    |> mark_combat(attacker, at)
+  end
+
+  defp mark_combat(state, guid, at) do
+    if living?(state, guid),
+      do: put_in(state.player_info[guid][:last_pvp_hit_at], at),
+      else: state
+  end
+
+  defp living?(state, guid),
+    do: match?(%{health: health} when is_integer(health) and health > 0, state.entities[guid])
 
   @doc "A player healed another for `amount` health (what was actually restored)."
   def healed(state, healer, target, amount) when amount > 0 do
@@ -370,7 +423,11 @@ defmodule BezgelorWorld.Zone.PvpHooks do
     with %{state: :in_progress} <- get(state),
          victim_team when victim_team != nil <- team_of(state, guid) do
       killer_ok? = is_integer(attacker) and team_of(state, attacker) not in [nil, victim_team]
-      state = add_stat(state, guid, :deaths, 1) |> reset_streak(guid)
+      state =
+        state
+        |> add_stat(guid, :deaths, 1)
+        |> reset_streak(guid)
+        |> update_in([:player_info, guid], &Map.delete(&1, :last_pvp_hit_at))
 
       assists =
         if killer_ok?,

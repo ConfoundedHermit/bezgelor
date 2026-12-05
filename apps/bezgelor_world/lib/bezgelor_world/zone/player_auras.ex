@@ -34,10 +34,20 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
   @type outbound :: [{:to_all | :to_player, atom(), binary()}]
 
   @doc "An aura lands on the player."
-  @spec apply(map(), non_neg_integer(), map(), integer()) :: {map(), outbound(), map()}
-  def apply(info, guid, aura, now) do
+  @spec apply(map(), non_neg_integer(), map(), integer(), non_neg_integer() | nil) ::
+          {map(), outbound(), map()}
+  def apply(info, guid, aura, now, stack_count \\ nil) do
     before = auras(info)
-    {after_auras, events} = Auras.add(before, aura, now)
+    {after_auras, events} = Auras.add(before, aura, now, stack_count)
+    finish(info, guid, before, after_auras, events)
+  end
+
+  @doc "Update an existing aura's stack count from zone state."
+  @spec set_stack_count(map(), non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          {map(), outbound(), map()}
+  def set_stack_count(info, guid, spell4_id, count) do
+    before = auras(info)
+    {after_auras, events} = Auras.set_stack_count(before, spell4_id, count)
     finish(info, guid, before, after_auras, events)
   end
 

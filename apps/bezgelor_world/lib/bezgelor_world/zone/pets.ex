@@ -16,7 +16,8 @@ defmodule BezgelorWorld.Zone.Pets do
       Swarm (55666) has three Proxy rows that each cast its summon (55674),
       and its tooltip manifests three Phantoms ("All 3 Spectral Swarms",
       patch notes 2014-07-01). Those stand side by side behind the owner.
-      A pet arrives facing its owner's way.
+      A pet arrives facing its owner's way. Engineer bots replace by base
+      ability across ranks and have a limit of two active bots.
     * **AI** (`Zone.CreatureCombat.pet_tick/4`, every creature tick): attack
       the owner's target when it is a living creature hostile to the owner,
       with the pet's auto-attack (`pet_attack/1`, else its model's, as
@@ -27,7 +28,8 @@ defmodule BezgelorWorld.Zone.Pets do
       creature fights the owner, the owner gets the kill), so creature AI
       never has to target a pet.
     * **Gone:** with its owner's death, when the owner leaves the zone, and
-      by GM action (`dismiss_all/2`).
+      by GM action (`dismiss_all/2`). A bot also goes when its summon is
+      removed from the active action set or lost from the ability book.
 
   Pets live in `Zone.Creatures` (spawn definition `:pet`); the owner's player
   info lists them (`:pets`, `%{guid => %{spell4_id, expires_at}}`).
@@ -36,15 +38,67 @@ defmodule BezgelorWorld.Zone.Pets do
   require Logger
 
   alias BezgelorCore.Entity
-  alias BezgelorProtocol.{Connection, CreatureView, PacketWriter}
+  alias BezgelorData.Store
+  alias BezgelorProtocol.{AbilityPackets, Connection, CreatureView, PacketWriter}
   alias BezgelorProtocol.Packets.World.{ServerPetDespawned, ServerPetSpawned}
   alias BezgelorWorld.{CreatureViewers, Faction}
-  alias BezgelorWorld.Zone.{CreatureCombat, Creatures}
+  alias BezgelorWorld.Zone.{CreatureCombat, Creatures, PlayerAuras}
 
   @view_range 200.0
   @behind 2.0
   # Designed: the pets of one cast stand this far apart, side by side.
   @spread 1.5
+  @bot_limiter 56_487
+  @bot_count_prerequisite 23_199
+  @bot_limit 2
+
+  @doc "The aura whose stacks limit active Engineer bots."
+  def bot_limiter, do: @bot_limiter
+
+  @doc "How many live pets of this owner count toward the Engineer bot limit?"
+  def live_bot_count(state, owner), do: length(live_bot_families(state, owner))
+
+  @doc "One summon family per live Engineer bot, for checking replacements."
+  def live_bot_families(state, owner) do
+    pets = get_in(state.player_info, [owner, :pets]) || %{}
+
+    for {guid, %{counts_as_bot?: true, spell4_id: spell4_id}} <- pets,
+        %{entity: %{health: health}} = creature <- [state.zone_creatures.creatures[guid]],
+        is_number(health) and health > 0 and creature[:despawned] != true,
+        do: bot_family(spell4_id)
+  end
+
+  @doc "For the bot count prerequisite, count only live bots not being replaced."
+  def cast_prerequisite_unit(%{live_bot_families: families} = unit, @bot_count_prerequisite, spell4_id) do
+    if bot_summon?(spell4_id) do
+      put_in(unit.aura_stacks[@bot_limiter], other_bot_count(families, bot_family(spell4_id)))
+    else
+      unit
+    end
+  end
+
+  def cast_prerequisite_unit(unit, _prerequisite, _spell4_id), do: unit
+
+  defp bot_family(spell4_id), do: AbilityPackets.spell4_base(spell4_id) || {:spell4, spell4_id}
+
+  defp other_bot_count(families, replacing_family), do: Enum.count(families, &(&1 != replacing_family))
+
+  defp replaces_pet?(pet, spell4_id, nil, cast_root),
+    do: pet.spell4_id == spell4_id and not sibling?(pet, cast_root)
+
+  defp replaces_pet?(pet, spell4_id, family, _cast_root) do
+    pet.spell4_id == spell4_id or
+      (pet[:counts_as_bot?] == true and bot_family(pet.spell4_id) == family)
+  end
+
+  # Each rank of the four Engineer summons proxies the limiter on its owner.
+  defp bot_summon?(spell4_id) do
+    spell4_id > 0 and
+      Enum.any?(Store.get_spell4_effects(spell4_id), fn
+        %{effectType: 26, dataBits00: @bot_limiter} -> true
+        _ -> false
+      end)
+  end
 
   @doc """
   A SummonPet effect from `owner` (`%{effect, spell4_id}`, and `cast_root`, the
@@ -54,14 +108,22 @@ defmodule BezgelorWorld.Zone.Pets do
   def summon(state, owner, %{effect: effect, spell4_id: spell4_id} = spec) do
     cast_root = Map.get(spec, :cast_root)
 
+    # Cast admission can precede another spawn. Check the current roster,
+    # excluding the bot this spell would replace, before changing it.
     with %{} <- Map.get(state.player_info, owner),
-         %Entity{} = entity <- Map.get(state.entities, owner) do
+         %Entity{} = entity <- Map.get(state.entities, owner),
+         counts_as_bot? = bot_summon?(spell4_id),
+         family = if(counts_as_bot?, do: bot_family(spell4_id)),
+         true <- not counts_as_bot? or other_bot_count(live_bot_families(state, owner), family) < @bot_limit do
       now = System.monotonic_time(:millisecond)
 
       state =
-        dismiss_where(state, owner, fn _guid, pet ->
-          pet.spell4_id == spell4_id and not sibling?(pet, cast_root)
-        end)
+        dismiss_where(
+          state,
+          owner,
+          fn _guid, pet -> replaces_pet?(pet, spell4_id, family, cast_root) end,
+          not counts_as_bot?
+        )
 
       # Read after the dismissal: the pets it left are the ones to keep.
       info = Map.get(state.player_info, owner)
@@ -78,7 +140,8 @@ defmodule BezgelorWorld.Zone.Pets do
         spell4_id: spell4_id,
         cast_root: cast_root,
         expires_at: expires_at,
-        passive: Map.get(effect, :passive, false)
+        passive: Map.get(effect, :passive, false),
+        counts_as_bot?: counts_as_bot?
       }
 
       # It arrives facing its owner's way.
@@ -106,11 +169,16 @@ defmodule BezgelorWorld.Zone.Pets do
           Logger.info("[Pets] #{owner} summoned pet #{guid} (creature #{creature_id}, spell #{spell4_id})")
           :telemetry.execute([:bezgelor, :pet, :summon], %{count: 1}, %{creature_id: creature_id})
 
-          put_in(state.player_info[owner], Map.update(info, :pets, %{guid => pet}, &Map.put(&1, guid, pet)))
+          state =
+            update_in(state.player_info[owner], fn owner_info ->
+              Map.update(owner_info, :pets, %{guid => pet}, &Map.put(&1, guid, pet))
+            end)
+
+          if pet.counts_as_bot?, do: sync_bot_limiter(state, owner), else: state
 
         {{:error, reason}, _} ->
           Logger.warning("[Pets] #{owner}: pet creature #{creature_id} not summoned: #{inspect(reason)}")
-          state
+          if pet.counts_as_bot?, do: sync_bot_limiter(state, owner), else: state
       end
     else
       _ -> state
@@ -248,6 +316,16 @@ defmodule BezgelorWorld.Zone.Pets do
   def dismiss_spell(state, owner, spell4_id),
     do: dismiss_where(state, owner, fn _guid, pet -> pet.spell4_id == spell4_id end)
 
+  @doc "Dismiss Engineer bots whose summon bases left the owner's active build."
+  @spec dismiss_bots(map(), non_neg_integer(), [non_neg_integer()]) :: map()
+  def dismiss_bots(state, _owner, []), do: state
+
+  def dismiss_bots(state, owner, removed_bases) do
+    dismiss_where(state, owner, fn _guid, pet ->
+      pet[:counts_as_bot?] && AbilityPackets.spell4_base(pet.spell4_id) in removed_bases
+    end)
+  end
+
   @doc "The guid of `owner`'s pet summoned with `spell4_id`, or nil."
   @spec pet_of(map(), non_neg_integer(), non_neg_integer()) :: non_neg_integer() | nil
   def pet_of(state, owner, spell4_id) do
@@ -257,9 +335,13 @@ defmodule BezgelorWorld.Zone.Pets do
 
   @doc "Dismiss every pet of `owner` (death, leaving, GM)."
   @spec dismiss_all(map(), non_neg_integer()) :: map()
-  def dismiss_all(state, owner), do: dismiss_where(state, owner, fn _guid, _pet -> true end)
+  def dismiss_all(state, owner) do
+    state
+    |> dismiss_where(owner, fn _guid, _pet -> true end, false)
+    |> sync_bot_limiter(owner)
+  end
 
-  defp dismiss_where(state, owner, fun) do
+  defp dismiss_where(state, owner, fun, sync_limiter? \\ true) do
     case Map.get(state.player_info, owner) do
       %{pets: pets} = info when map_size(pets) > 0 ->
         {gone, kept} = Enum.split_with(pets, fn {guid, pet} -> fun.(guid, pet) end)
@@ -276,7 +358,31 @@ defmodule BezgelorWorld.Zone.Pets do
             }
           end)
 
-        put_in(state.player_info[owner], %{info | pets: Map.new(kept)})
+        state = put_in(state.player_info[owner], %{info | pets: Map.new(kept)})
+
+        if sync_limiter? and Enum.any?(gone, fn {_guid, pet} -> pet[:counts_as_bot?] end),
+          do: sync_bot_limiter(state, owner),
+          else: state
+
+      _ ->
+        state
+    end
+  end
+
+  # The limiter is a fluff aura, so changing its count only updates the buff.
+  # Its first application still comes from the actual Spell4 proxy.
+  defp sync_bot_limiter(state, owner) do
+    case state.player_info[owner] do
+      %{auras: auras} = info when map_size(auras) > 0 ->
+        {info, outbound, _changes} =
+          PlayerAuras.set_stack_count(info, owner, @bot_limiter, live_bot_count(state, owner))
+
+        for {:to_all, opcode, data} <- outbound,
+            {_guid, %{connection: connection}} <- state.player_info do
+          Connection.send_packet(connection, opcode, data)
+        end
+
+        put_in(state.player_info[owner], info)
 
       _ ->
         state
