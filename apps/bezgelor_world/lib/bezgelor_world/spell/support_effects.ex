@@ -46,7 +46,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   alias BezgelorProtocol.PacketWriter
   alias BezgelorProtocol.Packets.World.ServerCombatLog
   alias BezgelorWorld.Faction
-  alias BezgelorWorld.Spell.DamageCalculator
+  alias BezgelorWorld.Spell.{CooldownModifier, DamageCalculator}
   alias BezgelorWorld.Zone.HealThreat
 
   @effect_forced_move 0x03
@@ -322,9 +322,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
     if t.unit.guid == caster_unit.guid do
       info = %{entry: effect, effect_unique_id: effect_id}
 
-      action =
-        {:modify_cooldown, Map.get(effect, :dataBits00) || 0, Map.get(effect, :dataBits01) || 0,
-         Map.get(effect, :dataBits02) || 0, bits_to_float(Map.get(effect, :dataBits03) || 0)}
+      action = CooldownModifier.from_effect(effect)
 
       {List.replace_at(targets, index, %{t | effects: t.effects ++ [info]}), actions ++ [action],
        proxies}

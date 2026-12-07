@@ -22,7 +22,7 @@ spell (781). An AMP in the active set has its augment spell on the player as a l
 | Proxy (26), Fluff (17), Damage (8), VitalModifier (1) | 33, 83, 8, 5 | a cast of another spell, visuals, own damage | applied | unchanged |
 | ModifySpell (55) | 8 (211 to 213, 277, 612, 852 to 854) | a number of another spell, through `Spell4Modification` | not run | not run (needs a decision) |
 | ModifySpellEffect (56) | 13 (104, 401 to 403, 568 to 570, 574 to 576, 609 to 611) | a number of another spell's effect, through `Spell4EffectModification` | not run | not run (needs a decision) |
-| ModifySpellCooldown (73), lasting | 1 (881, Stalker) | cooldowns, while the AMP is active | runs once on running cooldowns at the cast of the aura, then nothing | unchanged (needs a decision) |
+| ModifySpellCooldown (73), lasting | 1 (881, Stalker) | cooldowns, while the AMP is active | runs once on running cooldowns at the cast of the aura, then nothing | **applied** when matching personal and shared cooldowns start, for as long as the aura is active |
 | DelayDeath (121) | 6 (71, 409, 489, 822, 925, 926) | the holder survives a killing blow for a time | not run | not run (needs a decision) |
 
 The first four property kinds are the "AMP effect that changes other spells" that the data defines without a guess: the
@@ -47,6 +47,11 @@ All three are the identity at the 1.0 default, so a character with none of these
 `test/spell/amp_property_effects_test.exs` (the calculation; 7 of its 9 fail without the change, the other two are the
 identity controls) and `test/e2e/amp_spell_modifiers_session_test.exs` (over the wire: a level 15 Warrior with AMPs 95 to 97
 casts Atomic Surge and is told 17000; without them 20000).
+
+* **Stealth Mastery (881).** Its augment spell carries a lasting type 73 effect for shared cooldown group 182.
+  It takes three seconds off matching personal and shared cooldowns while the aura is active. It does not change
+  global cooldowns or charge recharge. Other lasting self-applied type 73 rows use the same aura mechanism,
+  apart from finite shared-group resets to zero, which retain their separate deadline.
 
 ## Needs a decision
 
@@ -73,21 +78,15 @@ casts Atomic Surge and is told 17000; without them 20000).
    * Extract both tables, find the evaluator in the client and implement the 21 AMP rows (and the roughly 250 + 90 rows of ability
      tiers that use the same tables, which would then change spells for everyone).
    * Leave them: the sentence on the roadmap stays true for these 16 AMPs.
-2. **ModifySpellCooldown (73), lasting.** AMP 881 (Stalker, selector 3, shared cooldown 182, mode 2, -3000 ms) is a lasting
-   row. `docs/design/designed-values.md` records that the client keeps a lasting row on the unit and applies it to cooldowns as
-   they start. 79 other rows are lasting too (rune specials, stances, "cast time" helper rows), so making the mechanism general
-   changes more than AMPs.
-   * Implement it generally, in `Spell.AuraEffects`, with the cooldown start reading it.
-   * Implement it for AMP augment spells only.
-3. **DelayDeath (121).** Six AMPs; each row names a spell (`dataBits01`) and a time (`dataBits02`, 6000 or 3000 or 2000 ms).
+2. **DelayDeath (121).** Six AMPs; each row names a spell (`dataBits01`) and a time (`dataBits02`, 6000 or 3000 or 2000 ms).
    Nothing says the holder is kept at 1 health (or what the named spell does); the semantics need the client or a capture.
-4. **CCDurationModifier (165).** Settled (1.1.3, #450): it scales the crowd control the holder suffers. The client's own
+3. **CCDurationModifier (165).** Settled (1.1.3, #450): it scales the crowd control the holder suffers. The client's own
    routine (0x140466000, behind `Unit:GetCCDurationModifier` and the Character window) takes CC resilience (GameFormula
    1274 on property 64, at most 40 %) from property 165 and clamps the result to 0..2.0; `Spell.CCResilience` does the same.
-5. **Proc triggers.** 175 AMPs hold a proc whose trigger (`dataBits00`) the server does not know: 87 (9 AMPs), 10 (14), 145
+4. **Proc triggers.** 175 AMPs hold a proc whose trigger (`dataBits00`) the server does not know: 87 (9 AMPs), 10 (14), 145
    (13), 20 (18), 27 (10), 40 (9), 124 (11) and 49 more. No source names them (see `spell/procs.ex`). Evidence from the
    spells each proc casts, or the client, would name them.
-6. **Weapon-kind damage multipliers (138, 139, 140)** and **resource decay (117)**: which attacks count as Melee, Ranged or
+5. **Weapon-kind damage multipliers (138, 139, 140)** and **resource decay (117)**: which attacks count as Melee, Ranged or
    Spell, and which class resource the decay multiplier scales, are not in the tables.
 
 ## Rerunning the survey

@@ -115,6 +115,7 @@ defmodule BezgelorWorld.Zone.Instance do
   alias BezgelorWorld.Spell.{
     AuraPackets,
     Caster,
+    CooldownModifier,
     DefaultAttack,
     FieldUnit,
     PlayerProperties,
@@ -6542,6 +6543,7 @@ defmodule BezgelorWorld.Zone.Instance do
       end
     end)
     |> Map.update(:reputation, %{}, &PlayerAuras.with_overrides(&1, info))
+    |> Map.put(:cooldown_modifier_auras, CooldownModifier.auras(own))
     |> Map.put(:auras, Enum.map(auras, & &1.spell4_id))
     |> Map.put(:aura_stacks, BezgelorWorld.Spell.Auras.stack_counts(Map.get(info, :auras, %{})))
     |> Map.put(:aura_casters, BezgelorWorld.Spell.Auras.casters(Map.get(info, :auras, %{})))

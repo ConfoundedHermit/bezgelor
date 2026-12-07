@@ -290,13 +290,21 @@ Within each area the most gameplay-relevant entries come first.
   0, 0.5, for 10 s). Surged Charged Shot: C1 sets 0 s, the second stage 4 s. Rows
   (selector, mode): 0/0 53, 0/2 37, 0/3 178, 1/0 11, 1/2 22, 1/3 47, 2/0 10,
   2/1 13, 2/2 76, 2/3 6, 3/0 26, 3/2 10, 3/3 32, and one malformed row (29191,
-  mode 219). The new cooldowns are sent after ServerSpellGo, since the client
-  applies the effect itself when the Go lists it. A row with a duration or
+  mode 219). Updates to running cooldowns are sent after ServerSpellGo, since
+  the client applies the listed effect itself. A row with a duration or
   Spell4Effects flags 0x2 also stays on the unit while it lasts and changes
   cooldowns as they start (0x14046a890, also used by `Spell:GetCooldownTime`).
-  The server retains finite shared-group resets to zero for both personal and
-  shared cooldown starts from matching spells. Other lasting modifiers are
-  not modelled. Global cooldowns aren't matched by selector 3. Where:
+  At start, modifiers run in application order. Mode 0 uses the original
+  duration, not the accumulated result. Mode 1 uses the accumulated result.
+  Both multiply in single precision. The server uses active self-applied
+  auras for matching personal and shared cooldown starts. Finite shared-group
+  resets to zero keep a separate deadline so they can outlast a tap window.
+  Packets that create timers before SpellGo carry the duration before lasting
+  effects, but after the Cooldown Reduction property. The client applies
+  lasting effects on timer creation (0x14046a3d0). Updates to existing timers,
+  including after ThresholdClear, carry the final duration.
+  The server does not implement the client's separate selector-3 evaluator for
+  global cooldown IDs (0x14046a760). Where:
   `spell/cooldown_modifier.ex`, `spell/caster.ex` `modify_cooldowns/3`. Status:
   from the client (modes, selectors 0-2), derived (selector 3's columns).
 - **Shared cooldowns** start a separate timer for each Spell4

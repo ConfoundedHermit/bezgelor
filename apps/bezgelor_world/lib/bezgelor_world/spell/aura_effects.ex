@@ -25,6 +25,8 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       06 a condition on the proc's target, 07 and 08 the spells that set it off,
       09 a condition on the holder); see `BezgelorWorld.Spell.Procs`.
     * ModifyInterruptArmor (52): `interrupt_armor` dataBits00 points.
+    * ModifySpellCooldown (73): `cooldown_modifier` changes matching personal and
+      shared cooldowns as they start, as well as updating running timers on application.
     * SpellEffectImmunity (79): `effect_immunity` dataBits00, the SpellEffectType the
       holder is immune to (229 rows: 8 Damage in "Boss Immunity - Immune to Damage" and the
       tutorial's "Turret Immune" 85474, 4 CCStateSet in "Immune to CCStates", 3 ForcedMove
@@ -71,6 +73,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
 
   alias BezgelorWorld.Faction
   alias BezgelorWorld.Spell.{CCResilience, InterruptArmor, Prerequisite, PropertyModifiers, SupportEffects, Tether}
+  alias BezgelorWorld.Spell.CooldownModifier
 
   @effect_vital_modifier 0x01
   @effect_heal_shields 0x76
@@ -87,6 +90,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   @effect_spell_effect_immunity 0x4F
   @effect_spell_dispel 0x35
   @effect_facility_modification 0x47
+  @effect_modify_spell_cooldown 0x49
   @effect_spell_force_remove 0x50
   @effect_spell_force_remove_channeled 0x33
   @effect_stealth 0x53
@@ -157,6 +161,9 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   or flag 0x2), periodic Heal and Proxy rows, and the instant types.
   """
   @spec handles?(map()) :: boolean()
+  def handles?(%{effectType: @effect_modify_spell_cooldown} = effect),
+    do: lasting?(effect) and not CooldownModifier.timed_shared_reset?(effect)
+
   def handles?(effect) do
     type = Map.get(effect, :effectType, 0)
 
@@ -271,6 +278,18 @@ defmodule BezgelorWorld.Spell.AuraEffects do
 
   defp run(@effect_unit_property_modifier, effect, effect_id, t, index, spell4, caster, acc),
     do: lasting(effect, effect_id, t, index, spell4, caster, acc, %{modifier: PropertyModifiers.from_effect(effect)})
+
+  defp run(@effect_modify_spell_cooldown, effect, effect_id, t, index, spell4, caster, acc) do
+    if t.unit.guid == caster.guid do
+      modifier = CooldownModifier.from_effect(effect)
+
+      effect
+      |> lasting(effect_id, t, index, spell4, caster, acc, %{cooldown_modifier: modifier})
+      |> add_action(modifier)
+    else
+      acc
+    end
+  end
 
   # A VitalModifier with a tickTime (the Medic's Energize: +1 Actuator every
   # 2 s for 8 s): each tick changes the holder's vital. Not listed (instant

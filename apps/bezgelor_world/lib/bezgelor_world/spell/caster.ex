@@ -1119,8 +1119,10 @@ defmodule BezgelorWorld.Spell.Caster do
       {:to_caster, :server_spell_threshold_clear,
        encode(%ServerSpellThresholdClear{spell4_id: spell4.id, process_cooldown: true})}
 
+    ability_cooldown? = ability_cooldown?(open.request)
+
     {caster, cooldown_actions} =
-      start_cooldown(caster, spell4, now, unit, ability_cooldown?(open.request))
+      start_cooldown(caster, spell4, now, unit, ability_cooldown?, :after_threshold_clear)
 
     {caster, [clear | cooldown_actions]}
   end
@@ -1145,7 +1147,7 @@ defmodule BezgelorWorld.Spell.Caster do
   # recharge. A cooldown scaled to zero starts none. Without a unit, use the table value.
   @property_cooldown_reduction 136
 
-  defp start_cooldown(caster, spell4, now, unit, ability_cooldown?) do
+  defp start_cooldown(caster, spell4, now, unit, ability_cooldown?, packet_timing) do
     factor = if unit, do: Vital.property_factor(unit, @property_cooldown_reduction), else: 1.0
     cooldown = round((Map.get(spell4, :cooldown) || 0) * factor)
 
@@ -1156,11 +1158,16 @@ defmodule BezgelorWorld.Spell.Caster do
         else: []
 
     reset? = Enum.any?(groups, &active?(caster.shared_cooldown_resets[&1], now))
+    modifiers = if reset?, do: [], else: CooldownModifier.active_for(unit, spell4.id, now)
+    personal = CooldownModifier.starting_time(cooldown, modifiers)
 
     {caster, actions} =
-      if cooldown > 0 and not reset? do
-        {%{caster | cooldowns: Map.put(caster.cooldowns, spell4.id, now + cooldown)},
-         [cooldown_action(spell4.id, cooldown)]}
+      if personal > 0 and not reset? do
+        wire_ms =
+          cooldown_packet_time(packet_timing, caster.cooldowns[spell4.id], now, cooldown, personal)
+
+        {%{caster | cooldowns: Map.put(caster.cooldowns, spell4.id, now + personal)},
+         [cooldown_action(spell4.id, wire_ms)]}
       else
         {caster, []}
       end
@@ -1170,11 +1177,16 @@ defmodule BezgelorWorld.Spell.Caster do
 
       {shared, packets} =
         for id <- groups,
-            ms = shared_cooldown_time(id, cooldown, factor, uses_reduction),
+            base_ms = shared_cooldown_time(id, cooldown, factor, uses_reduction),
+            ms = CooldownModifier.starting_time(base_ms, modifiers),
             ms > 0,
             reduce: {caster.shared_cooldowns, []} do
           {shared, packets} ->
-            {Map.put(shared, id, {spell4.id, now + ms}), [cooldown_action(spell4.id, ms, id) | packets]}
+            {_, until} = Map.get(shared, id, {nil, nil})
+            wire_ms = cooldown_packet_time(packet_timing, until, now, base_ms, ms)
+
+            {Map.put(shared, id, {spell4.id, now + ms}),
+             [cooldown_action(spell4.id, wire_ms, id) | packets]}
         end
 
       {%{caster | shared_cooldowns: shared}, actions ++ Enum.reverse(packets)}
@@ -1194,6 +1206,15 @@ defmodule BezgelorWorld.Spell.Caster do
       _ -> 0
     end
   end
+
+  # Build 16042's CooldownStart handler (0x14046a3d0) applies lasting modifiers
+  # when creating a timer, so send the base duration for a fresh pre-Go start.
+  # Running timers take the authoritative duration without applying the aura
+  # again. ThresholdClear predicts its timers before we send their updates.
+  defp cooldown_packet_time(:before_go, until, now, base_ms, ms),
+    do: if(active?(until, now), do: ms, else: base_ms)
+
+  defp cooldown_packet_time(:after_threshold_clear, _until, _now, _base_ms, ms), do: ms
 
   defp cooldown_action(spell4_id, ms, shared_id \\ nil) do
     {:to_caster, :server_spell_cooldown_start,
@@ -1540,7 +1561,7 @@ defmodule BezgelorWorld.Spell.Caster do
         # others on their first execution.
         {caster, cooldown_actions} =
           if index == 0 and thresholds(spell4) == [],
-            do: start_cooldown(caster, spell4, now, unit, cast.ability_cooldown?),
+            do: start_cooldown(caster, spell4, now, unit, cast.ability_cooldown?, :before_go),
             else: {caster, []}
 
         # Player telegraphs are placed at execution, at the caster's current
@@ -2134,10 +2155,8 @@ defmodule BezgelorWorld.Spell.Caster do
 
     resets =
       for %{unit: %{guid: ^guid}, effects: effects} <- targets,
-          %{entry: %{effectType: 73, dataBits00: 3, dataBits01: group, dataBits02: 3} = row} <- effects,
-          (Map.get(row, :dataBits03) || 0) == 0,
-          duration = Map.get(row, :durationTime),
-          is_integer(duration) and duration > 0,
+          %{entry: %{effectType: 73, dataBits01: group, durationTime: duration} = row} <- effects,
+          CooldownModifier.timed_shared_reset?(row),
           reduce: active do
         resets ->
           until = now + duration
