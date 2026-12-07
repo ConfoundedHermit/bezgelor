@@ -629,7 +629,7 @@ defmodule BezgelorWorld.Spell.Caster do
         charge_tick(caster, open, unit, now)
 
       %{expires_at: expires_at} = open when expires_at <= now ->
-        close_threshold(caster, open, now)
+        close_threshold(caster, open, now, unit)
 
       _ ->
         {caster, []}
@@ -992,7 +992,7 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   # The client shows threshold `index + 1` (stage 2 after the first tap).
-  defp advance_threshold(caster, {:advance, open}, _cast_id, _unit, now) do
+  defp advance_threshold(caster, {:advance, open}, _cast_id, unit, now) do
     index = open.index + 1
 
     update =
@@ -1000,7 +1000,7 @@ defmodule BezgelorWorld.Spell.Caster do
        encode(%ServerSpellThresholdUpdate{spell4_id: open.spell4.id, current_threshold: index})}
 
     if index >= length(open.rows) do
-      {caster, clear} = close_threshold(caster, open, now)
+      {caster, clear} = close_threshold(caster, open, now, unit)
       {caster, [update | clear]}
     else
       open = %{open | index: index}
@@ -1141,8 +1141,8 @@ defmodule BezgelorWorld.Spell.Caster do
 
   # The spell's own cooldown, scaled by the caster's CooldownReductionModifier (UnitProperty2 136,
   # default 1.0: a multiplier on the cooldown time; the 18 AMPs that carry it add -0.05 per rank).
-  # Only the Spell4 cooldown follows it, not the global cooldown. A cooldown scaled to nothing
-  # starts none. Without the unit (a threshold window closed by the clock) the table value stands.
+  # This applies to personal and eligible shared cooldowns, not global cooldowns or charge
+  # recharge. A cooldown scaled to zero starts none. Without a unit, use the table value.
   @property_cooldown_reduction 136
 
   defp start_cooldown(caster, spell4, now, unit, ability_cooldown?) do
