@@ -79,6 +79,20 @@ defmodule BezgelorWorld.Zone.PlayerResources do
   def modify_vital(info, guid, vital, delta, class_id),
     do: modify_vital(info, guid, vital, delta, class_id, effective_properties(info))
 
+  @doc "Raise Focus to a share of its effective maximum on revival."
+  @spec restore_focus(map(), non_neg_integer(), float()) :: {map(), outbound()}
+  def restore_focus(info, guid, fraction) do
+    focus = Vital.focus()
+    {:ok, ^focus, _, max_property} = Vital.resource(focus)
+    properties = effective_properties(info)
+    current = Vital.value(info, focus)
+    minimum = (Map.get(properties, max_property) || 0.0) * fraction
+
+    if current < minimum,
+      do: modify_vital(info, guid, focus, minimum - current, nil, properties),
+      else: {info, []}
+  end
+
   defp modify_vital(info, guid, vital, delta, class_id, properties) do
     case Vital.modify(info.vitals, properties, vital, delta, class_id) do
       {:changed, vitals, stat, value} ->

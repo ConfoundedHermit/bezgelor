@@ -6410,7 +6410,7 @@ defmodule BezgelorWorld.Zone.Instance do
   # healed (a level up while dead did, E6) is still woken rather than left dead while the
   # wake is logged.
   defp revive(state, guid, method, health_fun) do
-    with %{ghost: %{guid: ghost_guid}, connection: connection} <- state.player_info[guid],
+    with %{ghost: %{guid: ghost_guid}, connection: connection} = info <- state.player_info[guid],
          %Entity{} = entity <- state.entities[guid] do
       health = health_fun.(entity)
       state = put_in(state.entities[guid], %{entity | health: health})
@@ -6424,6 +6424,12 @@ defmodule BezgelorWorld.Zone.Instance do
         %ServerEntityHealthUpdate{unit_id: guid, health: health},
         guid
       )
+
+      # WildStar: Reloaded (2015-09-29): at least half Focus, or full in PvP instances.
+      pvp? = method == :pvp_wave or BezgelorWorld.Instances.Rules.kind(state.zone_id) in [:pvp, :warplot]
+      {info, outbound} = PlayerResources.restore_focus(info, guid, if(pvp?, do: 1.0, else: 0.5))
+      state = put_in(state.player_info[guid], info)
+      deliver(state, guid, outbound)
 
       send_packet_to_players(state, %ServerEntityDeathState{
         unit_id: guid,
