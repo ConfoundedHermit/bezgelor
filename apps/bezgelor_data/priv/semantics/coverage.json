@@ -8277,8 +8277,8 @@
       "errors": [],
       "handled": 488,
       "routes": {
-        "action": 481,
-        "gated": 7
+        "action": 474,
+        "gated": 14
       },
       "rows": 522,
       "static_handled": 522,

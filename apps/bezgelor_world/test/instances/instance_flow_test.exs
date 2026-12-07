@@ -109,9 +109,10 @@ defmodule BezgelorWorld.Instances.FlowTest do
     assert cid == character.id
     assert Map.keys(occupants) == [character.id]
 
-    # Re-entering (a second ClientEnteredWorld) leaves one registration.
-    state = enter_world(state)
+    # A duplicate ClientEnteredWorld is a no-op and leaves one registration.
+    assert {:reply_multi_world_encrypted, [], ^state} = WorldEntryHandler.handle(<<>>, state)
     assert Instance.player_count(key) == 1
+    assert [%{key: ^key, occupants: ^occupants}] = Instances.list()
 
     # A teleport within the instance keeps it.
     {:ok, _packets, state} = Teleport.teleport_to(state, %{world_id: @efte, position: {-420.0, -845.0, 120.0}})

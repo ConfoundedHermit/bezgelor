@@ -143,11 +143,10 @@ defmodule BezgelorWorld.LiveEvents.MallFlowTest do
     teleporter = unit({@thayd, 1}, 68_654)
     messages = mailbox()
     assert updates(messages) == [{671, true}]
-    assert {:remember_creature, teleporter} in messages
-
-    # The next world entry's visible set holds the teleporter.
-    state = enter_world(state)
-    mailbox()
+    notification = {:remember_creature, teleporter}
+    assert notification in messages
+    {:noreply, state} = Connection.handle_info(notification, state)
+    assert MapSet.member?(state.session_data.visible_creatures, teleporter)
 
     {packets, state} = Instances.portal_interact(state, teleporter)
     assert state.session_data[:pending_teleport], "portal refused: #{inspect(packets)}"

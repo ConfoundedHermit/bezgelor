@@ -175,7 +175,7 @@ defmodule BezgelorWorld.E2E.AmpsAbilities20To25Test do
     assert info.spec.sets[0].amps == amps
     gated = for {spell4, amp} <- gated_rows(class), do: {base_of(spell4), amp}
 
-    # the ability list (slots removed by an AMP are nil, the rest keep their place)
+    # Only occupied slots count as active learned abilities.
     expected = AbilityPackets.abilities(%{class: class, level: level, id: nil}, amps)
     assert Enum.sort(AbilityPackets.present(info.spells.abilities)) == Enum.sort(expected)
 
@@ -256,6 +256,7 @@ defmodule BezgelorWorld.E2E.AmpsAbilities20To25Test do
     assert length(gated) == 3
     gate_amps = Enum.map(gated, &elem(&1, 1))
     [g1, g2, g3] = gate_amps
+    [g1_base, g2_base, g3_base] = Enum.map(gated, fn {spell4, _amp} -> base_of(spell4) end)
     sets = Map.new(gate_amps, &{&1, cheapest_set(class, [&1])})
 
     assert Enum.all?(sets, fn {_amp, set} -> is_list(set) and Amps.power_used(set) == 13 end),
@@ -279,7 +280,6 @@ defmodule BezgelorWorld.E2E.AmpsAbilities20To25Test do
     check_state(character, class, 20, sets[g1])
     {client, held} = spend_all(client, character, class, 20, sets[g1])
     slots_20 = zone_info(character).spells.abilities
-    g1_base = base_of(elem(Enum.at(gated, 0), 0))
     assert g1_base in slots_20
 
     # ---- level 21: power 18, points 12; nothing new to learn, the set grows by one power -----------------
@@ -295,29 +295,26 @@ defmodule BezgelorWorld.E2E.AmpsAbilities20To25Test do
     {client, _info} = step(client, character, class, 23, held)
     {client, packets, listed} = commit(client, sets[g2])
     assert Enum.sort(listed) == Enum.sort(sets[g2])
-    assert count(packets, :server_item_delete) == 1
     assert count(packets, :server_item_add) == 1
     info = check_state(character, class, 23, sets[g2])
-    g1_slot = Enum.find_index(info.spells.abilities, &(&1 == nil))
-
-    assert g1_slot == Enum.find_index(slots_20, &(&1 == g1_base)),
-           "the removed ability leaves its slot empty"
+    g1_slot = assert_ability_removed(packets, slots_20, info.spells.abilities, g1_base)
 
     {client, held} = spend_all(client, character, class, 23, sets[g2])
 
-    # ---- level 24: power 21, points 15; two more abilities after the empty slot; the third gate AMP ----
+    # ---- level 24: power 21, points 15; two abilities after the reserved slot; the third gate AMP ----
     assert length(new_at(class, 24)) == 2
     {client, info} = step(client, character, class, 24, held)
-    assert Enum.at(info.spells.abilities, g1_slot) == nil
+    assert Enum.at(info.spells.abilities, g1_slot) == {:vacant, g1_base}
     {client, packets, listed} = commit(client, sets[g3])
     assert Enum.sort(listed) == Enum.sort(sets[g3])
-    assert count(packets, :server_item_delete) == 1
     assert count(packets, :server_item_add) == 1
-    check_state(character, class, 24, sets[g3])
+    swapped = check_state(character, class, 24, sets[g3])
+    assert_ability_removed(packets, info.spells.abilities, swapped.spells.abilities, g2_base)
     {client, held} = spend_all(client, character, class, 24, sets[g3])
 
     # ---- level 25: power 22, points 16; a full respec takes the gated ability out, then it comes back ------
-    {client, _info} = step(client, character, class, 25, held)
+    {client, info} = step(client, character, class, 25, held)
+    before_respec = info.spells.abilities
     before = credits(character)
     {client, packets} = respec(client, 0, 0)
     assert {0, []} = decode_amp_list(payload(packets, :server_amp_list))
@@ -325,8 +322,9 @@ defmodule BezgelorWorld.E2E.AmpsAbilities20To25Test do
     assert before - credits(character) ==
              Abilities.respec_price(:power, 25, Amps.power_used(held))
 
-    assert count(packets, :server_item_delete) == 1
     info = check_state(character, class, 25, [])
+    assert_ability_removed(packets, before_respec, info.spells.abilities, g3_base)
+    assert Enum.at(info.spells.abilities, g1_slot) == {:vacant, g1_base}
 
     assert info.auras
            |> Map.values()
@@ -335,6 +333,8 @@ defmodule BezgelorWorld.E2E.AmpsAbilities20To25Test do
     {client, packets, listed} = commit(client, sets[g1])
     assert Enum.sort(listed) == Enum.sort(sets[g1])
     assert count(packets, :server_item_add) == 1
+    regranted = check_state(character, class, 25, sets[g1])
+    assert regranted.spells.abilities == List.replace_at(info.spells.abilities, g1_slot, g1_base)
     {client, full} = spend_all(client, character, class, 25, sets[g1])
     assert Amps.power_used(full) == 22
 

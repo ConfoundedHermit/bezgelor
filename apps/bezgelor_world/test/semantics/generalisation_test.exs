@@ -41,7 +41,7 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
   alias BezgelorWorld.PublicEvent
   alias BezgelorWorld.PublicEvent.Definitions
   alias BezgelorWorld.Quest.{Info, Relations}
-  alias BezgelorWorld.Spell.{Caster, EffectCoverage, Prerequisite}
+  alias BezgelorWorld.Spell.{AuraEffects, Caster, EffectCoverage, Prerequisite}
 
   @semantics Path.expand("../../../bezgelor_data/priv/semantics", __DIR__)
   @coverage Path.join(@semantics, "coverage.json")
@@ -191,8 +191,8 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
   # telegraph (0x04): a player casting at hostile creatures, then at friendly players; then a
   # creature casting at players, for the rows a creature's own spell runs on itself (DespawnUnit
   # on the caster: a mine that went off, "Despawn Self").
-  defp scenarios do
-    player = spell_unit(@caster_guid, :player, 166)
+  defp scenarios(player_overrides \\ %{}) do
+    player = spell_unit(@caster_guid, :player, 166, player_overrides)
     creature = spell_unit(@caster_guid, :creature, @hostile_faction)
 
     for {caster, primary, other} <- [
@@ -229,11 +229,29 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
       if EffectCoverage.outcome(effect) != :unhandled and gated?(effect), do: :gated
   end
 
-  # A caster, target or proxy prerequisite our synthetic units don't meet:
-  # the route exists, the row's own gate stopped it.
+  # A prerequisite our synthetic units don't meet: the route exists, but its gate stopped it.
   defp gated?(effect) do
     Map.get(effect, :prerequisiteIdCasterApply, 0) != 0 or Map.get(effect, :prerequisiteIdTargetApply, 0) != 0 or
-      (Map.get(effect, :effectType) == 0x1A and Map.get(effect, :dataBits06, 0) != 0)
+      (Map.get(effect, :effectType) == 0x1A and Map.get(effect, :dataBits06, 0) != 0) or
+      cooldown_persistence_gate?(effect)
+  end
+
+  # A lasting ModifySpellCooldown follows the aura path, which checks persistence on application.
+  defp cooldown_persistence_gate?(
+         %{effectType: 0x49, prerequisiteIdCasterPersistence: id} = effect
+       )
+       when is_integer(id) and id > 0,
+       do: AuraEffects.handles?(effect)
+
+  defp cooldown_persistence_gate?(_effect), do: false
+
+  test "lasting cooldown modifier coverage accounts for the caster persistence gate" do
+    # This self-targeted modifier requires the caster to be in combat.
+    assert {:ok, effect} = Store.get(:spell4_effects, 179_382)
+    world = %{effect_id: fn -> 1 end}
+
+    assert spell_effect_route(effect, scenarios(), world) == :gated
+    assert spell_effect_route(effect, scenarios(%{in_combat?: true}), world) == :action
   end
 
   defp spell_effect_coverage do
