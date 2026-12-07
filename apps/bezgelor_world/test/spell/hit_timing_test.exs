@@ -212,8 +212,8 @@ defmodule BezgelorWorld.Spell.HitTimingTest do
       missile = Store.spell4_timing_missile(spell4.id)
       assert missile.modelEventIdDelayedBy == 2
 
-      {_at, actions} =
-        go(%{spell4_base_id: @atomize, target_id: target.guid}, player(4), [target])
+      medic = player(4, %{auras: [54_913]})
+      {_at, actions} = go(%{spell4_base_id: @atomize, target_id: target.guid}, medic, [target])
 
       flight = Missile.impact_ms(missile, @pos, target.position)
       assert [{ms, _, _} | _] = impacts(actions)
