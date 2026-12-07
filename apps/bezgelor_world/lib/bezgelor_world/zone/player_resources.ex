@@ -8,9 +8,8 @@ defmodule BezgelorWorld.Zone.PlayerResources do
     * Entry (`enter/2`): the resources that start full (Focus, Suit Power,
       Spell Power, Endurance, Dash, and a Medic's Actuators;
       `BezgelorWorld.Spell.Vital.initial/2`) and the abilities with charges
-      (ServerSpellAbilityCharges at their maximum, as NexusForever
-      `CharacterSpell.InitialiseAbilityCharges` sends when the ability is set
-      up).
+      (ServerSpellAbilityCharges with the held rank's available count, full
+      unless the pool carries spent charges from the previous map).
     * `modify_vital/5`: a VitalModifier or a cost; the Stat update goes to
       everyone, except Endurance and Dash (Stats 2 and 9), which only the
       player's own sprint meter shows (the SprintMeter addon): to the player.

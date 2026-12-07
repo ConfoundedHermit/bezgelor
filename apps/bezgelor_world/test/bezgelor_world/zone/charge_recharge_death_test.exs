@@ -11,7 +11,7 @@ defmodule BezgelorWorld.Zone.ChargeRechargeDeathTest do
   alias BezgelorWorld.Spell.Caster
 
   # Concentrated Blade (Esper, level 4): Spell4 44641, two charges.
-  @concentrated_blade %{id: 44641, ability_charge_count: 2}
+  @concentrated_blade %{base_spell_id: 28756, ability_charge_count: 2}
 
   setup do
     saved = for key <- [:death_penalty, :death_overrides, :ability_store], do: {key, Application.get_env(:bezgelor_world, key)}
@@ -34,29 +34,29 @@ defmodule BezgelorWorld.Zone.ChargeRechargeDeathTest do
     Caster.charges_left(caster, @concentrated_blade)
   end
 
-  # The state a spent charge leaves: one of two left, its recharge timer running.
-  defp spend_a_charge(zone, guid) do
-    :sys.replace_state(zone_pid(zone), fn state ->
-      update_in(state.player_info[guid].caster, fn caster ->
-        %{caster | charges: Map.put(caster.charges, @concentrated_blade.id, %{count: 1, recharging: true})}
-      end)
-    end)
-  end
-
   test "a charge that comes back while the player is dead is given once they are alive again" do
     zone = start_zone()
     Wallet.set_memory(7_701, 1_000)
     guid = enter(zone, connection(), character: [level: 4, class: 3])
     collect_packets(200)
 
-    spend_a_charge(zone, guid)
+    Instance.cast_spell(zone, guid, %{spell4_base_id: @concentrated_blade.base_spell_id, target_id: 0})
+    await_packet(:server_spell_ability_charges)
     assert charges_left(zone, guid) == 1
 
     assert {:ok, :killed} = Instance.death_admin(zone, guid, :kill)
     collect_packets(200)
 
     # The recharge timer fires while the player is dead: no charge yet.
-    send(zone_pid(zone), {:spell_recharge, guid, @concentrated_blade.id})
+    pid = zone_pid(zone)
+    base = @concentrated_blade.base_spell_id
+
+    state =
+      :sys.replace_state(pid, fn state ->
+        put_in(state.player_info[guid].caster.charges[base].due_at, System.monotonic_time(:millisecond))
+      end)
+
+    send(pid, {:spell_recharge, guid, base, state.player_info[guid].monitor})
     collect_packets(200)
     assert charges_left(zone, guid) == 1
 

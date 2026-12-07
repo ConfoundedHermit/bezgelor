@@ -9,9 +9,14 @@ defmodule BezgelorProtocol.Packets.World.ServerCooldownList do
   """
   @behaviour BezgelorProtocol.Packet.Writable
 
+  alias BezgelorProtocol.Packets.World.ServerSpellCooldownStart
   alias BezgelorProtocol.PacketWriter
 
-  @type cooldown :: %{spell_id: non_neg_integer(), time_remaining_ms: non_neg_integer()}
+  @type cooldown :: %{
+          required(:spell_id) => non_neg_integer(),
+          required(:time_remaining_ms) => non_neg_integer(),
+          optional(:shared_cooldown_id) => pos_integer()
+        }
   @type t :: %__MODULE__{cooldowns: [cooldown()]}
 
   defstruct cooldowns: []
@@ -25,12 +30,17 @@ defmodule BezgelorProtocol.Packets.World.ServerCooldownList do
 
     writer =
       Enum.reduce(cooldowns, writer, fn cd, w ->
-        # NexusForever sends Type 1 with TypeId = SpellId for spell cooldowns.
+        {:ok, w} =
+          ServerSpellCooldownStart.write(
+            %ServerSpellCooldownStart{
+              spell4_id: cd.spell_id,
+              time_remaining_ms: cd.time_remaining_ms,
+              shared_cooldown_id: Map.get(cd, :shared_cooldown_id)
+            },
+            w
+          )
+
         w
-        |> PacketWriter.write_bits(1, 3)
-        |> PacketWriter.write_bits(cd.spell_id, 18)
-        |> PacketWriter.write_uint32(cd.spell_id)
-        |> PacketWriter.write_uint32(cd.time_remaining_ms)
       end)
 
     {:ok, writer}

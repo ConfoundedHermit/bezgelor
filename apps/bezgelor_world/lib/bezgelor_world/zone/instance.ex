@@ -59,6 +59,7 @@ defmodule BezgelorWorld.Zone.Instance do
   }
 
   alias BezgelorWorld.{KillExperience, ObjectiveTeleports, Progress, VehicleRoutes, WorldManager}
+  alias BezgelorWorld.Ability.Loadout
   alias BezgelorWorld.Zone.Loot
   alias BezgelorWorld.Zone.HealThreat
   alias BezgelorWorld.Group.ZoneHooks, as: GroupHooks
@@ -254,6 +255,7 @@ defmodule BezgelorWorld.Zone.Instance do
   @doc """
   Enter after a teleport, carrying spell cooldowns (`%{spell4_id =>
   remaining_ms}`) from the instance the player left (`transfer_out/2`).
+  Transfers can also carry shared cooldowns and spent charge pools.
   The map entry reference scopes ability inventory changes to this visit.
   """
   def enter(
@@ -262,11 +264,12 @@ defmodule BezgelorWorld.Zone.Instance do
         character,
         connection,
         cooldowns,
-        map_entry_ref \\ nil
+        map_entry_ref \\ nil,
+        spell_state \\ %{}
       ) do
     GenServer.call(
       via_tuple(zone_id, instance_id),
-      {:enter, entity, character, connection, cooldowns, map_entry_ref},
+      {:enter, entity, character, connection, cooldowns, map_entry_ref, spell_state},
       @call_timeout
     )
   end
@@ -274,12 +277,14 @@ defmodule BezgelorWorld.Zone.Instance do
   @doc """
   Remove a player that is teleporting: like `leave/2`, and also returns its
   running spell cooldowns (`%{spell4_id => remaining_ms}`) for the destination.
-  With `:with_spec`, include the active action set at the moment it left.
+  With `:with_spec`, include the active action set, shared cooldowns and spent
+  charge pools at the moment it left.
   """
   @spec transfer_out({non_neg_integer(), instance_id()}, non_neg_integer()) ::
           {:ok, Entity.t(), map()} | :error
   def transfer_out(zone, guid) do
-    with {:ok, entity, cooldowns, _active_spec} <- transfer_out(zone, guid, :with_spec),
+    with {:ok, entity, %{cooldowns: cooldowns}, _active_spec} <-
+           transfer_out(zone, guid, :with_spec),
          do: {:ok, entity, cooldowns}
   end
 
@@ -2431,7 +2436,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
   @impl true
   def handle_call({:enter, entity, character, connection}, from, state),
-    do: handle_call({:enter, entity, character, connection, %{}, nil}, from, state)
+    do: handle_call({:enter, entity, character, connection, %{}, nil, %{}}, from, state)
 
   def handle_call({:fall_landed, guid, drop}, _from, state) do
     position =
@@ -2458,16 +2463,27 @@ defmodule BezgelorWorld.Zone.Instance do
   def handle_call({:transfer_out, guid}, _from, state) do
     case {Map.get(state.entities, guid), Map.get(state.player_info, guid)} do
       {%Entity{type: :player} = entity, %{caster: caster, spec: spec}} ->
-        cooldowns = Caster.remaining_cooldowns(caster, System.monotonic_time(:millisecond))
+        now = System.monotonic_time(:millisecond)
+
+        spell_state = %{
+          cooldowns: Caster.remaining_cooldowns(caster, now),
+          shared_cooldowns: Caster.remaining_shared_cooldowns(caster, now),
+          charges: caster.charges
+        }
+
         state = duel_hook(state, &DuelHooks.left(&1, guid, :teleport))
-        {:reply, {:ok, entity, cooldowns, spec.active}, drop_player(state, guid, :disconnect)}
+        {:reply, {:ok, entity, spell_state, spec.active}, drop_player(state, guid, :disconnect)}
 
       _ ->
         {:reply, :error, state}
     end
   end
 
-  def handle_call({:enter, entity, character, connection, cooldowns, map_entry_ref}, _from, state) do
+  def handle_call(
+        {:enter, entity, character, connection, cooldowns, map_entry_ref, spell_state},
+        _from,
+        state
+      ) do
     # Re-entering (e.g. back to character select and in again on the same
     # connection) replaces the previous registration.
     state = drop_player(state, entity.guid, :reenter)
@@ -2476,6 +2492,13 @@ defmodule BezgelorWorld.Zone.Instance do
 
     others = Map.to_list(state.player_info)
     {spec, spec_spells} = SpecHooks.enter(character)
+    now = System.monotonic_time(:millisecond)
+
+    caster =
+      Caster.new()
+      |> Caster.with_cooldowns(cooldowns, now)
+      |> Caster.with_shared_cooldowns(Map.get(spell_state, :shared_cooldowns, %{}), now)
+
     equipped = PlayerProperties.equipped_items(character)
     properties = PlayerProperties.for_character(character, equipped)
 
@@ -2507,7 +2530,7 @@ defmodule BezgelorWorld.Zone.Instance do
       # Class resources (Kinetic Energy, ...), from 0 on each entry; the client
       # starts at 0 too.
       vitals: %{},
-      caster: Caster.with_cooldowns(Caster.new(), cooldowns, System.monotonic_time(:millisecond)),
+      caster: caster,
       # While dead: %{guid, position, rotation}; guid is the ghost unit it controls,
       # nil when it stays its corpse (the default, `ghost_unit?/0`).
       ghost: nil,
@@ -2535,8 +2558,17 @@ defmodule BezgelorWorld.Zone.Instance do
     # for a moment (Zone.Arrival).
     info = if Map.get(character, :arriving), do: Arrival.arrived(info), else: info
 
+    # Settle elapsed recharge periods just before reporting charges for this visit.
+    {caster, recharge_actions} =
+      Caster.resume_charges(
+        caster,
+        Map.get(spell_state, :charges, %{}),
+        ability_tiers(info),
+        now()
+      )
+
     # Resources that start full and abilities with charges (Zone.PlayerResources).
-    {info, resource_packets} = PlayerResources.enter(info, entity.guid)
+    {info, resource_packets} = PlayerResources.enter(%{info | caster: caster}, entity.guid)
 
     state = %{
       state
@@ -2546,6 +2578,7 @@ defmodule BezgelorWorld.Zone.Instance do
         player_info: Map.put(state.player_info, entity.guid, info)
     }
 
+    Enum.each(recharge_actions, &perform_spell_action(state, entity.guid, info, &1))
     state = publish_player_count(state)
 
     # Players see each other zone-wide: describe the newcomer to the others and
@@ -3115,22 +3148,27 @@ defmodule BezgelorWorld.Zone.Instance do
      end)}
   end
 
-  # An ability charge's recharge timer. A player who can't take it now (a ghost) gets it again a second
-  # later: dropped, the charge stayed "recharging" with no timer left and never came back.
+  # A ghost gets another chance to recharge a second later. A timer for a previous
+  # visit must not be used, even if the player returned to this same instance.
   @recharge_retry_ms 1000
 
   @impl true
-  def handle_info({:spell_recharge, guid, spell4_id} = message, state) do
-    now = System.monotonic_time(:millisecond)
-
+  def handle_info({:spell_recharge, guid, base, visit_ref} = message, state) do
     case Map.get(state.player_info, guid) do
-      %{ghost: ghost} when ghost != nil ->
+      %{monitor: ^visit_ref, ghost: ghost} when ghost != nil ->
         Process.send_after(self(), message, @recharge_retry_ms)
         {:noreply, state}
 
-      _ ->
+      %{monitor: ^visit_ref} = info ->
+        now = System.monotonic_time(:millisecond)
+
         {:noreply,
-         update_caster(state, guid, fn caster -> Caster.recharge(caster, spell4_id, now) end)}
+         update_caster(state, guid, fn caster ->
+           Caster.recharge(caster, base, now, ability_tiers(info))
+         end)}
+
+      _ ->
+        {:noreply, state}
     end
   end
 
@@ -6487,7 +6525,8 @@ defmodule BezgelorWorld.Zone.Instance do
         quests: Map.get(info, :quests) || QuestLog.new(),
         world_zone_id: info[:world_zone_id] || Map.get(info.character, :world_zone_id),
         # A hoverboard rider's movement (prerequisite 87, Zone.BoardTrail); nil for anyone else.
-        moving?: info[:board_moving?]
+        moving?: info[:board_moving?],
+        ability_tiers: ability_tiers(info)
       }
 
     entity
@@ -6527,6 +6566,9 @@ defmodule BezgelorWorld.Zone.Instance do
     })
     |> Map.put(:stealthed?, PlayerAuras.stealthed?(info))
   end
+
+  defp ability_tiers(%{spec: %{sets: _} = spec}), do: Loadout.active_set(spec).tiers
+  defp ability_tiers(_info), do: %{}
 
   # A VitalModifier on a player: store the new value and tell everyone (the
   # client shows a Warrior's Kinetic Energy from Stat Resource1). Creatures have
@@ -6851,8 +6893,8 @@ defmodule BezgelorWorld.Zone.Instance do
   defp perform_spell_action(_state, guid, _info, {:schedule_threshold, delay_ms, spell4_id}),
     do: Process.send_after(self(), {:spell_threshold, guid, spell4_id}, max(delay_ms, 0))
 
-  defp perform_spell_action(_state, guid, _info, {:schedule_recharge, delay_ms, spell4_id}),
-    do: Process.send_after(self(), {:spell_recharge, guid, spell4_id}, max(delay_ms, 0))
+  defp perform_spell_action(_state, guid, info, {:schedule_recharge, delay_ms, base}),
+    do: Process.send_after(self(), {:spell_recharge, guid, base, info.monitor}, max(delay_ms, 0))
 
   # Teleport / RapidTransport effects: the target player's connection runs the
   # teleport (BezgelorProtocol.Teleport), which takes the player out of this zone.

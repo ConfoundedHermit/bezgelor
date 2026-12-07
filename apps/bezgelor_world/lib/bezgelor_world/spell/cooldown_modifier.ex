@@ -18,14 +18,17 @@ defmodule BezgelorWorld.Spell.CooldownModifier do
       product leaves it); 1 `remaining x value`; 2 `remaining + value` (at least 0);
       3 `value`. Other modes leave it unchanged.
 
-  Only running cooldowns change. The developers' test spells say the same in
+  The immediate pass affects only running cooldowns. The developers' test spells say the same in
   their tooltips: "Reduces 29212 by 30 seconds" (29214: selector 1, mode 2,
   -30000), "Sets 29212 to 5s" (29215: 1, 3, 5000), "Reduces Spell Group by 50%"
   (29213: 2, 1, 0.5).
 
   A row with a duration (or Spell4Effects flags 0x2) is also kept on the unit
   while it lasts and applied to cooldowns as they start (0x14046a890, used by
-  `Spell:GetCooldownTime`); that part isn't modelled yet.
+  `Spell:GetCooldownTime`). The server retains finite shared-group resets
+  to zero on the caster for their duration, including after a tap window
+  closes. They suppress both new personal and shared cooldowns whose source
+  spell matches. Other uses of lasting modifiers are not modelled.
   """
 
   alias BezgelorData.Store

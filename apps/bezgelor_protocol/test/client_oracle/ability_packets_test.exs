@@ -61,7 +61,12 @@ defmodule BezgelorProtocol.ClientOracle.AbilityPacketsTest do
   end
 
   test "ServerCooldownList" do
-    packet = %ServerCooldownList{cooldowns: [%{spell_id: 32078, time_remaining_ms: 1500}]}
+    packet = %ServerCooldownList{
+      cooldowns: [
+        %{spell_id: 32078, time_remaining_ms: 1500},
+        %{spell_id: 36_821, shared_cooldown_id: 229, time_remaining_ms: 8_000}
+      ]
+    }
 
     assert :ok =
              ClientOracle.accepts?(

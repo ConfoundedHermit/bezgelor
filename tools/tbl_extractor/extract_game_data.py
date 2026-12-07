@@ -1523,6 +1523,11 @@ def spell4_aura(record: dict) -> dict:
         v = record.get(f, 0)
         if v and v != defaults.get(f):
             out[f] = v
+    if any(record.get(f"spellCoolDownId0{i}") for i in range(3)):
+        # False is known untagged. An omitted flag means an older export.
+        out["sharedCooldownUsesReduction"] = any(
+            record.get(f"spell4TagId0{i}") in (1, 2, 7) for i in range(5)
+        )
     return out
 
 
@@ -2008,6 +2013,7 @@ def transform_spell(record: dict) -> dict:
         'spell_channel_flags': record.get('spellChannelFlags', 0),
         'ability_charge_count': record.get('abilityChargeCount', 0),
         'ability_recharge_time': record.get('abilityRechargeTime', 0),
+        'ability_recharge_count': record.get('abilityRechargeCount', 0),
         # Caster vital requirements: Vital id, value and comparison (eval)
         'caster_innate_requirements': [
             [record.get(f'casterInnateRequirement{i}', 0),

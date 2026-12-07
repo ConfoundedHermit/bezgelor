@@ -206,7 +206,7 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
     map_entry_ref = session[:map_entry_ref]
 
     {state, spec_packets} =
-      case enter_zone(zone_key, entity, character, carried_cooldowns(state), map_entry_ref) do
+      case enter_zone(zone_key, entity, character, carried_spell_state(session), map_entry_ref) do
         :ok ->
           {put_in(state.session_data[:entered_map_entry_ref], map_entry_ref),
            transfer_spec_packets(session[:pending_teleport], Map.get(character, :active_spec))}
@@ -276,7 +276,7 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
   defp transfer_spec_packets(_pending, _active), do: []
 
   # The connection is still in another zone instance: leave it. Same instance:
-  # the zone replaces the registration itself (Zone.Instance enter/6).
+  # the zone replaces the registration itself (Zone.Instance.enter/7).
   defp leave_other_zone(nil, _zone_key, _guid), do: :ok
   defp leave_other_zone(zone_key, zone_key, _guid), do: :ok
 
@@ -286,17 +286,38 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
     :exit, _ -> :ok
   end
 
-  # Spell cooldowns a teleport carried over (deadlines), as remaining ms.
-  defp carried_cooldowns(state) do
+  # Convert the cooldowns carried as deadlines back to remaining milliseconds.
+  # Charge pools retain their recharge deadlines for the destination zone.
+  defp carried_spell_state(session) do
     now = System.monotonic_time(:millisecond)
+    pending = session[:pending_teleport] || %{}
 
-    for {id, deadline} <- state.session_data[:carried_cooldowns] || %{},
-        deadline > now,
-        into: %{},
-        do: {id, deadline - now}
+    cooldowns =
+      for {id, deadline} <- session[:carried_cooldowns] || %{},
+          deadline > now,
+          into: %{},
+          do: {id, deadline - now}
+
+    shared_cooldowns =
+      for {id, {source, deadline}} <- Map.get(pending, :shared_cooldowns, %{}),
+          deadline > now,
+          into: %{},
+          do: {id, {source, deadline - now}}
+
+    %{
+      cooldowns: cooldowns,
+      shared_cooldowns: shared_cooldowns,
+      charges: Map.get(pending, :charges, %{})
+    }
   end
 
-  defp enter_zone({world_id, instance_id} = zone_key, entity, character, cooldowns, map_entry_ref) do
+  defp enter_zone(
+         {world_id, instance_id} = zone_key,
+         entity,
+         character,
+         spell_state,
+         map_entry_ref
+       ) do
     # An instanced world's instance was started by BezgelorWorld.Instances (with
     # its spawns and owner); it starts it again if it stopped meanwhile.
     started =
@@ -306,7 +327,15 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
 
     case started do
       {:ok, _pid} ->
-        ZoneInstance.enter(zone_key, entity, character, self(), cooldowns, map_entry_ref)
+        ZoneInstance.enter(
+          zone_key,
+          entity,
+          character,
+          self(),
+          spell_state.cooldowns,
+          map_entry_ref,
+          spell_state
+        )
 
       {:error, reason} = error ->
         Logger.error(

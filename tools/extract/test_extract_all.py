@@ -68,6 +68,33 @@ class DisplayAttacks(unittest.TestCase):
         self.assertEqual(rows[4], 0)
 
 
+class SpellCharges(unittest.TestCase):
+    def test_spell_recharge_count_is_emitted(self):
+        for count in (1, 2, 3):
+            with self.subTest(count=count):
+                spell = extract_game_data.transform_spell({"abilityRechargeCount": count})
+                self.assertEqual(spell["ability_recharge_count"], count)
+
+    def test_spell_recharge_count_defaults_to_zero(self):
+        spell = extract_game_data.transform_spell({})
+        self.assertEqual(spell["ability_recharge_count"], 0)
+
+
+class SharedCooldowns(unittest.TestCase):
+    def test_every_shared_cooldown_row_exports_the_reduction_flag(self):
+        transform = extract_game_data.TABLE_CONFIG["Spell4Aura"]["transform"]
+        for tag in (1, 2, 7):
+            with self.subTest(tag=tag):
+                self.assertEqual(transform([
+                    {"ID": 1, "spellCoolDownId02": 229, "spell4TagId04": tag},
+                    {"ID": 2, "spellCoolDownId00": 133, "spell4TagId00": 3},
+                    {"ID": 3, "spell4TagId00": tag},
+                ]), [
+                    {"ID": 1, "spellCoolDownId02": 229, "sharedCooldownUsesReduction": True},
+                    {"ID": 2, "spellCoolDownId00": 133, "sharedCooldownUsesReduction": False},
+                ])
+
+
 class SpellCasting(unittest.TestCase):
     def test_cast_prerequisites_keep_rows_without_costs_or_flags(self):
         transform = extract_game_data.TABLE_CONFIG["Spell4Casting"]["transform"]

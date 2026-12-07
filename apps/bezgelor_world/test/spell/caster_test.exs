@@ -2,7 +2,7 @@ defmodule BezgelorWorld.Spell.CasterTest do
   use ExUnit.Case, async: true
 
   alias BezgelorData.Store
-  alias BezgelorProtocol.PacketWriter
+  alias BezgelorProtocol.{PacketReader, PacketWriter}
   alias BezgelorProtocol.Packets.World.{ServerSpellCastResult, ServerSpellInterrupted1}
   alias BezgelorWorld.Spell.Caster
 
@@ -113,6 +113,92 @@ defmodule BezgelorWorld.Spell.CasterTest do
 
     {_caster, actions} = Caster.cast(caster, %{spell4_base_id: @kick}, @unit, 20_001)
     assert [{:to_all, :server_spell_start, _} | _] = actions
+  end
+
+  describe "ranked and shared cooldowns" do
+    test "a personal cooldown follows the ability to another rank without a shared group" do
+      {caster, _, now} = execute_cooldown(Caster.new(), %{spell4_base_id: @kick}, @unit, 0)
+      request = %{spell4_base_id: @kick, tier: 4, client_cast_id: 2}
+
+      assert {^caster, [{:to_caster, :server_spell_cast_result, payload}]} =
+               Caster.cast(caster, request, @unit, 5_000)
+
+      assert payload == encode_result(2, 58_596, 0x0F)
+      assert {_, [{:to_all, :server_spell_start, _} | _]} =
+               Caster.cast(caster, request, @unit, now + 20_000)
+    end
+
+    test "Haunt and Pyrokinetic Flame lock each other for group 229's eight seconds" do
+      unit = Map.merge(@unit, %{class: 3, vitals: %{15 => 100.0}, properties: %{5 => 100.0}})
+      haunt = %{spell4_base_id: 19_139, tier: 4, client_cast_id: 2}
+      flame = %{spell4_base_id: 22_282, tier: 4, client_cast_id: 2}
+
+      for {source, source_spell, personal_ms, next, next_spell} <- [
+            {haunt, 55_122, 8_000, flame, 61_121},
+            {flame, 61_121, 10_000, haunt, 55_122}
+          ] do
+        {caster, actions, now} = execute_cooldown(Caster.new(), source, unit, -20_000)
+
+        assert cooldown_entries(actions) ==
+                 [{1, source_spell, source_spell, personal_ms}, {2, source_spell, 229, 8_000}]
+
+        assert {^caster, [{:to_caster, :server_spell_cast_result, payload}]} =
+                 Caster.cast(caster, next, unit, now + 7_999)
+
+        assert payload == encode_result(2, next_spell, 0x0F)
+        assert {_, [{:to_all, :server_spell_start, _} | _]} =
+                 Caster.cast(caster, next, unit, now + 8_000)
+
+        if personal_ms > 8_000 do
+          assert {^caster, [{:to_caster, :server_spell_cast_result, payload}]} =
+                   Caster.cast(caster, %{source | tier: 1}, unit, now + 8_000)
+
+          assert payload == encode_result(2, 36_821, 0x0F)
+        end
+      end
+    end
+
+    test "tagged shared cooldowns use Cooldown Reduction, but an untagged zero row stays zero" do
+      unit = Map.put(@unit, :properties, %{136 => 0.5})
+
+      {_caster, actions, _} = execute_cooldown(Caster.new(), %{spell4_base_id: 19_139}, unit, 0)
+      assert cooldown_entries(actions) == [{1, 32_943, 32_943, 4_000}, {2, 32_943, 229, 4_000}]
+
+      # Bruiser Bot's Blitz lists group 207, a zero-duration row. Its untagged
+      # spell must not impose its 15-second personal cooldown on the summon.
+      {caster, actions, _} =
+        execute_cooldown(Caster.new(), %{spell4_id: 35_501}, @unit, 0)
+
+      assert cooldown_entries(actions) == [{1, 35_501, 35_501, 15_000}]
+      assert caster.shared_cooldowns == %{}
+    end
+
+    test "a generated cast does not inherit a player press's shared cooldown restriction" do
+      {caster, _, _} = execute_cooldown(Caster.new(), %{spell4_base_id: 19_139}, @unit, 0)
+      unit = Map.merge(@unit, %{class: 3, vitals: %{15 => 100.0}, properties: %{5 => 100.0}})
+      request = %{spell4_id: 36_821, user_initiated: false}
+
+      assert {_, [{:to_all, :server_spell_start, _} | _]} =
+               Caster.cast(caster, request, unit, 1_000)
+    end
+
+    defp execute_cooldown(caster, request, unit, now) do
+      {caster, actions} = Caster.cast(caster, request, unit, now)
+      assert {:schedule, delay, cast_id} = Enum.find(actions, &match?({:schedule, _, _}, &1))
+      {caster, actions} = Caster.execute(caster, cast_id, unit, now + delay)
+      {caster, actions, now + delay}
+    end
+
+    defp cooldown_entries(actions) do
+      for {:to_caster, :server_spell_cooldown_start, payload} <- actions do
+        reader = PacketReader.new(payload)
+        assert {:ok, type, reader} = PacketReader.read_bits(reader, 3)
+        assert {:ok, spell4, reader} = PacketReader.read_bits(reader, 18)
+        assert {:ok, type_id, reader} = PacketReader.read_uint32(reader)
+        assert {:ok, ms, _} = PacketReader.read_uint32(reader)
+        {type, spell4, type_id, ms}
+      end
+    end
   end
 
   describe "cast prerequisites" do

@@ -167,6 +167,19 @@ defmodule BezgelorProtocol.ClientOracle.SpellPacketsTest do
              )
   end
 
+  test "ServerSpellCooldownStart for a shared group" do
+    assert :ok =
+             accepts(
+               :server_spell_cooldown_start,
+               ServerSpellCooldownStart,
+               %ServerSpellCooldownStart{
+                 spell4_id: 36_821,
+                 shared_cooldown_id: 229,
+                 time_remaining_ms: 8_000
+               }
+             )
+  end
+
   test "ServerSpellFinish" do
     assert :ok =
              accepts(:server_spell_finish, ServerSpellFinish, %ServerSpellFinish{

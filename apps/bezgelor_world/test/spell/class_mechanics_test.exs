@@ -156,11 +156,15 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
 
   defp check(_action), do: :ok
 
-  defp cooldown_start(spell4, remaining),
+  defp cooldown_start(spell4, remaining, shared_id \\ nil),
     do:
       ClientOracle.encode(
         BezgelorProtocol.Packets.World.ServerSpellCooldownStart,
-        %BezgelorProtocol.Packets.World.ServerSpellCooldownStart{spell4_id: spell4, time_remaining_ms: remaining}
+        %BezgelorProtocol.Packets.World.ServerSpellCooldownStart{
+          spell4_id: spell4,
+          time_remaining_ms: remaining,
+          shared_cooldown_id: shared_id
+        }
       )
 
   defp cast_result(client_id, spell4, result),
@@ -347,11 +351,16 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       # with the root's cooldown.
       assert stage_casts(c, 34718) == [34722]
 
-      assert [:server_spell_start, :server_spell_threshold_clear, :server_spell_cooldown_start] =
-               for(a <- actions, tuple_size(a) == 3, is_binary(elem(a, 2)), do: elem(a, 1))
+      assert [
+               :server_spell_start,
+               :server_spell_threshold_clear,
+               :server_spell_cooldown_start,
+               :server_spell_cooldown_start
+             ] = for(a <- actions, tuple_size(a) == 3, is_binary(elem(a, 2)), do: elem(a, 1))
 
       assert c.thresholds == %{}
       assert c.cooldowns[34718] == 11_700
+      assert c.shared_cooldowns[133] == {34718, 11_700}
     end
 
     test "a press right after a release (continuous casting's resent pair) keeps it charging" do
@@ -610,16 +619,9 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       Enum.each(actions, &check/1)
       assert c.cooldowns == %{}
 
-      assert [cooldown] = for {_, :server_spell_cooldown_start, bin} <- actions, do: bin
-
-      assert cooldown ==
-               ClientOracle.encode(
-                 BezgelorProtocol.Packets.World.ServerSpellCooldownStart,
-                 %BezgelorProtocol.Packets.World.ServerSpellCooldownStart{
-                   spell4_id: 34718,
-                   time_remaining_ms: 0
-                 }
-               )
+      assert c.shared_cooldowns == %{}
+      assert [cooldown_start(34718, 0), cooldown_start(34718, 0, 133)] ==
+               for({_, :server_spell_cooldown_start, bin} <- actions, do: bin)
     end
 
     # Spell Surge's buff (47439) and 100 Spell Power: 34719, stages 79679
@@ -644,13 +646,16 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       {stage, c, actions, _now} = surged_release(100)
       assert stage == 79679
       assert c.cooldowns == %{}
-      assert [cooldown_start(34719, 0)] == for({_, :server_spell_cooldown_start, bin} <- actions, do: bin)
+      assert c.shared_cooldowns == %{}
+      assert [cooldown_start(34719, 0), cooldown_start(34719, 0, 133)] ==
+               for({_, :server_spell_cooldown_start, bin} <- actions, do: bin)
     end
 
     test "surged, released at the second stage, its ModifySpellCooldown sets 4 s, after the Go" do
       {stage, c, actions, now} = surged_release(700)
       assert stage == 34766
       assert c.cooldowns == %{34719 => now + 4_000}
+      assert c.shared_cooldowns == %{133 => {34719, now + 4_000}}
 
       # The client applies the effect itself when the Go lists it: the new
       # cooldown follows the Go, so it is what the client ends with.
@@ -674,7 +679,98 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       {c, actions} = Caster.execute(c, id, unit, 300 + delay, world([target]))
       Enum.each(actions, &check/1)
       assert c.cooldowns == %{}
-      assert [cooldown_start(48940, 0)] == for({_, :server_spell_cooldown_start, bin} <- actions, do: bin)
+      assert c.shared_cooldowns == %{}
+      assert [cooldown_start(48940, 0), cooldown_start(48940, 0, 133)] ==
+               for({_, :server_spell_cooldown_start, bin} <- actions, do: bin)
+    end
+  end
+
+  describe "Rapid Fire shared cooldowns" do
+    @rapid_fire %{spell4_base_id: 21_056, tier: 3}
+    @surged_rapid_fire 76_850
+    @rapid_fire_group 212
+
+    test "an executed first surged shot still suppresses group 212 when the tap window expires" do
+      unit = %{player(7, %{9 => 100.0}) | auras: [47_439]}
+      unrelated = %{229 => {32_943, 20_000}}
+      caster = Caster.with_shared_cooldowns(Caster.new(), unrelated, 0)
+      {caster, _, _} = run(caster, @rapid_fire, unit, 0, world([]))
+      assert %{kind: :tap} = caster.thresholds[@surged_rapid_fire]
+
+      {caster, actions} = Caster.threshold_expired(caster, @surged_rapid_fire, unit, 7_000)
+      assert [{:to_caster, :server_spell_threshold_clear, _} | _] = actions
+      assert caster.shared_cooldowns == unrelated
+      refute Enum.any?(actions, &match?({:to_caster, :server_spell_cooldown_start, _}, &1))
+
+      for auras <- [[], [47_439]] do
+        {_, actions} = Caster.cast(caster, @rapid_fire, %{unit | auras: auras}, 7_000)
+        assert Enum.any?(actions, &match?({:schedule, _, _}, &1))
+      end
+    end
+
+    test "the last surged shot's reset still covers a completed normal chain" do
+      unit = player(7, %{9 => 100.0})
+      surged_taps = [{0, @surged_rapid_fire}, {1_000, 76_860}, {2_500, 76_877}]
+      {caster, unit} = rapid_fire_chain(Caster.new(), unit, [47_439], surged_taps)
+
+      # The opening reset expires at 8 s, but the last surged shot refreshes
+      # it through 10.5 s. The normal chain closes between those times.
+      normal_taps = [{6_500, 51_392}, {7_500, 51_401}, {8_500, 51_420}]
+      {normal, normal_unit} = rapid_fire_chain(caster, unit, [], normal_taps)
+      for auras <- [[], [47_439]] do
+        {_, actions} = Caster.cast(normal, @rapid_fire, %{normal_unit | auras: auras}, 9_250)
+        assert Enum.any?(actions, &match?({:schedule, _, _}, &1))
+      end
+
+      refute Map.has_key?(normal.cooldowns, 51_392)
+      refute Map.has_key?(normal.shared_cooldowns, @rapid_fire_group)
+
+      # At the last shot's exact expiry, a normal chain starts both timers.
+      late_taps = [{8_500, 51_392}, {9_500, 51_401}, {10_500, 51_420}]
+      {late, _} = rapid_fire_chain(caster, unit, [], late_taps)
+      assert late.cooldowns[51_392] == 15_500
+      assert late.shared_cooldowns[@rapid_fire_group] == {51_392, 15_500}
+
+      # Chill belongs to group 160, so neither of its timers is suppressed.
+      {chill, _, actions} = run(caster, %{spell4_id: 43_609}, %{unit | auras: []}, 4_000, world([]))
+      assert {at, {:spell_success, 43_609, _}} =
+               Enum.find(actions, &match?({_, {:spell_success, 43_609, _}}, &1))
+
+      assert chill.cooldowns[43_609] == at + 7_000
+      assert chill.shared_cooldowns[160] == {43_609, at + 7_000}
+    end
+
+    defp rapid_fire_chain(caster, unit, auras, taps) do
+      {caster, unit} =
+        Enum.reduce(taps, {caster, unit}, fn {at, spell4}, {caster, unit} ->
+          {caster, unit, actions} = run(caster, @rapid_fire, %{unit | auras: auras}, at, world([]))
+          assert Enum.any?(actions, &match?({^at, {:spell_success, ^spell4, _}}, &1))
+          {caster, unit}
+        end)
+
+      assert caster.thresholds == %{}
+      {caster, unit}
+    end
+
+    test "opening a surged window without executing the shot does not suppress group 212" do
+      unit = %{player(7, %{9 => 100.0}) | auras: [47_439]}
+      {caster, _} = Caster.cast(Caster.new(), @rapid_fire, unit, 0)
+      assert %{kind: :tap} = caster.thresholds[@surged_rapid_fire]
+
+      {caster, _} = Caster.threshold_expired(caster, @surged_rapid_fire, unit, 7_000)
+      assert caster.shared_cooldowns == %{@rapid_fire_group => {@surged_rapid_fire, 12_000}}
+    end
+
+    test "normal Rapid Fire and a late timeout after the surged reset expires still start group 212" do
+      for {auras, spell4, at} <- [{[], 51_392, 7_000}, {[47_439], @surged_rapid_fire, 8_500}] do
+        unit = %{player(7, %{9 => 100.0}) | auras: auras}
+        {caster, _, _} = run(Caster.new(), @rapid_fire, unit, 0, world([]))
+
+        {caster, actions} = Caster.threshold_expired(caster, spell4, unit, at)
+        assert caster.shared_cooldowns == %{@rapid_fire_group => {spell4, at + 5_000}}
+        starts = for {:to_caster, :server_spell_cooldown_start, bin} <- actions, do: bin
+        assert cooldown_start(spell4, 5_000, @rapid_fire_group) in starts
+      end
     end
   end
 
@@ -729,8 +825,8 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       unit = player(3, %{})
       {c, actions} = Caster.cast(Caster.new(), %{spell4_base_id: @concentrated_blade}, unit, 0)
       Enum.each(actions, &check/1)
-      assert {:schedule_recharge, 12_000, 44641} in actions
-      assert Caster.charges_left(c, %{id: 44641, ability_charge_count: 2}) == 1
+      assert {:schedule_recharge, 12_000, @concentrated_blade} in actions
+      assert Caster.charges_left(c, %{base_spell_id: @concentrated_blade, ability_charge_count: 2}) == 1
 
       {c, actions} = Caster.cast(c, %{spell4_base_id: @concentrated_blade}, unit, 2_000)
       refute Enum.any?(actions, &match?({:schedule_recharge, _, _}, &1))
@@ -742,12 +838,12 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       assert [{:to_caster, :server_spell_cast_result, bin}] = actions
       assert bin == cast_result(4, 44641, 0xB6)
 
-      {c, actions} = Caster.recharge(c, 44641, 12_000)
+      {c, actions} = Caster.recharge(c, @concentrated_blade, 12_000)
       Enum.each(actions, &check/1)
-      assert {:schedule_recharge, 12_000, 44641} in actions
-      {c, actions} = Caster.recharge(c, 44641, 24_000)
+      assert {:schedule_recharge, 12_000, @concentrated_blade} in actions
+      {c, actions} = Caster.recharge(c, @concentrated_blade, 24_000)
       refute Enum.any?(actions, &match?({:schedule_recharge, _, _}, &1))
-      assert Caster.charges_left(c, %{id: 44641, ability_charge_count: 2}) == 2
+      assert Caster.charges_left(c, %{base_spell_id: @concentrated_blade, ability_charge_count: 2}) == 2
     end
   end
 

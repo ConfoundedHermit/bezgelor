@@ -625,10 +625,11 @@ defmodule BezgelorProtocol.AbilityPackets do
   Encoded `{opcode, payload}` packets to send after ServerPlayerCreate.
   `cooldowns` (`%{spell4_id => remaining_ms}`) go in ServerCooldownList
   (NexusForever SpellManager.SendInitialPackets; after a teleport, the
-  cooldowns carried over).
+  cooldowns carried over). Shared cooldowns keep the group and source Spell4
+  together (`%{group_id => {spell4_id, remaining_ms}}`).
   """
-  @spec initial_packets(map(), map(), ActionSets.state() | nil) :: [{atom(), binary()}]
-  def initial_packets(character, cooldowns \\ %{}, state \\ nil) do
+  @spec initial_packets(map(), map(), ActionSets.state() | nil, map()) :: [{atom(), binary()}]
+  def initial_packets(character, cooldowns \\ %{}, state \\ nil, shared_cooldowns \\ %{}) do
     state = state || spec_state(character)
     abilities = abilities(character, active_amp_ids(state))
     level = Map.get(character, :level) || 1
@@ -687,7 +688,12 @@ defmodule BezgelorProtocol.AbilityPackets do
           ms > 0,
           do: %{spell_id: spell4_id, time_remaining_ms: ms}
 
-    cooldown_list = %ServerCooldownList{cooldowns: running}
+    shared =
+      for {group, {spell4_id, ms}} <- Enum.sort(shared_cooldowns),
+          ms > 0,
+          do: %{spell_id: spell4_id, shared_cooldown_id: group, time_remaining_ms: ms}
+
+    cooldown_list = %ServerCooldownList{cooldowns: running ++ shared}
 
     item_packets ++
       mount_items ++
