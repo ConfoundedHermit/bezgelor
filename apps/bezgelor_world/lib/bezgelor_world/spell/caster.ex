@@ -61,7 +61,8 @@ defmodule BezgelorWorld.Spell.Caster do
       :unlock_vanity_pet | :summon_vanity_pet`): `BezgelorWorld.Zone.AppearanceHooks`
     * `{:title_grant, player_guid, title_id}` - a TitleGrant effect (0x42,
       dataBits00 the CharacterTitle): the title joins the player's titles
-    * `{:schedule_recharge, delay_ms, spell4_base_id}` - call `recharge/4` after the delay
+    * `{:schedule_recharge, delay_ms, spell4_base_id, recharge_ref}` - call `recharge/4`
+      after the delay if this is still the current timer
     * `{:modify_vital, guid, vital, delta}` - change a player's class resource
     * `{:heal, guid, amount}` - restore a player's health
     * `{:absorb, guid, amount, duration_ms}` - give a player an absorb shield
@@ -392,7 +393,7 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:despawn_unit, non_neg_integer(), non_neg_integer()}
           | {:title_grant, non_neg_integer(), non_neg_integer()}
           | {:appearance_effect, non_neg_integer(), atom(), non_neg_integer()}
-          | {:schedule_recharge, non_neg_integer(), non_neg_integer()}
+          | {:schedule_recharge, non_neg_integer(), non_neg_integer(), reference()}
           | {:heal, non_neg_integer(), non_neg_integer()}
           | {:absorb, non_neg_integer(), non_neg_integer(), non_neg_integer()}
           | {:consume_absorb, non_neg_integer(), non_neg_integer()}

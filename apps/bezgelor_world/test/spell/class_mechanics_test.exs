@@ -825,11 +825,15 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       unit = player(3, %{})
       {c, actions} = Caster.cast(Caster.new(), %{spell4_base_id: @concentrated_blade}, unit, 0)
       Enum.each(actions, &check/1)
-      assert {:schedule_recharge, 12_000, @concentrated_blade} in actions
+
+      assert {:schedule_recharge, 12_000, @concentrated_blade, recharge_ref} =
+               List.keyfind(actions, :schedule_recharge, 0)
+
+      assert is_reference(recharge_ref)
       assert Caster.charges_left(c, %{base_spell_id: @concentrated_blade, ability_charge_count: 2}) == 1
 
       {c, actions} = Caster.cast(c, %{spell4_base_id: @concentrated_blade}, unit, 2_000)
-      refute Enum.any?(actions, &match?({:schedule_recharge, _, _}, &1))
+      refute List.keyfind(actions, :schedule_recharge, 0)
       assert :server_spell_ability_charges in for(a <- actions, tuple_size(a) == 3, do: elem(a, 1))
 
       {c, actions} =
@@ -840,9 +844,13 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
 
       {c, actions} = Caster.recharge(c, @concentrated_blade, 12_000)
       Enum.each(actions, &check/1)
-      assert {:schedule_recharge, 12_000, @concentrated_blade} in actions
+
+      assert {:schedule_recharge, 12_000, @concentrated_blade, next_ref} =
+               List.keyfind(actions, :schedule_recharge, 0)
+
+      assert is_reference(next_ref) and next_ref != recharge_ref
       {c, actions} = Caster.recharge(c, @concentrated_blade, 24_000)
-      refute Enum.any?(actions, &match?({:schedule_recharge, _, _}, &1))
+      refute List.keyfind(actions, :schedule_recharge, 0)
       assert Caster.charges_left(c, %{base_spell_id: @concentrated_blade, ability_charge_count: 2}) == 2
     end
   end

@@ -3148,24 +3148,28 @@ defmodule BezgelorWorld.Zone.Instance do
      end)}
   end
 
-  # A ghost gets another chance to recharge a second later. A timer for a previous
-  # visit must not be used, even if the player returned to this same instance.
+  # A ghost gets another chance to recharge a second later. Ignore timers from
+  # before a full refill or from a previous visit to this instance.
   @recharge_retry_ms 1000
 
   @impl true
-  def handle_info({:spell_recharge, guid, base, visit_ref} = message, state) do
+  def handle_info({:spell_recharge, guid, base, visit_ref, recharge_ref} = message, state) do
     case Map.get(state.player_info, guid) do
-      %{monitor: ^visit_ref, ghost: ghost} when ghost != nil ->
-        Process.send_after(self(), message, @recharge_retry_ms)
-        {:noreply, state}
+      %{
+        monitor: ^visit_ref,
+        caster: %Caster{charges: %{^base => %{recharge_ref: ^recharge_ref}}}
+      } = info ->
+        if info.ghost != nil do
+          Process.send_after(self(), message, @recharge_retry_ms)
+          {:noreply, state}
+        else
+          now = System.monotonic_time(:millisecond)
 
-      %{monitor: ^visit_ref} = info ->
-        now = System.monotonic_time(:millisecond)
-
-        {:noreply,
-         update_caster(state, guid, fn caster ->
-           Caster.recharge(caster, base, now, ability_tiers(info))
-         end)}
+          {:noreply,
+           update_caster(state, guid, fn caster ->
+             Caster.recharge(caster, base, now, ability_tiers(info))
+           end)}
+        end
 
       _ ->
         {:noreply, state}
@@ -6893,8 +6897,9 @@ defmodule BezgelorWorld.Zone.Instance do
   defp perform_spell_action(_state, guid, _info, {:schedule_threshold, delay_ms, spell4_id}),
     do: Process.send_after(self(), {:spell_threshold, guid, spell4_id}, max(delay_ms, 0))
 
-  defp perform_spell_action(_state, guid, info, {:schedule_recharge, delay_ms, base}),
-    do: Process.send_after(self(), {:spell_recharge, guid, base, info.monitor}, max(delay_ms, 0))
+  defp perform_spell_action(_state, guid, info, {:schedule_recharge, delay_ms, base, ref}) do
+    Process.send_after(self(), {:spell_recharge, guid, base, info.monitor, ref}, max(delay_ms, 0))
+  end
 
   # Teleport / RapidTransport effects: the target player's connection runs the
   # teleport (BezgelorProtocol.Teleport), which takes the player out of this zone.

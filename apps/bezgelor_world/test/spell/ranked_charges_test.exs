@@ -73,8 +73,14 @@ defmodule BezgelorWorld.Spell.RankedChargesTest do
   end
 
   test "the rune-set grant uses the held rank's pool and publishes its new count" do
-    {caster, _} = cast(Caster.new(), 9, 0)
-    {caster, _} = cast(caster, 9, 1_000)
+    {caster, actions} = cast(Caster.new(), 9, 0)
+
+    assert {:schedule_recharge, 12_000, @blade, recharge_ref} =
+             List.keyfind(actions, :schedule_recharge, 0)
+
+    assert is_reference(recharge_ref)
+    {caster, actions} = cast(caster, 9, 1_000)
+    refute List.keyfind(actions, :schedule_recharge, 0)
     assert left(caster, 9) == 1
 
     # The Mind Burst rune-set trigger's child applies ModifyAbilityCharges row 228968.
@@ -85,6 +91,13 @@ defmodule BezgelorWorld.Spell.RankedChargesTest do
 
     assert charge_packet(actions) == {@blade, 2}
     assert left(caster, 9) == 2
+    refute List.keyfind(actions, :schedule_recharge, 0)
+    assert %{due_at: 12_000, recharge_ref: ^recharge_ref} = caster.charges[@blade]
+
+    assert {^caster, []} = Caster.recharge(caster, @blade, 11_999, %{@blade => 9})
+    {caster, actions} = Caster.recharge(caster, @blade, 12_000, %{@blade => 9})
+    assert charge_packet(actions) == {@blade, 3}
+    assert left(caster, 9) == 3
   end
 
   test "recharge restores the row's two or three charges, including after a rank change" do
@@ -95,7 +108,7 @@ defmodule BezgelorWorld.Spell.RankedChargesTest do
       caster =
         Enum.reduce(1..(cap - 1), caster, fn i, caster ->
           {caster, actions} = cast(caster, tier, i * 1_000)
-          refute Enum.any?(actions, &match?({:schedule_recharge, _, _}, &1))
+          refute List.keyfind(actions, :schedule_recharge, 0)
           caster
         end)
 
@@ -104,7 +117,7 @@ defmodule BezgelorWorld.Spell.RankedChargesTest do
       {caster, actions} = Caster.recharge(caster, @blade, 12_000, %{@blade => tier})
       assert charge_packet(actions) == {@blade, cap}
       assert left(caster, tier) == cap
-      refute Enum.any?(actions, &match?({:schedule_recharge, _, _}, &1))
+      refute List.keyfind(actions, :schedule_recharge, 0)
     end
   end
 
@@ -116,7 +129,9 @@ defmodule BezgelorWorld.Spell.RankedChargesTest do
 
     {caster, actions} = cast_and_execute(Caster.new(), request, warrior, 0)
     assert charge_packet(actions) == {tremor, 1}
-    assert {:schedule_recharge, 7_500, tremor} in actions
+
+    assert {:schedule_recharge, 7_500, ^tremor, old_ref} =
+             List.keyfind(actions, :schedule_recharge, 0)
 
     # Onslaught's effect 192556 grants one charge, refilling the rank-5 pool.
     {caster, actions} = cast_and_execute(caster, %{spell4_id: 46_867}, warrior, 1_500)
@@ -124,21 +139,29 @@ defmodule BezgelorWorld.Spell.RankedChargesTest do
 
     {caster, actions} = cast_and_execute(caster, request, warrior, 2_000)
     assert charge_packet(actions) == {tremor, 1}
-    assert {:schedule_recharge, 7_500, tremor} in actions
+
+    assert {:schedule_recharge, 7_500, ^tremor, new_ref} =
+             List.keyfind(actions, :schedule_recharge, 0)
+
+    assert is_reference(new_ref) and new_ref != old_ref
 
     {empty, actions} = cast_and_execute(caster, request, warrior, 3_500)
     assert charge_packet(actions) == {tremor, 0}
-    refute Enum.any?(actions, &match?({:schedule_recharge, _, _}, &1))
+    refute List.keyfind(actions, :schedule_recharge, 0)
 
     assert {^empty, []} = Caster.recharge(empty, tremor, 7_500, tiers)
 
     {caster, actions} = Caster.recharge(empty, tremor, 9_500, tiers)
     assert charge_packet(actions) == {tremor, 1}
-    assert {:schedule_recharge, 7_500, tremor} in actions
+
+    assert {:schedule_recharge, 7_500, ^tremor, next_ref} =
+             List.keyfind(actions, :schedule_recharge, 0)
+
+    assert is_reference(next_ref) and next_ref != new_ref
 
     {_caster, actions} = Caster.recharge(caster, tremor, 17_000, tiers)
     assert charge_packet(actions) == {tremor, 2}
-    refute Enum.any?(actions, &match?({:schedule_recharge, _, _}, &1))
+    refute List.keyfind(actions, :schedule_recharge, 0)
   end
 
   test "an uncharged rank does not receive a packet for a charged rank's recharge" do
@@ -158,7 +181,8 @@ defmodule BezgelorWorld.Spell.RankedChargesTest do
 
     {arriving, actions} = Caster.resume_charges(Caster.new(), caster.charges, %{}, -5_000)
     assert left(arriving, 1) == 1
-    assert actions == [{:schedule_recharge, 9_000, @blade}]
+    assert [{:schedule_recharge, 9_000, @blade, recharge_ref}] = actions
+    assert is_reference(recharge_ref)
 
     {arriving, actions} = Caster.resume_charges(Caster.new(), caster.charges, %{}, 5_000)
     assert left(arriving, 1) == 2

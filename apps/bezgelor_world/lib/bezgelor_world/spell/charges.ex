@@ -41,12 +41,16 @@ defmodule BezgelorWorld.Spell.Charges do
       {charges, []}
     else
       base = spell4.base_spell_id
-      entry = Map.get(charges, base, %{spent: 0, due_at: nil})
-      due_at = entry.due_at || now + recharge_time(spell4)
-      timer = if entry.due_at, do: [], else: [schedule(base, due_at, now)]
 
-      charges =
-        Map.put(charges, base, %{spent: entry.spent + 1, spell4_id: spell4.id, due_at: due_at})
+      {charges, timer} =
+        case Map.get(charges, base) do
+          nil ->
+            set_pool(charges, spell4, 1, now + recharge_time(spell4), now)
+
+          entry ->
+            entry = %{entry | spent: entry.spent + 1, spell4_id: spell4.id}
+            {Map.put(charges, base, entry), []}
+        end
 
       {charges, [packet(spell4, count(charges, spell4)) | timer]}
     end
@@ -58,11 +62,10 @@ defmodule BezgelorWorld.Spell.Charges do
     base = spell4.base_spell_id
 
     case Map.get(charges, base) do
-      # A full grant can leave an older callback queued for this base.
       %{spent: spent, due_at: due_at} when due_at <= now ->
         spent = Kernel.max(spent - recharge_count(spell4), 0)
         due_at = now + recharge_time(spell4)
-        {charges, timer} = refill(charges, spell4, spent, due_at, now)
+        {charges, timer} = set_pool(charges, spell4, spent, due_at, now)
         actions = if publish?, do: [packet(spell4, count(charges, spell4)) | timer], else: timer
         {charges, actions}
 
@@ -80,21 +83,21 @@ defmodule BezgelorWorld.Spell.Charges do
     ticks = if due_at <= now, do: div(now - due_at, interval) + 1, else: 0
     spent = Kernel.max(spent - ticks * recharge_count(spell4), 0)
 
-    refill(charges, spell4, spent, due_at + ticks * interval, now)
+    set_pool(charges, spell4, spent, due_at + ticks * interval, now)
   end
 
-  defp refill(charges, spell4, spent, due_at, now) do
+  defp set_pool(charges, spell4, spent, due_at, now) do
     base = spell4.base_spell_id
 
     if spent == 0 do
       {Map.delete(charges, base), []}
     else
-      entry = %{spent: spent, due_at: due_at, spell4_id: spell4.id}
-      {Map.put(charges, base, entry), [schedule(base, due_at, now)]}
+      recharge_ref = make_ref()
+      entry = %{spent: spent, due_at: due_at, spell4_id: spell4.id, recharge_ref: recharge_ref}
+      {Map.put(charges, base, entry), [{:schedule_recharge, due_at - now, base, recharge_ref}]}
     end
   end
 
-  defp schedule(base, due_at, now), do: {:schedule_recharge, due_at - now, base}
   defp recharge_count(spell4), do: Kernel.max(Map.get(spell4, :ability_recharge_count, 1) || 1, 1)
 
   @doc """
