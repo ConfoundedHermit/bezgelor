@@ -300,6 +300,10 @@ built with them stay on the server; they are never published or offered for down
       --only Spell4Casting Spell4Aura Spell4.tbl
   ```
 
+  If `BEZGELOR_DATA_DIR` lacks `Spell4CCConditions.json`, add `Spell4CCConditions.tbl` to
+  `--only` and copy that export too. The existing crowd-control cast checks and the Shatter
+  Impairment test use this table.
+
 * **Status:** `deploy/deploy.sh --host <server> --instance <i> status` lists the releases (current and previous
   marked, with tag and commit), the service state and the health report; `bezgelor-instance list` shows every
   instance.

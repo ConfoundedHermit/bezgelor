@@ -11,8 +11,8 @@ Statuses: **established** (the client's code or several independent sources agre
 | subsystem | values | established | probable | hypothesis | unknown | handled generically | special cases |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Quest objective types | 40 | 8 | 18 | 10 | 4 | 7774 of 10031 (77%) | 11 |
-| Prerequisites | 273 | 35 | 21 | 172 | 45 | 36740 of 49184 (75%) | 1 |
-| Spell effects | 151 | 15 | 38 | 18 | 80 | 121315 of 131010 (93%) | 13 |
+| Prerequisites | 273 | 35 | 21 | 172 | 45 | 36735 of 49184 (75%) | 1 |
+| Spell effects | 151 | 15 | 38 | 18 | 80 | 121523 of 131218 (93%) | 13 |
 | Public event objectives | 33 | 11 | 16 | 6 | 0 | 1248 of 3703 (34%) | 158 |
 | Creature default properties (max health) | 2 | 2 | 0 | 0 | 0 | 8616 of 8734 (99%) | 0 |
 
@@ -142,7 +142,7 @@ Registry: [`apps/bezgelor_data/priv/semantics/prerequisites.json`](../../apps/be
 
 Coverage (data conditions our implementation handles generically, from the generalisation test):
 
-* all conditions: **36740 of 49184** (75%);
+* all conditions: **36735 of 49184** (75%);
 * conditions of established or probable values: **35971 of 36110** (100%);
 * special cases: **3** registered; the lint finds 1 per-id code path in the implementation (0 unlisted).
 
@@ -189,7 +189,7 @@ Handled means our code has a generic route that could complete the condition; wh
 | 39 | IsPlayer | established | 200 | 100% | `BezgelorWorld.Spell.Prerequisite` |
 | 40 | Health | probable | 406 | 100% | `BezgelorWorld.Spell.Prerequisite` |
 | 41 | ZoneExplored | hypothesis | 16 | 0% |  |
-| 42 | IsGroupLeader | unknown | 1 | 100% |  |
+| 42 | IsGroupLeader | unknown | 1 | 0% |  |
 | 43 | IsObjectiveActive | established | 3631 | 100% | `BezgelorWorld.Spell.Prerequisite`, `BezgelorWorld.Zone.VisibilityGates` |
 | 44 | InTargetGroup | probable | 214 | 100% | `BezgelorWorld.Spell.Prerequisite` |
 | 46 | Waypoint | hypothesis | 8 | 0% |  |
@@ -228,7 +228,7 @@ Handled means our code has a generic route that could complete the condition; wh
 | 88 | Pet | hypothesis | 1 | 0% |  |
 | 90 | Unknown90 | unknown | 9 | 0% |  |
 | 91 | PathLevel | hypothesis | 139 | 0% |  |
-| 92 | SpellCondition92 | hypothesis | 1 | 100% |  |
+| 92 | SpellCondition92 | hypothesis | 1 | 0% |  |
 | 93 | SpellCondition93 | hypothesis | 5 | 0% |  |
 | 94 | QuestObjective6 | hypothesis | 781 | 0% |  |
 | 95 | Distance | established | 59 | 100% | `BezgelorWorld.Spell.Prerequisite` |
@@ -295,10 +295,10 @@ Handled means our code has a generic route that could complete the condition; wh
 | 168 | LiveEventCount | hypothesis | 2 | 0% |  |
 | 170 | Unknown170 | hypothesis | 14 | 0% |  |
 | 171 | ScavengerHuntUnit | probable | 6 | 100% | `BezgelorWorld.Spell.Prerequisite` |
-| 175 | TradeSkill | hypothesis | 1 | 100% |  |
+| 175 | TradeSkill | hypothesis | 1 | 0% |  |
 | 176 | ChallengeObject | hypothesis | 25 | 0% |  |
 | 177 | TrueLevel | probable | 220 | 100% | `BezgelorData.Abilities.slot_unlock/1`, `BezgelorWorld.Spell.Prerequisite` |
-| 178 | Item7 | hypothesis | 2 | 100% |  |
+| 178 | Item7 | hypothesis | 2 | 0% |  |
 | 179 | Unknown179 | probable | 41 | 100% | `BezgelorWorld.Spell.Prerequisite` |
 | 180 | Unknown180 | hypothesis | 143 | 0% |  |
 | 182 | ResidenceOwner | probable | 2 | 100% | `BezgelorWorld.Spell.Prerequisite` |
@@ -452,8 +452,8 @@ Registry: [`apps/bezgelor_data/priv/semantics/spell_effects.json`](../../apps/be
 
 Coverage (data rows our implementation handles generically, from the generalisation test):
 
-* all rows: **121315 of 131010** (93%);
-* rows of established or probable values: **110169 of 112099** (98%);
+* all rows: **121523 of 131218** (93%);
+* rows of established or probable values: **110377 of 112307** (98%);
 * special cases: **13** registered; the lint finds 13 per-id code paths in the implementation (0 unlisted).
 
 Handled means our code has a generic route that could complete the row; whether that route is right is what the status says (a hypothesis can be handled by a reading the evidence contradicts).
@@ -496,7 +496,7 @@ Handled means our code has a generic route that could complete the row; whether 
 | 33 | DistributedDamage | probable | 123 | 100% | `BezgelorWorld.Spell.DamageCalculator.base_value/3`, `BezgelorWorld.Spell.Caster.dispatch_effect/6` |
 | 34 | ChangePhase | unknown | 161 | 0% |  |
 | 35 | NpcExecutionDelay | hypothesis | 3288 | 0% |  |
-| 36 | SummonMount | established | 244 | 100% | `BezgelorWorld.Spell.Caster`, `BezgelorWorld.Zone.Mounts` |
+| 36 | SummonMount | established | 348 | 100% | `BezgelorWorld.Spell.Caster`, `BezgelorWorld.Zone.Mounts` |
 | 37 | ReputationModify | probable | 70 | 99% |  |
 | 38 | GiveSchematic | probable | 1171 | 100% | `BezgelorWorld.Spell.Caster`, `BezgelorWorld.Zone.TradeskillHooks` |
 | 41 | TradeSkillProfession | unknown | 3 | 0% |  |
@@ -571,7 +571,7 @@ Handled means our code has a generic route that could complete the row; whether 
 | 122 | GrantLevelScaledPrestige | unknown | 12 | 0% |  |
 | 123 | UnlockPetFlair | established | 338 | 99% | `BezgelorWorld.Zone.AppearanceHooks` |
 | 124 | WarplotPlugUpgrade | unknown | 1 | 0% |  |
-| 125 | UnlockMount | established | 221 | 100% | `BezgelorWorld.Spell.Caster` |
+| 125 | UnlockMount | established | 325 | 100% | `BezgelorWorld.Spell.Caster` |
 | 126 | SetMatchingEligibility | unknown | 8 | 0% |  |
 | 127 | UnlockInlaidAugment | probable | 281 | 100% | `BezgelorWorld.Zone.SpecHooks` |
 | 128 | GiveAugmentPowerToPlayer | probable | 1 | 100% | `BezgelorWorld.Zone.SpecHooks` |
@@ -597,7 +597,7 @@ Handled means our code has a generic route that could complete the row; whether 
 
 Types in the client's SpellEffectType enum that no Spell4Effects row uses (17) are in the registry but not in this table.
 
-`EffectCoverage.outcome/1` (the classification telemetry and the portal use) calls 120506 of the 131010 rows handled or visual; the dispatch handles 121315. Where they differ the row's conditions stop it (self-targeted crowd control, damage to oneself, unmodelled ForcedMove kinds) or the classification is broader than the handler.
+`EffectCoverage.outcome/1` (the classification telemetry and the portal use) calls 120714 of the 131218 rows handled or visual; the dispatch handles 121523. Where they differ the row's conditions stop it (self-targeted crowd control, damage to oneself, unmodelled ForcedMove kinds) or the classification is broader than the handler.
 
 ### Per-type data columns: established or probable
 

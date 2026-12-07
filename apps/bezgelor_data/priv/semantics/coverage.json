@@ -1367,13 +1367,13 @@
     },
     "175": {
       "errors": [],
-      "handled": 1,
-      "routes": {
-        "evaluated": 1
-      },
+      "handled": 0,
+      "routes": {},
       "rows": 1,
-      "unhandled_count": 0,
-      "unhandled_sample": []
+      "unhandled_count": 1,
+      "unhandled_sample": [
+        29117
+      ]
     },
     "176": {
       "errors": [],
@@ -1421,13 +1421,14 @@
     },
     "178": {
       "errors": [],
-      "handled": 2,
-      "routes": {
-        "evaluated": 2
-      },
+      "handled": 0,
+      "routes": {},
       "rows": 2,
-      "unhandled_count": 0,
-      "unhandled_sample": []
+      "unhandled_count": 2,
+      "unhandled_sample": [
+        8243,
+        16330
+      ]
     },
     "179": {
       "errors": [],
@@ -3391,13 +3392,13 @@
     },
     "42": {
       "errors": [],
-      "handled": 1,
-      "routes": {
-        "evaluated": 1
-      },
+      "handled": 0,
+      "routes": {},
       "rows": 1,
-      "unhandled_count": 0,
-      "unhandled_sample": []
+      "unhandled_count": 1,
+      "unhandled_sample": [
+        5948
+      ]
     },
     "43": {
       "errors": [],
@@ -4346,13 +4347,13 @@
     },
     "92": {
       "errors": [],
-      "handled": 1,
-      "routes": {
-        "evaluated": 1
-      },
+      "handled": 0,
+      "routes": {},
       "rows": 1,
-      "unhandled_count": 0,
-      "unhandled_sample": []
+      "unhandled_count": 1,
+      "unhandled_sample": [
+        23947
+      ]
     },
     "93": {
       "errors": [],
@@ -5404,9 +5405,9 @@
       "handled": 1133,
       "routes": {
         "escort": 1,
-        "event": 1068,
+        "event": 1065,
         "location": 5,
-        "quest_ability": 3,
+        "quest_ability": 6,
         "spell_effect": 56
       },
       "rows": 1187,
@@ -6580,12 +6581,12 @@
     },
     "125": {
       "errors": [],
-      "handled": 221,
+      "handled": 325,
       "routes": {
-        "action": 221
+        "action": 325
       },
-      "rows": 221,
-      "static_handled": 221,
+      "rows": 325,
+      "static_handled": 325,
       "unhandled_count": 0,
       "unhandled_sample": []
     },
@@ -7604,12 +7605,12 @@
     },
     "36": {
       "errors": [],
-      "handled": 244,
+      "handled": 348,
       "routes": {
-        "action": 244
+        "action": 348
       },
-      "rows": 244,
-      "static_handled": 244,
+      "rows": 348,
+      "static_handled": 348,
       "unhandled_count": 0,
       "unhandled_sample": []
     },

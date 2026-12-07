@@ -74,6 +74,7 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
         )
 
       enemy = enter(zone, connection(), id: 2, character: [class: 7, faction_id: 167])
+      :ok = disable_multi_hit_for_shield(zone, enemy, pool)
       set_up_match(zone)
       establish_pool(zone, esper, pool)
       Instance.pvp(zone, {:state, :in_progress})
@@ -192,6 +193,16 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
     assert %{stats: %{1 => %{damage_received: 0}, 2 => %{damage: 0}}} = Instance.pvp_info(zone)
     assert zone_state(zone).pvp.damaged_by == %{}
   end
+
+  defp disable_multi_hit_for_shield(zone, enemy, :shield) do
+    # Multi-Hit bypasses shields. Zero its rating and base chance for this fixture.
+    Instance.update_entity(zone, enemy, fn entity ->
+      properties = Map.merge(Map.get(entity, :properties) || %{}, %{29 => 0.0, 154 => 0.0})
+      Map.put(entity, :properties, properties)
+    end)
+  end
+
+  defp disable_multi_hit_for_shield(_zone, _enemy, :absorb), do: :ok
 
   defp establish_pool(zone, esper, :absorb) do
     cast(zone, esper, @phantasmal_armor)
