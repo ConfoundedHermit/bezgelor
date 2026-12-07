@@ -1867,7 +1867,9 @@ defmodule BezgelorWorld.Zone.Instance do
   @impl true
   def handle_cast({:stop_cast, guid, cast_id}, state) do
     state = run_mobility(state, guid, {:stop_cast, cast_id})
-    {:noreply, update_caster(state, guid, fn caster -> Caster.stop(caster, cast_id, guid) end)}
+
+    {:noreply,
+     update_caster(state, guid, fn caster, unit -> Caster.stop(caster, cast_id, unit, now()) end)}
   end
 
   def handle_cast({:mobility, guid, request}, state),
@@ -3682,6 +3684,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
   # Caster actions that change the zone's state (applied in order after the
   # caster is stored) rather than only sending packets or scheduling.
+  defp state_action?({:drop_held_cast, _}), do: true
   defp state_action?({:modify_vital, _, _, _}), do: true
   defp state_action?({:reputation_gain, _, _, _, _}), do: true
   defp state_action?({:pet_cast, _, _, _}), do: true
@@ -3755,6 +3758,9 @@ defmodule BezgelorWorld.Zone.Instance do
         state
     end
   end
+
+  defp apply_state_action(state, guid, {:drop_held_cast, base_id}),
+    do: release_held_cast(state, guid, base_id)
 
   defp apply_state_action(state, _guid, {:modify_vital, target, vital, delta}) do
     before = state.player_info |> Map.get(target, %{}) |> Map.get(:vitals, %{})
@@ -5402,35 +5408,23 @@ defmodule BezgelorWorld.Zone.Instance do
   @cast_result_cc_interrupt 0x101
 
   defp interrupt_player_cast(state, guid) do
-    case Map.get(state.player_info, guid) do
-      %{caster: caster} = info ->
-        {caster, actions} = Caster.interrupt(caster, @cast_result_cc_interrupt, guid)
-        state = put_in(state.player_info[guid].caster, caster)
-        perform_ended_cast_actions(state, guid, info, actions)
-
-      _ ->
-        state
-    end
+    update_caster(state, guid, fn caster, unit ->
+      Caster.interrupt(caster, @cast_result_cc_interrupt, unit, now())
+    end)
   end
 
-  # Dead: pending casts are cancelled (the client is told) and queued ones
-  # dropped, so nothing fires from a corpse or after the wake-up. Before, the
-  # pending cast stayed in the caster forever (its execute was dropped while
-  # dead) and a queued one could fire after resurrection.
+  # Dead: cancel casts and charge windows, and drop held keys and queued casts
+  # so neither a timer nor a held-key repeat fires after the wake-up.
   @cast_result_caster_dead 0x39
   defp cancel_casts_on_death(state, guid) do
-    case Map.get(state.player_info, guid) do
-      %{caster: caster} = info ->
-        {caster, actions} = Caster.interrupt(caster, @cast_result_caster_dead, guid)
-        state = put_in(state.player_info[guid].caster, %{caster | queued: %{}})
-        perform_ended_cast_actions(state, guid, info, actions)
-
-      _ ->
-        state
-    end
+    state
+    |> let_go_held_keys(guid)
+    |> update_caster(guid, fn caster, unit ->
+      Caster.interrupt(%{caster | queued: %{}}, @cast_result_caster_dead, unit, now())
+    end)
   end
 
-  # The actions of a player's casts ended early (interrupted, the caster dead, force-removed):
+  # Force-removed casts bypass update_caster/3:
   # packets and timers go out as they are, and the zone state actions among them (a ground
   # cast's field unit taken away, `{:despawn_field_unit, guid}`) are applied. Handed to
   # perform_spell_action/4, a state action raised FunctionClauseError and took the zone down.

@@ -376,6 +376,7 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:sap_vital, non_neg_integer(), non_neg_integer(), float()}
           | {:schedule_queued, non_neg_integer(), channel()}
           | {:schedule_threshold, non_neg_integer(), non_neg_integer()}
+          | {:drop_held_cast, non_neg_integer()}
           | {:spell_success, non_neg_integer(), [non_neg_integer()]}
           | {:spell_completed, non_neg_integer(), [non_neg_integer()]}
           | {:quest_advance_step, non_neg_integer(), non_neg_integer(), non_neg_integer(),
@@ -500,7 +501,7 @@ defmodule BezgelorWorld.Spell.Caster do
       # zone's repeat of a held key): it keeps charging, and a release just
       # before it is called off.
       {:ignore, spell4_id} ->
-        {cancel_release(caster, spell4_id), []}
+        resume_charge(caster, spell4_id, unit, now)
 
       # A press of a spell the player is still casting (a double-tap of its key):
       # the cast goes on. The client's object for the press, if it made one, is
@@ -590,11 +591,13 @@ defmodule BezgelorWorld.Spell.Caster do
           do: fire_charge(caster, open, unit, now),
           else: close_threshold(caster, open, now)
 
-      %{kind: :charge, release_at: release_at} = open
-      when is_integer(release_at) and release_at <= now ->
-        if unit,
-          do: fire_charge(caster, open, unit, now),
-          else: close_threshold(caster, open, now)
+      %{kind: :charge, release_at: release_at} = open when is_integer(release_at) ->
+        # The grace allows a re-press to resume charging, not a stage to advance after key-up.
+        cond do
+          now < release_at -> {caster, []}
+          unit -> fire_charge(caster, open, unit, now)
+          true -> close_threshold(caster, open, now)
+        end
 
       %{kind: :charge} = open ->
         charge_tick(caster, open, unit, now)
@@ -612,7 +615,7 @@ defmodule BezgelorWorld.Spell.Caster do
   @doc """
   The player let go of an ability's key (a cast packet with ButtonPressed
   false). A charging ChargeRelease spell of that Spell4Base fires at its
-  current stage `@release_grace` ms later, unless a press of it comes first;
+  last announced stage `@release_grace` ms later, unless a press of it comes first;
   anything else ignores it (NexusForever ignores releases). The base is the
   one the press named (the action bar's, which a Spell Surge alternate does
   not change), falling back to the cast spell's own base.
@@ -652,16 +655,17 @@ defmodule BezgelorWorld.Spell.Caster do
     Map.get(open, :base_spell4_id) || Map.get(open.spell4, :base_spell_id)
   end
 
-  defp cancel_release(caster, spell4_id) do
+  defp resume_charge(caster, spell4_id, unit, now) do
     case Map.get(caster.thresholds, spell4_id) do
-      %{kind: :charge} = open ->
-        %{
-          caster
-          | thresholds: Map.put(caster.thresholds, spell4_id, Map.put(open, :release_at, nil))
-        }
+      %{kind: :charge, release_at: release_at, expires_at: expires_at} = open
+      when is_integer(release_at) and now < expires_at ->
+        open = %{open | release_at: nil}
+        caster = %{caster | thresholds: Map.put(caster.thresholds, spell4_id, open)}
+        # A stage timer may have been ignored during key-up. Check it before another release.
+        charge_tick(caster, open, unit, now)
 
       _ ->
-        caster
+        {caster, []}
     end
   end
 
@@ -847,7 +851,7 @@ defmodule BezgelorWorld.Spell.Caster do
   # A ChargeRelease press spends its first stage's Spell4Thresholds costs, so it
   # can't open a window it can't pay for (an innate cost's refusal).
   defp check_threshold_costs({:open_charge, spell4, [row | _]}, unit) do
-    case Vital.check_costs(unit, Vital.threshold_costs(row)) do
+    case Vital.check_costs(unit, threshold_costs(row, unit)) do
       :ok -> :ok
       {:error, vital} -> {:error, Vital.cast_result(vital, Map.get(unit, :class)), spell4.id}
     end
@@ -855,12 +859,11 @@ defmodule BezgelorWorld.Spell.Caster do
 
   defp check_threshold_costs(_threshold, _unit), do: :ok
 
-  # What reaching a threshold stage costs its caster (nothing without the
-  # caster: a window closed by a timer alone spends no costs).
-  defp spend_threshold_row(nil, _row), do: []
+  defp threshold_costs(row, unit), do: row |> Vital.threshold_costs() |> Vital.scale_costs(unit)
 
-  defp spend_threshold_row(unit, row) do
-    for %{vital: vital, amount: amount} <- Vital.threshold_costs(row),
+  defp threshold_debits(unit, costs) do
+    for %{vital: vital, amount: amount} <- costs,
+        amount > 0,
         do: {:modify_vital, unit.guid, vital, -amount}
   end
 
@@ -886,7 +889,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
     caster = hold(caster, cast_id)
 
-    cost_actions = spend_threshold_row(unit, hd(rows))
+    cost_actions = threshold_debits(unit, threshold_costs(hd(rows), unit))
 
     next_stage =
       case stage_at(open, 1) do
@@ -962,35 +965,39 @@ defmodule BezgelorWorld.Spell.Caster do
 
   # Advance a charging window to the stages it has reached by `now`
   # (ServerSpellThresholdUpdate with the stage index; the client shows index + 1).
-  # Each stage it passes spends that row's costs.
+  # Each reached stage must be paid before the next one is considered.
+  defp charge_tick(caster, _open, nil, _now), do: {caster, []}
+
   defp charge_tick(caster, open, unit, now) do
-    index =
-      Enum.reduce_while((open.index + 1)..(length(open.rows) - 1)//1, open.index, fn i, acc ->
-        case stage_at(open, i) do
-          at when is_integer(at) and at <= now -> {:cont, i}
-          _ -> {:halt, acc}
+    {index, _unit, debits} =
+      open.rows
+      |> Enum.drop(open.index + 1)
+      |> Enum.reduce_while({open.index, unit, []}, fn row, {index, unit, debits} = acc ->
+        costs = threshold_costs(row, unit)
+
+        if stage_at(open, index + 1) <= now and Vital.check_costs(unit, costs) == :ok do
+          actions = threshold_debits(unit, costs)
+          unit = Enum.reduce(actions, unit, &project_threshold_debit/2)
+          {:cont, {index + 1, unit, Enum.reverse(actions, debits)}}
+        else
+          {:halt, acc}
         end
       end)
 
     if index == open.index do
       {caster, []}
     else
-      cost_actions =
-        for i <- (open.index + 1)..index,
-            row = Enum.at(open.rows, i),
-            action <- spend_threshold_row(unit, row),
-            do: action
-
       open = %{open | index: index}
 
+      # Do not repeatedly schedule a past-due stage we couldn't pay for.
       next =
         case stage_at(open, index + 1) do
-          nil -> []
-          at -> [{:schedule_threshold, max(at - now, 0), open.spell4.id}]
+          at when is_integer(at) and at > now -> [{:schedule_threshold, at - now, open.spell4.id}]
+          _ -> []
         end
 
       {%{caster | thresholds: Map.put(caster.thresholds, open.spell4.id, open)},
-       cost_actions ++
+       Enum.reverse(debits) ++
          [
            {:to_caster, :server_spell_threshold_update,
             encode(%ServerSpellThresholdUpdate{
@@ -1001,12 +1008,21 @@ defmodule BezgelorWorld.Spell.Caster do
     end
   end
 
-  # Release a ChargeRelease spell: cast the current stage's spell (parented to
-  # the root, without a global cooldown of its own: the press had it), then
-  # close the window (ThresholdClear + the root's cooldown).
+  # The zone applies the actual debits after this call returns. Account for
+  # them in any other due stage checks within this same call.
+  defp project_threshold_debit({:modify_vital, _, vital, delta}, unit) do
+    vitals = Map.get(unit, :vitals, %{})
+    properties = Map.get(unit, :properties) || %{}
+
+    case Vital.modify(vitals, properties, vital, delta, Map.get(unit, :class)) do
+      {:changed, vitals, _, _} -> Map.put(unit, :vitals, vitals)
+      :unchanged -> unit
+    end
+  end
+
+  # Release only the stage already paid for and shown on the cast bar.
+  # The stage spell is parented to the root and has no global cooldown of its own.
   defp fire_charge(caster, open, unit, now) do
-    {caster, stage_actions} = charge_tick(caster, open, unit, now)
-    open = Map.get(caster.thresholds, open.spell4.id, open)
     row = Enum.at(open.rows, open.index)
 
     # Closed first, so the stage cast isn't taken for another press.
@@ -1021,7 +1037,7 @@ defmodule BezgelorWorld.Spell.Caster do
       })
 
     {caster, cast_actions} = cast(caster, request, unit, now)
-    {caster, stage_actions ++ cast_actions ++ close_actions}
+    {caster, cast_actions ++ close_actions}
   end
 
   # Close a window: ThresholdClear (ProcessCooldown) and the spell's cooldown,
@@ -1031,6 +1047,14 @@ defmodule BezgelorWorld.Spell.Caster do
   # otherwise hold its Finish for good, and the client stays in the charge
   # pose until the Finish (which ends the buffs its ServerSpellGo listed).
   defp close_threshold(caster, open, now, unit \\ nil) do
+    {caster, clear} = clear_threshold(caster, open, now, unit)
+    {caster, finish} = release_hold(caster, Map.get(open, :cast_id))
+    auras = window_auras(caster, open)
+    check = if auras == [], do: [], else: [{:schedule_finish, 0, open.cast_id}]
+    {caster, clear ++ auras ++ check ++ finish}
+  end
+
+  defp clear_threshold(caster, open, now, unit) do
     spell4 = open.spell4
     caster = %{caster | thresholds: Map.delete(caster.thresholds, spell4.id)}
 
@@ -1039,24 +1063,22 @@ defmodule BezgelorWorld.Spell.Caster do
        encode(%ServerSpellThresholdClear{spell4_id: spell4.id, process_cooldown: true})}
 
     {caster, cooldown_actions} = start_cooldown(caster, spell4, now, unit)
-    {caster, finish} = release_hold(caster, Map.get(open, :cast_id))
-    {caster, [clear | cooldown_actions] ++ end_window_auras(caster, open) ++ finish}
+    {caster, [clear | cooldown_actions]}
   end
 
-  # Remove the root cast's auras from the caster and check its Finish at once
-  # (otherwise the next check is up to @aura_recheck_ms away).
-  defp end_window_auras(caster, %{cast_id: cast_id, caster_guid: guid})
+  # The root's auras on its caster last only while its window is open.
+  defp window_auras(caster, %{cast_id: cast_id, caster_guid: guid})
        when is_integer(cast_id) and is_integer(guid) do
     case Map.get(caster.finishing, cast_id) do
       %{aura_targets: [_ | _]} ->
-        [{:remove_auras, guid, {:cast_id, cast_id}, :removed, []}, {:schedule_finish, 0, cast_id}]
+        [{:remove_auras, guid, {:cast_id, cast_id}, :removed, []}]
 
       _ ->
         []
     end
   end
 
-  defp end_window_auras(_caster, _open), do: []
+  defp window_auras(_caster, _open), do: []
 
   # The spell's own cooldown, scaled by the caster's CooldownReductionModifier (UnitProperty2 136,
   # default 1.0: a multiplier on the cooldown time; the 18 AMPs that carry it add -0.05 per rank).
@@ -2148,11 +2170,24 @@ defmodule BezgelorWorld.Spell.Caster do
 
   @doc """
   The player cancelled a cast (ClientSpellStopCast): NexusForever
-  `UnitEntity.CancelSpellCast` cancels it with SpellCancelled. Casts that already
-  executed (or don't exist) are ignored.
+  `UnitEntity.CancelSpellCast` cancels it with SpellCancelled. A ChargeRelease
+  window can still be cancelled after its root cast has executed.
   """
   @spec stop(t(), non_neg_integer(), non_neg_integer() | nil) :: {t(), [action()]}
-  def stop(%__MODULE__{} = caster, cast_id, guid \\ nil) do
+  def stop(%__MODULE__{} = caster, cast_id, guid \\ nil),
+    do: stop(caster, cast_id, %{guid: guid}, System.monotonic_time(:millisecond))
+
+  @doc false
+  @spec stop(t(), non_neg_integer(), map(), integer()) :: {t(), [action()]}
+  def stop(%__MODULE__{} = caster, cast_id, unit, now) do
+    {caster, close} =
+      cancel_charges(caster, unit, now, @cast_result_spell_cancelled, &(&1.cast_id == cast_id))
+
+    {caster, actions} = stop_pending(caster, cast_id, unit.guid)
+    {caster, actions ++ close}
+  end
+
+  defp stop_pending(caster, cast_id, guid) do
     case Map.pop(caster.pending, cast_id) do
       {nil, _} ->
         {caster, []}
@@ -2169,11 +2204,22 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   @doc """
-  An interrupting crowd control landed on the caster: every pending cast is
-  cancelled with `cast_result` (CCInterrupt) and ServerSpellInterrupted1.
+  An interrupting crowd control landed or the caster died: pending casts and
+  active ChargeRelease windows are cancelled.
   """
   @spec interrupt(t(), non_neg_integer(), non_neg_integer() | nil) :: {t(), [action()]}
-  def interrupt(%__MODULE__{pending: pending} = caster, cast_result, guid \\ nil) do
+  def interrupt(%__MODULE__{} = caster, cast_result, guid \\ nil),
+    do: interrupt(caster, cast_result, %{guid: guid}, System.monotonic_time(:millisecond))
+
+  @doc false
+  @spec interrupt(t(), non_neg_integer(), map(), integer()) :: {t(), [action()]}
+  def interrupt(%__MODULE__{} = caster, cast_result, unit, now) do
+    {caster, close} = cancel_charges(caster, unit, now, cast_result, fn _open -> true end)
+    {caster, actions} = interrupt_pending(caster, cast_result, unit.guid)
+    {caster, actions ++ close}
+  end
+
+  defp interrupt_pending(%__MODULE__{pending: pending} = caster, cast_result, guid) do
     why = "interrupted (CastResult 0x#{Integer.to_string(cast_result, 16)})"
     for {id, cast} <- pending, do: log_ended(guid, id, cast, why)
 
@@ -2207,8 +2253,37 @@ defmodule BezgelorWorld.Spell.Caster do
   def interrupt_matching(%__MODULE__{pending: pending} = caster, match?, cast_result, guid \\ nil) do
     {stopped, kept} = Map.split_with(pending, fn {_id, cast} -> match?.(cast.spell4) end)
 
-    {caster, actions} = interrupt(%{caster | pending: stopped}, cast_result, guid)
+    {caster, actions} = interrupt_pending(%{caster | pending: stopped}, cast_result, guid)
     {%{caster | pending: Map.merge(caster.pending, kept)}, actions, stopped}
+  end
+
+  # A cancelled charge must not fire at key-up, on its timer, or from a held-key repeat.
+  defp cancel_charges(caster, unit, now, cast_result, match?) do
+    caster.thresholds
+    |> Map.values()
+    |> Enum.filter(&(&1.kind == :charge and match?.(&1)))
+    |> Enum.reduce({caster, []}, fn open, {caster, actions} ->
+      {caster, clear} = clear_threshold(caster, open, now, unit)
+      remove_auras = window_auras(caster, open)
+      {caster, end_root} = cancel_charge_root(caster, open.cast_id, cast_result, unit.guid)
+      base = charge_base(open)
+      drop = if is_integer(base), do: [{:drop_held_cast, base}], else: []
+      {caster, actions ++ end_root ++ clear ++ remove_auras ++ drop}
+    end)
+  end
+
+  # The root can already have executed while its charge window still holds it open.
+  # End it now rather than schedule Finish, which the zone skips for a dead caster.
+  defp cancel_charge_root(caster, cast_id, result, guid) do
+    {root, finishing} = Map.pop(caster.finishing, cast_id)
+    caster = %{caster | finishing: finishing}
+
+    if root && not Map.has_key?(caster.pending, cast_id) do
+      {caster, release} = release_child(caster, Map.get(root, :parent))
+      {caster, ended_early(cast_id, result, guid) ++ release ++ field_unit_gone(root)}
+    else
+      {caster, []}
+    end
   end
 
   @doc "Is anything being cast?"

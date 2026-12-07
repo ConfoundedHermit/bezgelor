@@ -363,6 +363,24 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       assert Map.has_key?(c.thresholds, 34718)
     end
 
+    test "a quick re-press publishes an overdue Charged Shot stage before a second release" do
+      unit = player(7, %{})
+      request = %{spell4_base_id: @charged_shot}
+      {c, _} = Caster.cast(Caster.new(), request, unit, 0)
+      {c, _} = Caster.release(c, @charged_shot, unit, 950)
+      assert {^c, []} = Caster.threshold_expired(c, 34718, unit, 1_000)
+
+      {c, resume} = Caster.cast(c, request, unit, 1_040)
+      {c, _} = Caster.release(c, @charged_shot, unit, 1_100)
+      assert {^c, []} = Caster.threshold_expired(c, 34718, unit, 1_150)
+
+      {c, actions} = Caster.threshold_expired(c, 34718, unit, 1_300)
+      assert stage_casts(c, 34718) == [34722]
+      assert {:to_caster, :server_spell_threshold_update, _} = List.keyfind(resume, :to_caster, 0)
+      assert {:schedule_threshold, 1_360, 34718} in resume
+      refute Enum.any?(actions, &match?({:to_caster, :server_spell_threshold_update, _}, &1))
+    end
+
     test "the window's end fires the current stage" do
       unit = player(7, %{})
       {c, _} = Caster.cast(Caster.new(), %{spell4_base_id: @charged_shot}, unit, 0)
@@ -444,6 +462,115 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       {c, actions} = Caster.cast(Caster.new(), %{spell4_base_id: @charged_shot}, unit, 0)
       assert [{:to_caster, :server_spell_cast_result, _}] = actions
       assert c.thresholds == %{}
+    end
+
+    @sustain 27504
+    @surged_sustain 43398
+
+    defp hold_surged_sustain(focus, focus_modifier) do
+      unit = player(7, %{9 => 100.0, 15 => focus}) |> Map.put(:auras, [47439])
+      unit = put_in(unit.properties[135], focus_modifier)
+      {c, actions} = Caster.cast(Caster.new(), %{spell4_base_id: @sustain}, unit, 0)
+      [{:schedule, delay, root}] = for({:schedule, _, _} = a <- actions, do: a)
+      unit = Enum.reduce(actions, unit, &apply_vital(&2, &1))
+      {c, actions} = Caster.execute(c, root, unit, delay, world([]))
+      unit = Enum.reduce(actions, unit, &apply_vital(&2, &1))
+
+      assert %{kind: :charge, index: 0} = c.thresholds[@surged_sustain]
+      assert unit.vitals[9] == 75.0
+      {c, unit}
+    end
+
+    test "surged Sustain releases the last shown stage even if Focus regenerates after a refused stage" do
+      {c, unit} = hold_surged_sustain(88.0, 1.0)
+      assert unit.vitals[15] == 33.0
+      assert {^c, []} = Caster.threshold_expired(c, @surged_sustain, unit, 900)
+      assert %{index: 0} = c.thresholds[@surged_sustain]
+
+      unit = put_in(unit.vitals[15], 34.0)
+      {released, _} = Caster.release(c, @sustain, unit, 1_000)
+
+      for {c, now} <- [{released, 1_200}, {c, 7_500}] do
+        {c, actions} = Caster.threshold_expired(c, @surged_sustain, unit, now)
+        assert stage_casts(c, @surged_sustain) == [43400]
+        refute Enum.any?(actions, &match?({:modify_vital, _, 15, _}, &1))
+        refute Enum.any?(actions, &match?({:to_caster, :server_spell_threshold_update, _}, &1))
+        assert c.thresholds == %{}
+      end
+    end
+
+    test "a stage reached during release grace is not charged or shown" do
+      {c, unit} = hold_surged_sustain(89.0, 1.0)
+      {c, _} = Caster.release(c, @sustain, unit, 850)
+
+      assert {^c, []} = Caster.threshold_expired(c, @surged_sustain, unit, 900)
+      {c, actions} = Caster.threshold_expired(c, @surged_sustain, unit, 1_050)
+      assert stage_casts(c, @surged_sustain) == [43400]
+      refute Enum.any?(actions, &match?({:modify_vital, _, 15, _}, &1))
+    end
+
+    test "a re-press during release grace resumes stage checks" do
+      {c, unit} = hold_surged_sustain(89.0, 1.0)
+      {c, _} = Caster.release(c, @sustain, unit, 850)
+      assert {^c, []} = Caster.threshold_expired(c, @surged_sustain, unit, 900)
+
+      {c, actions} = Caster.cast(c, %{spell4_base_id: @sustain}, unit, 950)
+      assert %{index: 1} = c.thresholds[@surged_sustain]
+      assert {:modify_vital, unit.guid, 15, -34} in actions
+      assert {:to_caster, :server_spell_threshold_update, _} = List.keyfind(actions, :to_caster, 0)
+
+      unit = Enum.reduce(actions, unit, &apply_vital(&2, &1))
+      assert {^c, []} = Caster.threshold_expired(c, @surged_sustain, unit, 1_050)
+    end
+
+    test "surged Sustain pays the second-stage Focus cost, including its Focus modifier" do
+      for {starting_focus, factor} <- [{89.0, 1.0}, {86.0, 0.96}] do
+        {c, unit} = hold_surged_sustain(starting_focus, factor)
+        assert_in_delta unit.vitals[15], starting_focus - 55 * factor, 0.0001
+
+        {c, actions} = Caster.threshold_expired(c, @surged_sustain, unit, 900)
+        assert %{index: 1} = c.thresholds[@surged_sustain]
+
+        assert [{:modify_vital, _, 15, spent}] =
+                 for({:modify_vital, _, _, _} = a <- actions, do: a)
+
+        assert_in_delta spent, -34 * factor, 0.0001
+
+        assert {:to_caster, :server_spell_threshold_update, _} =
+                 List.keyfind(actions, :to_caster, 0)
+
+        unit = Enum.reduce(actions, unit, &apply_vital(&2, &1))
+        {c, _} = Caster.release(c, @sustain, unit, 950)
+        {c, actions} = Caster.threshold_expired(c, @surged_sustain, unit, 1_150)
+        assert stage_casts(c, @surged_sustain) == [43401]
+        refute Enum.any?(actions, &match?({:modify_vital, _, 15, _}, &1))
+      end
+    end
+
+    test "a delayed stage timer cannot pay two overdue stages from the same Focus" do
+      unit = player(7, %{15 => 30.0})
+      {c, _} = Caster.cast(Caster.new(), %{spell4_base_id: @charged_shot}, unit, 0)
+
+      # Model two payable threshold rows crossing their deadlines in one timer delivery.
+      [initial, second, third] = c.thresholds[34718].rows
+      cost = %{vitalEnumCostType00: 15, vitalCostValue00: 20}
+
+      c =
+        put_in(c.thresholds[34718].rows, [
+          initial,
+          Map.merge(second, cost),
+          Map.merge(third, cost)
+        ])
+
+      {c, actions} = Caster.threshold_expired(c, 34718, unit, 2_500)
+      assert %{index: 1} = c.thresholds[34718]
+      assert [{:modify_vital, _, 15, -20}] = for({:modify_vital, _, _, _} = a <- actions, do: a)
+
+      unit = Enum.reduce(actions, unit, &apply_vital(&2, &1))
+      {c, _} = Caster.release(c, @charged_shot, unit, 2_550)
+      {c, actions} = Caster.threshold_expired(c, 34718, unit, 2_750)
+      assert stage_casts(c, 34718) == [34722]
+      refute Enum.any?(actions, &match?({:modify_vital, _, 15, _}, &1))
     end
 
     test "the window's close ends the root's until-removed aura, so the root cast finishes" do
