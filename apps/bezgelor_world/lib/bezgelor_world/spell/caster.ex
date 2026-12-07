@@ -153,6 +153,7 @@ defmodule BezgelorWorld.Spell.Caster do
     Charges,
     CooldownModifier,
     DamageCalculator,
+    DefaultAttack,
     DesignedLinks,
     EffectCoverage,
     FieldUnit,
@@ -357,6 +358,7 @@ defmodule BezgelorWorld.Spell.Caster do
           optional(:client_cast_id) => non_neg_integer(),
           optional(:confirm_cast) => boolean(),
           optional(:spell4_id) => non_neg_integer(),
+          optional(:default_attack) => non_neg_integer() | nil,
           optional(:refuse_on_global_cooldown) => boolean(),
           optional(:ground_position) => {number(), number(), number()},
           optional(:origin_unit) => %{
@@ -847,10 +849,24 @@ defmodule BezgelorWorld.Spell.Caster do
   @spec cast_queued(t(), channel(), map(), integer(), world()) :: {t(), [action()]}
   def cast_queued(%__MODULE__{} = caster, channel, unit, now, world \\ %{}) do
     case Map.pop(caster.queued, channel) do
-      {nil, _} -> {caster, []}
-      {request, queued} -> cast(%{caster | queued: queued}, request, unit, now, world)
+      {nil, _} ->
+        {caster, []}
+
+      {request, queued} ->
+        caster = %{caster | queued: queued}
+
+        # The attack may have changed cooldown channels. Don't let an old
+        # default-attack press replace an ability queued on the new channel.
+        if stale_default_attack?(request, unit),
+          do: {caster, []},
+          else: cast(caster, request, unit, now, world)
     end
   end
+
+  defp stale_default_attack?(%{default_attack: normal, spell4_id: selected}, unit),
+    do: DefaultAttack.for_cast(normal, unit) != selected
+
+  defp stale_default_attack?(_request, _unit), do: false
 
   @doc "When global cooldown `channel` ends (nil if it isn't running)."
   @spec global_cooldown_until(t(), channel()) :: integer() | nil

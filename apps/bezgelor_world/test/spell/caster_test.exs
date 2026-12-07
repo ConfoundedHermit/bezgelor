@@ -202,6 +202,63 @@ defmodule BezgelorWorld.Spell.CasterTest do
   end
 
   describe "cast prerequisites" do
+    test "root refuses Urgent Withdrawal without spending a charge" do
+      caster = Caster.new()
+      id = 34_522
+      {:ok, spell} = Store.get(:spells, id)
+      assert %{prerequisiteIdCasterCast: 36_006} = Store.get_spell4_casting(id)
+      assert Caster.charges_left(caster, spell) == 2
+
+      ready =
+        Map.merge(@unit, %{type: :player, class: 2, rotation: {0.0, 0.0, 0.0}, cc_states: []})
+
+      request = %{spell4_id: id, client_cast_id: 1}
+
+      assert {^caster, [{:to_caster, :server_spell_cast_result, payload}]} =
+               Caster.cast(caster, request, %{ready | cc_states: [2]}, 0)
+
+      assert payload == encode_result(1, id, 0x97)
+
+      {caster, actions} = Caster.cast(caster, request, ready, 1)
+      assert [{:to_all, :server_spell_start, _} | _] = actions
+      assert {:schedule, delay, cast_id} = Enum.find(actions, &match?({:schedule, _, _}, &1))
+      assert Caster.charges_left(caster, spell) == 1
+
+      {_caster, actions} = Caster.execute(caster, cast_id, ready, 1 + delay)
+      assert {:forced_move, ready.guid, {1.0, 2.0, 11.0}} in actions
+    end
+
+    test "Shatter Impairment can break Stun and Knockdown, and grants an absorb" do
+      id = 42_803
+      {:ok, spell} = Store.get(:spells, id)
+
+      assert {:ok, %{ccStateMask: _}} =
+               Store.get_spell4_cc_conditions(spell.caster_cc_conditions_id)
+
+      for state <- [0, 8] do
+        unit =
+          Map.merge(@unit, %{
+            type: :player,
+            class: 2,
+            properties: %{35 => 100.0, 36 => 100.0},
+            cc_states: [state]
+          })
+
+        {caster, actions} = Caster.cast(Caster.new(), %{spell4_id: id}, unit, 0)
+        assert [{:to_all, :server_spell_start, _} | _] = actions
+        assert {:schedule, delay, cast_id} = Enum.find(actions, &match?({:schedule, _, _}, &1))
+
+        {_caster, actions} = Caster.execute(caster, cast_id, unit, delay)
+        guid = unit.guid
+
+        assert {:remove_auras, ^guid, {:cc_mask, mask}, :removed, []} =
+                 Enum.find(actions, &match?({:remove_auras, _, _, _, _}, &1))
+
+        assert Bitwise.band(mask, Bitwise.bsl(1, state)) != 0
+        assert Enum.any?(actions, &match?({:absorb, ^guid, amount, 10_000} when amount > 0, &1))
+      end
+    end
+
     test "Breaching Strikes requires the readiness aura its startup passive can grant" do
       caster = Caster.new()
       request = %{spell4_id: 32_353, client_cast_id: 9}

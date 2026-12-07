@@ -1747,12 +1747,17 @@ defmodule BezgelorWorld.Zone.Instance do
 
     {:noreply,
      update_caster(state, guid, fn caster, unit, info ->
-       case info.default_attack do
+       case DefaultAttack.for_cast(info.default_attack, unit) do
          nil ->
            {caster, []}
 
          spell4_id ->
-           request = %{spell4_id: spell4_id, target_id: info.target || 0}
+           request = %{
+             spell4_id: spell4_id,
+             default_attack: info.default_attack,
+             target_id: info.target || 0
+           }
+
            traced_cast(state, caster, request, unit, now)
        end
      end)}

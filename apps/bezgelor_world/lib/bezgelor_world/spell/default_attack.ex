@@ -8,8 +8,8 @@ defmodule BezgelorWorld.Spell.DefaultAttack do
       `spell4IdAttackPrimary00` (Warrior: 55543, Sword Strike);
     * otherwise `spell4IdAttackUnarmed00` (a punch).
 
-  The client also falls back to unarmed in some states it tracks (disarms and
-  the like), which aren't modelled.
+  While disarmed, the player uses the same unarmed attack as with an empty
+  primary weapon slot.
 
   The client sends the packet on each attempt, repeating while the button is
   held (its bit is "keep attacking", not press/release), so each packet is one
@@ -20,6 +20,8 @@ defmodule BezgelorWorld.Spell.DefaultAttack do
 
   # EquippedItem.WeaponPrimary
   @weapon_primary 16
+  # Unit.CodeEnumCCState.Disarm
+  @disarm 3
 
   @doc """
   Spell4 id of the default attack for a character (`:class`), given its equipped
@@ -40,6 +42,14 @@ defmodule BezgelorWorld.Spell.DefaultAttack do
     else
       _ -> nil
     end
+  end
+
+  @doc "Select the default attack using the caster's current crowd control."
+  @spec for_cast(non_neg_integer() | nil, map()) :: non_neg_integer() | nil
+  def for_cast(normal_spell4_id, unit) do
+    if @disarm in (Map.get(unit, :cc_states) || []),
+      do: spell4_id(unit, []),
+      else: normal_spell4_id
   end
 
   # Equipped items are stored at their EquippedItem index.
