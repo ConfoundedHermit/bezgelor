@@ -6590,8 +6590,6 @@ defmodule BezgelorWorld.Zone.Instance do
         class = Map.get(info.character, :class)
         {info, outbound} = PlayerResources.modify_vital(info, guid, vital, delta, class)
         deliver(state, guid, outbound)
-        # A gain restarts the out-of-combat decay clock (Vital.decay/5).
-        info = if delta > 0, do: Map.put(info, :resource_gained_at, now()), else: info
         put_in(state.player_info[guid], info)
 
       nil ->
@@ -6658,18 +6656,13 @@ defmodule BezgelorWorld.Zone.Instance do
       else
         in_combat? = MapSet.member?(state.players_in_combat, guid)
 
-        calm_since =
-          max(Map.get(info, :left_combat_at) || 0, Map.get(info, :resource_gained_at) || 0)
-
-        calm_since = if calm_since == 0, do: Map.get(info, :entered_at, now), else: calm_since
-
         {info, outbound} =
           PlayerResources.regen(
             info,
             guid,
             in_combat?,
             @creature_tick_ms * @idle_ticks,
-            now - calm_since
+            now
           )
 
         deliver(state, guid, outbound)

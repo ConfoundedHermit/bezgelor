@@ -33,6 +33,7 @@ defmodule BezgelorWorld.Zone.PlayerResources do
   # Resource1, a class's builder (a Warrior's Kinetic Energy), and the Warrior's class id.
   @builder 6
   @warrior 1
+  @out_of_combat_builders [2, 3]
 
   @type outbound :: [{:to_all | :to_player, atom(), binary()}]
 
@@ -89,13 +90,17 @@ defmodule BezgelorWorld.Zone.PlayerResources do
     end
   end
 
-  # A Warrior's Kinetic Energy (Resource1) went up: its drain waits again (`kinetic_drain/2`).
+  # Restart the class's decay clock only when the stored Resource1 goes up after clamping.
   defp note_builder_gain(info, vitals) do
-    before = Map.get(info.vitals, @builder, 0.0)
-
-    if player_class(info) == @warrior and Map.get(vitals, @builder, 0.0) > before,
-      do: info |> Map.put(:kinetic_gain_at, now()) |> Map.delete(:kinetic_drain_at),
-      else: info
+    if Map.get(vitals, @builder, 0.0) > Map.get(info.vitals, @builder, 0.0) do
+      case player_class(info) do
+        @warrior -> info |> Map.put(:kinetic_gain_at, now()) |> Map.delete(:kinetic_drain_at)
+        class when class in @out_of_combat_builders -> Map.put(info, :resource_gained_at, now())
+        _ -> info
+      end
+    else
+      info
+    end
   end
 
   # Kinetic Energy drains, in combat or out of it: 1,500 ms after the last gain, every
@@ -196,23 +201,25 @@ defmodule BezgelorWorld.Zone.PlayerResources do
   def player_class(info), do: info |> Map.get(:character, %{}) |> Map.get(:class)
 
   @doc """
-  Regenerate over `ms`, and out of combat for `out_of_combat_ms` let builder
-  resources drain (`Vital.decay/5`); only changed resources are sent.
+  Regenerate over `ms` at monotonic time `now`. Out of combat, Volatility and
+  Psi drain after the later of the last gain and combat exit (`Vital.decay/5`).
+  Only changed resources are sent.
   """
-  @spec regen(map(), non_neg_integer(), boolean(), non_neg_integer(), non_neg_integer()) :: {map(), outbound()}
-  def regen(info, guid, in_combat?, ms, out_of_combat_ms \\ 0) do
+  @spec regen(map(), non_neg_integer(), boolean(), non_neg_integer(), integer()) ::
+          {map(), outbound()}
+  def regen(info, guid, in_combat?, ms, now \\ now()) do
     properties = effective_properties(info)
     class = player_class(info)
     # Endurance's base rate counts per 100 ms; aura modifiers apply on top.
     regen_properties =
       effective_properties(Map.update(info, :properties, %{}, &Vital.regen_base/1))
 
-    {info, kinetic} = kinetic_drain(info, now())
+    {info, kinetic} = kinetic_drain(info, now)
 
     decay =
       if in_combat? or class == @warrior,
         do: kinetic,
-        else: Vital.decay(info.vitals, properties, class, out_of_combat_ms, ms)
+        else: Vital.decay(info.vitals, properties, class, now - calm_since(info, now), ms)
 
     info.vitals
     |> Vital.regen(
@@ -227,6 +234,16 @@ defmodule BezgelorWorld.Zone.PlayerResources do
       {info, more} = modify_vital(info, guid, vital, delta, nil, properties)
       {info, out ++ more}
     end)
+  end
+
+  # Monotonic timestamps can be negative or zero. Fall back to entry only when neither event exists.
+  defp calm_since(info, now) do
+    case {Map.get(info, :left_combat_at), Map.get(info, :resource_gained_at)} do
+      {nil, nil} -> Map.get(info, :entered_at) || now
+      {nil, gain} -> gain
+      {exit, nil} -> exit
+      {exit, gain} -> max(exit, gain)
+    end
   end
 
   @doc "Grant an absorb shield of `amount` for `duration_ms` (0: until used)."
