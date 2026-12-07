@@ -310,13 +310,37 @@ defmodule BezgelorWorld.Zone.PlayerResources do
   @shield_tick_time 177
   @shield_reboot_time 178
 
-  @doc "The player's shield maximum (ShieldCapacityMax)."
+  @doc "The player's effective shield maximum (ShieldCapacityMax)."
   @spec shield_max(map()) :: non_neg_integer()
-  def shield_max(info), do: trunc(Map.get(info.properties, @shield_capacity_max, 0.0) || 0.0)
+  def shield_max(info), do: shield_capacity(effective_properties(info))
 
-  @doc "The shield left (full when never set)."
+  defp shield_capacity(properties) do
+    value = Map.get(properties, @shield_capacity_max) || 0.0
+    max(trunc(BezgelorWorld.Durability.f32(value)), 0)
+  end
+
+  # An untouched shield starts at its equipment cap. A larger temporary cap does not fill it.
+  defp stored_shield(info), do: Map.get(info, :shield) || shield_capacity(info.properties)
+
+  @doc "The shield left."
   @spec shield(map()) :: non_neg_integer()
-  def shield(info), do: min(Map.get(info, :shield) || shield_max(info), shield_max(info))
+  def shield(info), do: elem(shield_values(info), 0)
+
+  @doc "The current shield and effective maximum."
+  @spec shield_values(map()) :: {non_neg_integer(), non_neg_integer()}
+  def shield_values(info) do
+    max = shield_max(info)
+    {min(stored_shield(info), max), max}
+  end
+
+  @doc "Keep the previous current shield within the new cap and announce any decrease."
+  @spec clamp_shield(map(), non_neg_integer(), non_neg_integer()) :: {map(), outbound()}
+  def clamp_shield(info, guid, previous) do
+    value = min(previous, shield_max(info))
+    info = if value == stored_shield(info), do: info, else: Map.put(info, :shield, value)
+    outbound = if value < previous, do: [shield_stat(guid, value)], else: []
+    {info, outbound}
+  end
 
   @doc "Damage the shield took (`DamageCalculator` shield_absorb_amount)."
   @spec consume_shield(map(), non_neg_integer(), non_neg_integer(), integer()) :: {map(), outbound()}
@@ -329,15 +353,18 @@ defmodule BezgelorWorld.Zone.PlayerResources do
   @doc "A HealShields effect: the shield goes up by `amount`, to its maximum."
   @spec heal_shield(map(), non_neg_integer(), non_neg_integer()) :: {map(), outbound()}
   def heal_shield(info, guid, amount) do
-    value = min(shield(info) + amount, shield_max(info))
-    if value == shield(info), do: {info, []}, else: {Map.put(info, :shield, value), [shield_stat(guid, value)]}
+    {current, max} = shield_values(info)
+    value = min(current + amount, max)
+
+    if value == current,
+      do: {info, []},
+      else: {Map.put(info, :shield, value), [shield_stat(guid, value)]}
   end
 
   @doc "Shield regeneration over `ms` at `now`."
   @spec regen_shield(map(), non_neg_integer(), integer(), non_neg_integer()) :: {map(), outbound()}
   def regen_shield(info, guid, now, ms) do
-    max = shield_max(info)
-    current = shield(info)
+    {current, max} = shield_values(info)
     reboot = property(info, @shield_reboot_time)
     hit_at = Map.get(info, :shield_hit_at)
 

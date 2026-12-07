@@ -119,6 +119,7 @@ defmodule BezgelorWorld.Zone.Instance do
     DefaultAttack,
     FieldUnit,
     PlayerProperties,
+    SupportEffects,
     Unit,
     UnitEffects
   }
@@ -3726,6 +3727,7 @@ defmodule BezgelorWorld.Zone.Instance do
     :cast_started,
     :consume_shield,
     :heal_shield,
+    :resolve_shield_heal,
     :interrupt_cast,
     :stop_casts
   ]
@@ -5045,25 +5047,37 @@ defmodule BezgelorWorld.Zone.Instance do
       nil ->
         state
 
-      info ->
-        {info, outbound, changes} = fun.(info)
+      previous_info ->
+        {info, outbound, changes} = fun.(previous_info)
         state = put_in(state.player_info[guid], info)
         deliver(state, guid, outbound)
-        player_aura_changes(state, guid, changes)
+        player_aura_changes(state, guid, changes, previous_info)
     end
   end
 
-  defp player_aura_changes(state, guid, changes) do
-    Enum.each(Map.get(changes, :properties, []), &send_modified_property(state, guid, &1))
+  defp player_aura_changes(state, guid, changes, previous_info) do
+    properties = Map.get(changes, :properties, [])
+    Enum.each(properties, &send_modified_property(state, guid, &1))
 
     # A resource maximum may have dropped (a carrier's Dash maximum).
     state =
-      if Map.get(changes, :properties, []) != [],
+      if properties != [],
         do: change_player_resources(state, guid, &PlayerResources.clamp(&1, guid)),
         else: state
 
+    state = if 7 in properties, do: aura_max_health(state, guid), else: state
+
     state =
-      if 7 in Map.get(changes, :properties, []), do: aura_max_health(state, guid), else: state
+      if 41 in properties do
+        previous_shield = PlayerResources.shield(previous_info)
+        change_player_resources(
+          state,
+          guid,
+          &PlayerResources.clamp_shield(&1, guid, previous_shield)
+        )
+      else
+        state
+      end
 
     for {:added, aura} <- Map.get(changes, :events, []) do
       :telemetry.execute([:bezgelor, :spell, :aura], %{count: 1}, %{
@@ -5338,15 +5352,19 @@ defmodule BezgelorWorld.Zone.Instance do
       nil ->
         state
 
-      info ->
+      previous_info ->
         now = now()
 
         {info, outbound, changes, casts} =
-          PlayerAuras.fire_procs(info, guid, trigger, other, now, proc_opts(state, opts))
+          PlayerAuras.fire_procs(previous_info, guid, trigger, other, now, proc_opts(state, opts))
 
         state = put_in(state.player_info[guid], info)
         deliver(state, guid, outbound)
-        state = if changes == %{}, do: state, else: player_aura_changes(state, guid, changes)
+
+        state =
+          if changes == %{},
+            do: state,
+            else: player_aura_changes(state, guid, changes, previous_info)
 
         Enum.reduce(casts, state, fn {caster, request}, state ->
           cast_for(state, caster, request, now)
@@ -5788,6 +5806,25 @@ defmodule BezgelorWorld.Zone.Instance do
 
   defp aura_action(state, _guid, {:heal_shield, target, amount}),
     do: change_player_resources(state, target, &PlayerResources.heal_shield(&1, target, amount))
+
+  defp aura_action(state, guid, {:resolve_shield_heal, target, {effect, spell4, caster, opts}}) do
+    case unit_of(state, target, now()) do
+      %{type: :player} = unit ->
+        actions = SupportEffects.shield_heal_actions(effect, unit, spell4, caster, opts)
+
+        Enum.reduce(actions, state, fn
+          {:to_all, opcode, data}, state ->
+            send_to_players(state, opcode, data, nil)
+            state
+
+          action, state ->
+            apply_state_action(state, guid, action)
+        end)
+
+      _ ->
+        state
+    end
+  end
 
   defp aura_action(state, _guid, {:proxy_tick, caster, request}),
     do: cast_for(state, caster, request, now())
@@ -6545,6 +6582,8 @@ defmodule BezgelorWorld.Zone.Instance do
         ability_tiers: ability_tiers(info)
       }
 
+    {shield, max_shield} = PlayerResources.shield_values(info)
+
     entity
     |> Unit.from_player(info.character, properties, info.spells, info.vitals, extra)
     |> then(fn unit ->
@@ -6577,10 +6616,7 @@ defmodule BezgelorWorld.Zone.Instance do
     |> Map.put(:unseen, unseen_units(info))
     |> Map.merge(PvpHooks.unit_fields_of(info))
     |> Map.put(:interrupt_armor, PlayerAuras.interrupt_armor(info))
-    |> Map.merge(%{
-      shield: PlayerResources.shield(info),
-      max_shield: PlayerResources.shield_max(info)
-    })
+    |> Map.merge(%{shield: shield, max_shield: max_shield})
     |> Map.put(:stealthed?, PlayerAuras.stealthed?(info))
   end
 
