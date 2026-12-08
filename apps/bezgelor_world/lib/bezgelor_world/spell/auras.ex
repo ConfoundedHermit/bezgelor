@@ -443,10 +443,16 @@ defmodule BezgelorWorld.Spell.Auras do
   def effect_immunities(auras),
     do: for(%{effect_immunity: type} <- Map.values(auras), is_integer(type), into: MapSet.new(), do: type)
 
-  @doc "Crowd-control states the unit is under (CCStateSet auras)."
+  @doc "Crowd-control states from CCStateSet auras, ignoring expired auras when given a time."
   @spec cc_states(t()) :: [non_neg_integer()]
-  def cc_states(auras),
-    do: for(%{cc_state: s} <- Map.values(auras), is_integer(s), uniq: true, do: s)
+  @spec cc_states(t(), integer() | nil) :: [non_neg_integer()]
+  def cc_states(auras, now \\ nil) do
+    for {_key, %{cc_state: state} = aura} <- auras,
+        is_integer(state),
+        is_nil(now) or not expired?(aura, now),
+        uniq: true,
+        do: state
+  end
 
   @doc "Where a unit's threat goes (ThreatTransfer auras): `[{caster_guid, share}]`."
   def threat_transfers(auras),
