@@ -4996,8 +4996,15 @@ defmodule BezgelorWorld.Zone.Instance do
 
           attacker = periodic_attacker(state, victim, aura)
 
+          # As with a delayed hit, check the credited attacker before damage
+          # can report a result, spend defenses, or trigger secondary effects.
+          damage_allowed? =
+            victim.type != :player or
+              DuelHooks.health_after_hit(state, guid, attacker, victim.health) != :drop
+
           opts = [
             caster_present: present?,
+            damage_allowed?: damage_allowed?,
             now: now,
             threat_control: threat_control_auras(state, aura.caster_guid)
           ]
@@ -5031,12 +5038,7 @@ defmodule BezgelorWorld.Zone.Instance do
               aura_action(state, aura.caster_guid, action)
 
             {:consume_absorb, target, amount}, state ->
-              action = {:consume_absorb, target, {:at, now, amount}}
-
-              # Debit the pool the tick saw only if the hit can also reach health.
-              if DuelHooks.health_after_hit(state, target, attacker, victim.health) != :drop,
-                do: apply_state_action(state, attacker, action),
-                else: state
+              apply_state_action(state, attacker, {:consume_absorb, target, {:at, now, amount}})
 
             {:threat, _creature, _attacker, _change} = threat, state ->
               aura_action(state, aura.caster_guid, threat)

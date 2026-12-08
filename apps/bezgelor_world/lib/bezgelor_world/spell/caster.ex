@@ -5192,7 +5192,8 @@ defmodule BezgelorWorld.Spell.Caster do
     * damage over time (kind `:damage`, the default): the combat log (marked
       periodic) and `{:damage, guid, amount, source}`; with `caster_present: true`,
       a tick the client can attach to its cast goes as
-      ServerSpellEffectResultAnnounce instead of the log (`announced?/2`);
+      ServerSpellEffectResultAnnounce instead of the log (`announced?/2`).
+      With `damage_allowed?: false`, the tick produces no actions.
     * heal over time (`:heal`, Mending Probes): the combat log and
       `{:heal, guid, amount}` (`SupportEffects.heal_target/6`);
     * periodic proxy (`:proxy`): `{:proxy_tick, caster_guid, request}`, the
@@ -5259,7 +5260,7 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   def periodic_tick(%{periodic: p} = aura, victim, opts) do
-    if victim.alive? and victim.health > 0 do
+    if victim.alive? and victim.health > 0 and Keyword.get(opts, :damage_allowed?, true) do
       {caster_present?, opts} = Keyword.pop(opts, :caster_present, false)
       info = %{entry: p.effect, effect_unique_id: aura.effect_unique_id}
       {info, actions} = damage_target(victim, p.caster, p.effect, p.spell4, info, [periodic: true] ++ opts)

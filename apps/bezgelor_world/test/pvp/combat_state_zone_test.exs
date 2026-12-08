@@ -20,6 +20,7 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
   @phantasmal_armor 32_823
   @pistol_shot 435
   @ignite 34_756
+  @mending_probes_hot 41_334
   # Additional Nature Over Time, a primary-target damage tick without a direct hit.
   @npc_dot 25_206
   @mind_burst_base 19_019
@@ -394,6 +395,158 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
     assert tick.(state).next_tick_at > now
     assert state.player_info[esper].absorbs == absorbs
     assert state.entities[esper].health == health
+  end
+
+  test "a truce stops an existing Ignite tick before it spends shield or reports damage" do
+    zone = start_zone()
+    esper = periodic_defender(zone)
+    enemy = enter(zone, connection(), id: 2, character: [class: 7, level: 4, faction_id: 167])
+
+    :ok = disable_multi_hit_for_shield(zone, enemy, :shield)
+    set_up_match(zone)
+    establish_pool(zone, esper, :shield)
+    Instance.pvp(zone, {:state, :in_progress})
+    shield = pool_left(zone, esper, :shield)
+    assert {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+    cast(zone, enemy, @ignite, esper)
+
+    %{effect_unique_id: id, cast_id: cast_id, periodic: %{tick_ms: tick_ms}} =
+      await_periodic_aura(zone, esper, enemy)
+
+    {state, _before, at} = force_periodic_tick(zone, esper, id, true)
+
+    assert state.player_info[esper].auras[id].next_tick_at == at + tick_ms
+    assert state.player_info[esper].shield == shield
+    assert_no_health_damage(zone, esper, health)
+    assert state.players_in_combat == MapSet.new()
+    assert state.player_info[esper][:last_pvp_hit_at] == nil
+    assert state.player_info[enemy][:last_pvp_hit_at] == nil
+
+    refute_received {:sent, :server_spell_effect_result_announce,
+                     <<^cast_id::little-32, _::binary>>, _}
+
+    refute_received {:sent, :server_combat_log, <<_::2, 3::6, _::binary>>, _}
+
+    {state, _before, _at} = force_periodic_tick(zone, esper, id, false)
+
+    assert_receive {:sent, :server_spell_effect_result_announce,
+                    <<^cast_id::little-32, _::binary>> = impact, :ok}
+
+    assert %{target_id: ^esper, results: [%{shield_absorb_amount: spent}]} =
+             SpellPacketDecode.effect_result_announce(impact)
+
+    assert spent > 0
+    assert state.player_info[esper].shield == shield - spent
+    assert_no_health_damage(zone, esper, health)
+    assert state.players_in_combat == MapSet.new([esper, enemy])
+  end
+
+  test "a truce stops an Ignite tick that would otherwise deal damage, heal, and fire a proc" do
+    zone = start_zone()
+    esper = periodic_defender(zone)
+    enemy = enter(zone, connection(), id: 2, character: [class: 7, level: 4, faction_id: 167])
+    proc_id = System.unique_integer([:positive])
+
+    :ok = set_multi_hit(zone, enemy, 0.0)
+
+    :ok =
+      Instance.update_entity(zone, enemy, fn entity ->
+        # Give this DoT enough lifesteal to heal its wounded caster.
+        %{entity | health: 500, properties: Map.put(entity.properties, 25, 5_000.0)}
+      end)
+
+    set_up_match(zone)
+    Instance.pvp(zone, {:state, :in_progress})
+
+    :sys.replace_state(via(zone), fn state ->
+      proc = %{trigger: 16, chance: 1.0, spell4_id: @phantasmal_armor, target: 9, fired: 0}
+      aura = AuraEffects.aura(%{id: proc_id}, proc_id, %{id: 0}, %{guid: esper}, %{proc: proc})
+
+      now = System.monotonic_time(:millisecond)
+      {info, _, _} = PlayerAuras.apply(state.player_info[esper], esper, aura, now)
+      put_in(state.player_info[esper], %{info | shield: 0})
+    end)
+
+    cast(zone, enemy, @ignite, esper)
+    %{effect_unique_id: id} = await_periodic_aura(zone, esper, enemy)
+    {state, before, _at} = force_periodic_tick(zone, esper, id, true)
+
+    assert_no_health_damage(zone, esper, before[esper].health)
+
+    assert {state.entities[enemy].health, state.player_info[esper].auras[proc_id].proc.fired} ==
+             {health_after_passive_regen(before[enemy]), 0}
+
+    refute_received {:sent, :server_combat_log, <<_::2, 3::6, _::binary>>, _}
+    refute_received {:sent, :server_combat_log, <<_::2, 9::6, _::binary>>, _}
+
+    {state, before, _at} = force_periodic_tick(zone, esper, id, false)
+
+    lost = before[esper].health - state.entities[esper].health
+    assert lost > 0
+    assert state.entities[enemy].health > before[enemy].health
+    assert state.player_info[esper].auras[proc_id].proc.fired == 1
+    assert_receive {:sent, :server_combat_log, <<_::2, 9::6, _::binary>>, :ok}
+
+    assert %{stats: %{1 => %{damage_received: ^lost}, 2 => %{damage: ^lost}}} =
+             Instance.pvp_info(zone)
+  end
+
+  test "an allied Mending Probes tick still heals during a battleground truce" do
+    zone = start_zone()
+    esper = periodic_defender(zone)
+    medic = enter(zone, connection(), id: 3, character: [class: 4, level: 20, faction_id: 166])
+
+    set_up_match(zone)
+    Instance.pvp(zone, {:state, :in_progress})
+    cast(zone, medic, @mending_probes_hot, esper)
+
+    %{effect_unique_id: id, periodic: %{kind: :heal, tick_ms: tick_ms}} =
+      await_periodic_aura(zone, esper, medic)
+
+    :ok = Instance.update_entity(zone, esper, &%{&1 | health: 500})
+
+    {state, before, at} = force_periodic_tick(zone, esper, id, true)
+
+    assert state.player_info[esper].auras[id].next_tick_at == at + tick_ms
+    assert state.entities[esper].health > health_after_passive_regen(before[esper])
+  end
+
+  defp health_after_passive_regen(%{health: health, max_health: max_health}),
+    do: min(health + max(div(max_health, 200), 1), max_health)
+
+  defp await_periodic_aura(zone, target, caster) do
+    find = fn ->
+      auras = Map.get(zone_state(zone).player_info[target], :auras, %{})
+
+      Enum.find(Map.values(auras), fn aura ->
+        match?(%{caster_guid: ^caster, next_tick_at: next} when is_integer(next), aura)
+      end)
+    end
+
+    assert eventually(fn -> find.() != nil end, 2_000)
+    find.()
+  end
+
+  defp force_periodic_tick(zone, target, aura_id, truce?) do
+    at = System.monotonic_time(:millisecond)
+    delivered = make_ref()
+
+    state =
+      :sys.replace_state(via(zone), fn state ->
+        state =
+          state
+          |> PvpHooks.set_truce(truce?)
+          |> put_in([:player_info, target, :auras, aura_id, :next_tick_at], at)
+
+        {:noreply, after_tick} = Instance.handle_info({:creature_tick, 1}, state)
+        # Sent by the zone to the same connection, after any packets from the tick.
+        connection = state.player_info[target].connection
+        send(connection, {:periodic_tick_done, delivered, state.entities})
+        after_tick
+      end)
+
+    assert_receive {:connection_message, {:periodic_tick_done, ^delivered, entities}}
+    {state, entities, at}
   end
 
   defp periodic_defender(zone, faction \\ 166) do
