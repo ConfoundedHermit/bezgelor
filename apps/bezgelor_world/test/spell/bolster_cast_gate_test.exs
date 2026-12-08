@@ -4,7 +4,7 @@ defmodule BezgelorWorld.Spell.BolsterCastGateTest do
   alias BezgelorData.Store
   alias BezgelorProtocol.PacketWriter
   alias BezgelorProtocol.Packets.World.ServerSpellCastResult
-  alias BezgelorWorld.Spell.{Auras, Caster, PlayerProperties}
+  alias BezgelorWorld.Spell.{AuraPackets, Auras, Caster, PlayerProperties}
 
   # The client labels the paid Tier 8 upgrade as rank 9 in Spell4.
   @bolster 52_142
@@ -24,6 +24,7 @@ defmodule BezgelorWorld.Spell.BolsterCastGateTest do
 
     {caster, auras, landed} = apply_bolster(caster, esper, ally, auras, landed + 1_001)
     assert Auras.caster_stacks(auras) == %{{@bolster, esper.guid} => 2}
+    assert Auras.stack_counts(auras) == %{@bolster => 2}
     assert map_size(auras) == 4
     assert Map.take(auras, Map.keys(first_application)) == first_application
 
@@ -54,6 +55,58 @@ defmodule BezgelorWorld.Spell.BolsterCastGateTest do
     assert Auras.caster_stacks(reapplied) == %{{@tier_four, esper.guid} => 2}
   end
 
+  for {label, rank, spell} <- [{4, 5, @tier_four}, {8, 9, @bolster}] do
+    test "Tier #{label} Bolster still lands its eighth heal when reapplied before the sweep" do
+      spell = unquote(spell)
+      request = %{@request | tier: unquote(rank)}
+      esper = player(0x2000_0001, {0.0, 0.0, 0.0})
+      ally = player(@request.target_id, {2.0, 0.0, 0.0})
+      ally_guid = ally.guid
+
+      {caster, auras, 0} = apply_bolster(Caster.new(), esper, ally, %{}, 0, request)
+      {caster, auras, 3_100} = apply_bolster(caster, esper, ally, auras, 3_100, request)
+
+      {auras, earlier_ticks} =
+        Enum.reduce(1_000..7_900//100, {auras, []}, fn sweep, {auras, ticks} ->
+          {auras, due} = Auras.advance_ticks(auras, sweep)
+          {auras, due ++ ticks}
+        end)
+
+      # The reapplication and the normal sweep arrive after the deadline.
+      # Without another cast, the existing sweep still lands the final heal.
+      {_control, due_without_refresh} = Auras.advance_ticks(auras, 8_050)
+      assert [final] = Enum.filter(due_without_refresh, &(&1.periodic.kind == :heal))
+      assert final.next_tick_at == 8_000
+      assert Enum.count(earlier_ticks, &(&1.effect_unique_id == final.effect_unique_id)) == 7
+      heal = Enum.find(Caster.periodic_tick(final, ally, crit: false), &match?({:heal, ^ally_guid, _}, &1))
+      assert {:heal, ^ally_guid, amount} = heal
+      assert amount > 0
+
+      {_caster, reapplied, 8_010} = apply_bolster(caster, esper, ally, auras, 8_010, request)
+      active = Map.reject(reapplied, fn {_, aura} -> Auras.expired?(aura, 8_010) end)
+      assert Auras.caster_stacks(active) == %{{spell, esper.guid} => 2}
+
+      {after_tick, due_after_refresh} = Auras.advance_ticks(reapplied, 8_050)
+      assert Enum.sort_by(due_after_refresh, & &1.effect_unique_id) ==
+               Enum.sort_by(due_without_refresh, & &1.effect_unique_id)
+
+      if unquote(rank) == 9 do
+        assert [absorb_proxy] = Enum.filter(due_after_refresh, &(&1.periodic.kind == :proxy))
+        assert [{:proxy_tick, _, %{spell4_id: 87_531, target_id: ^ally_guid}}] =
+                 Caster.periodic_tick(absorb_proxy, ally)
+      end
+
+      assert {^after_tick, []} = Auras.advance_ticks(after_tick, 8_051)
+
+      {remaining, events} = Auras.expire(after_tick, 8_050)
+      assert [AuraPackets.buff_remove(ally.guid, final, :expired)] ==
+               AuraPackets.for_events(ally.guid, events, remaining)
+
+      assert Auras.caster_stacks(remaining) == %{{spell, esper.guid} => 2}
+      assert Auras.stack_counts(remaining) == %{spell => 2}
+    end
+  end
+
   test "two Espers each get their own two Bolster applications on the same ally" do
     first = player(0x2000_0001, {0.0, 0.0, 0.0})
     second = %{first | guid: 0x2000_0003}
@@ -77,6 +130,7 @@ defmodule BezgelorWorld.Spell.BolsterCastGateTest do
 
     {first_caster, auras, landed} = apply_bolster(first_caster, first, ally, auras, landed + 1)
     assert Auras.caster_stacks(auras) == %{first_key => 2, second_key => 2}
+    assert Auras.stack_counts(auras) == %{@bolster => 4}
 
     world = world(ally, auras)
 
@@ -119,7 +173,9 @@ defmodule BezgelorWorld.Spell.BolsterCastGateTest do
   end
 
   defp apply_bolster(caster, esper, ally, auras, now, request \\ @request) do
-    world = world(ally, auras)
+    # Player spell units exclude expired effects from admission before the zone sweeps them.
+    active = Map.reject(auras, fn {_, aura} -> Auras.expired?(aura, now) end)
+    world = world(ally, active)
     {caster, actions} = Caster.cast(caster, request, esper, now, world)
     assert [{delay, id}] = for({:schedule, delay, id} <- actions, do: {delay, id})
 
@@ -184,5 +240,50 @@ defmodule BezgelorWorld.Spell.BolsterCastGateTest do
       )
 
     PacketWriter.to_binary(writer)
+  end
+end
+
+defmodule BezgelorWorld.Spell.BolsterExpiryZoneTest do
+  use BezgelorDb.DataCase
+
+  import BezgelorWorld.CombatCase
+
+  alias BezgelorWorld.Spell.Auras
+  alias BezgelorWorld.Zone.Instance
+
+  test "Tier 4 Bolster admits a new cast when a stack expires before the sweep" do
+    {{world, instance} = zone, _} = start_zone()
+    guid = enter_player(zone, 1, class: 3, level: 50)
+    request = %{spell4_id: 52_138, target_id: guid, client_cast_id: 1}
+    flush_sent()
+
+    :sys.replace_state(Instance.via_tuple(world, instance), fn state ->
+      now = System.monotonic_time(:millisecond)
+
+      auras =
+        Enum.reduce(1..2, %{}, fn id, auras ->
+          aura = %{
+            effect_unique_id: id,
+            cast_id: id,
+            spell4_id: request.spell4_id,
+            caster_guid: guid,
+            duration: 8_000
+          }
+
+          {auras, _} = Auras.add(auras, aura, now)
+          auras
+        end)
+
+      state = put_in(state.player_info[guid][:auras], auras)
+      {:noreply, refused} = Instance.handle_cast({:cast_spell, guid, request}, state)
+      assert refused.player_info[guid].caster == state.player_info[guid].caster
+
+      unswept = put_in(refused.player_info[guid].auras[1].expires_at, System.monotonic_time(:millisecond))
+      {:noreply, accepted} = Instance.handle_cast({:cast_spell, guid, %{request | client_cast_id: 2}}, unswept)
+      accepted
+    end)
+
+    assert_receive {:sent, 1, :server_spell_cast_result, _}
+    assert_receive {:sent, 1, :server_spell_start, _}
   end
 end

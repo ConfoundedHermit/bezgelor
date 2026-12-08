@@ -47,3 +47,67 @@ defmodule BezgelorWorld.Spell.PropertyModifiersTest do
     assert PropertyModifiers.apply(properties, [other], 15)[32] == 10.0
   end
 end
+
+defmodule BezgelorWorld.Spell.ClassStackPropertyModifiersTest do
+  use ExUnit.Case, async: true
+
+  alias BezgelorData.Store
+  alias BezgelorWorld.Spell.PropertyModifiers
+
+  # Build 16042 per-stack tooltip amounts, not values derived from the tested rows.
+  @flat [
+    {91_462, 102, 0.01},
+    {138_554, 143, 0.01},
+    {138_560, 143, 0.02},
+    {138_561, 143, 0.03},
+    {145_187, 12, 2.0},
+    {147_783, 122, 0.025},
+    {148_057, 141, 0.02},
+    {148_058, 142, 0.02},
+    {148_059, 143, 0.02},
+    {149_167, 102, 0.03},
+    {178_585, 142, 0.025},
+    {209_925, 141, 0.05},
+    {209_926, 142, 0.05},
+    {209_927, 143, 0.05},
+    {229_864, 141, 0.03},
+    {229_865, 142, 0.03},
+    {229_866, 143, 0.03},
+    {229_930, 101, 0.075}
+  ]
+  @multiplier [
+    {137_162, 42, 0.025},
+    {137_224, 35, 0.015},
+    {137_226, 36, 0.015},
+    {221_395, 36, 0.15}
+  ]
+
+  for {mode, rows} <- [flat: @flat, multiplier: @multiplier],
+      {effect_id, property, amount} <- rows do
+    test "effect #{effect_id} applies its #{mode} amount per stack" do
+      effect_id = unquote(effect_id)
+      property = unquote(property)
+      amount = unquote(amount)
+      multiplier? = unquote(mode == :multiplier)
+      base = if multiplier?, do: 100.0, else: 1.0
+      change = if multiplier?, do: base * amount, else: amount
+
+      for stacks <- [1, 2, 1] do
+        aura = modifier(effect_id, stacks)
+        result = PropertyModifiers.apply(%{property => base}, [aura], 50)
+        assert_in_delta result[property], base + stacks * change, 0.0001
+      end
+    end
+  end
+
+  test "a count by itself does not opt an unverified modifier into per-stack scaling" do
+    # Indomitable's tooltip gives the armor amount but not its stack formula.
+    assert PropertyModifiers.apply(%{42 => 100.0}, [modifier(148_140, 3)], 50) ==
+             PropertyModifiers.apply(%{42 => 100.0}, [modifier(148_140, 1)], 50)
+  end
+
+  defp modifier(effect_id, stacks) do
+    {:ok, row} = Store.get(:spell4_effects, effect_id)
+    %{effect_id: effect_id, stacks: stacks, modifier: PropertyModifiers.from_effect(row)}
+  end
+end

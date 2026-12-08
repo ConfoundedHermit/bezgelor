@@ -1573,9 +1573,18 @@
       "tests": [
         "apps/bezgelor_world/test/spell/vital_test.exs",
         "apps/bezgelor_world/test/spell/caster_test.exs",
+        "apps/bezgelor_world/test/spell/kinetic_rage_stack_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
-      "special_cases": [],
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "id: 210_352",
+          "ids": [210352],
+          "issue": "#618",
+          "reason": "Build 16042 tooltip 679906 specifies five Kinetic Energy per Kinetic Rage stack per tick. The child uses the current caster-specific application count."
+        }
+      ],
       "next_experiment": "Read the 1004 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
       "columns": {
         "dataBits00": {
@@ -2912,7 +2921,10 @@
       "special_cases": [
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex", "match": "@round_caster_spells",
          "ids": [40599], "issue": "#837",
-         "reason": "Blade-Wind's Shock 40599 (Static Field 40598's proxy on him, no Spell4Telegraph row, AoE constraints 360 degrees, 50 m, 5 targets) takes its telegraph-flag targets round the casting creature. The same rule for every creature self-cast with no telegraph and no point (6,780 Spell4 rows, 629 in our creature data) is held back to 1.1.6 for a survey (PR 837 split); widening the list or a table rule would remove the entry."}
+         "reason": "Blade-Wind's Shock 40599 (Static Field 40598's proxy on him, no Spell4Telegraph row, AoE constraints 360 degrees, 50 m, 5 targets) takes its telegraph-flag targets round the casting creature. The same rule for every creature self-cast with no telegraph and no point (6,780 Spell4 rows, 629 in our creature data) is held back to 1.1.6 for a survey (PR 837 split); widening the list or a table rule would remove the entry."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex", "match": "@melee_proxy_roots",
+         "ids": [15997, 37482], "issue": "#618",
+         "reason": "All nine build 16042 Smackdown ranks with melee base 37482 proxy their main hit through school-zero base 15997. Only this verified root-child pair inherits Melee Damage."}
       ],
       "next_experiment": "Settle the per-row armor pierce (dataBits04) and the server's final rounding in a client session: a Warrior ability with 'Pierces 20% Armor' against an armored creature.",
       "columns": {
@@ -3561,6 +3573,9 @@
       ],
       "tests": [
         "apps/bezgelor_world/test/spell/property_modifiers_test.exs",
+        "apps/bezgelor_world/test/spell/class_stack_modifiers_test.exs",
+        "apps/bezgelor_world/test/spell/kinetic_rage_stack_test.exs",
+        "apps/bezgelor_world/test/spell/siege_morale_damage_test.exs",
         "apps/bezgelor_world/test/spell/aura_effects_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
@@ -3576,10 +3591,24 @@
         },
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex",
-          "match": "effect_id: 147_730",
-          "ids": [147730],
-          "issue": "#708",
-          "reason": "Build 16042 tooltip 550776 specifies five percentage points of critical hit severity per Empower stack. This effect applies the flat modifier once per active stack."
+          "match": "@verified_stack_flats",
+          "ids": [91462, 138554, 138560, 138561, 145187, 147730, 147783, 148057, 148058, 148059, 149167, 178585, 209925, 209926, 209927, 217975, 229864, 229865, 229866, 229930],
+          "issue": "#618",
+          "reason": "Build 16042 tooltips explicitly specify flat amounts per stack, including Empower (550776), Kinetic Rage (679906), and High Voltage (491667). See the per-effect evidence in docs/design/designed-values.md."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex",
+          "match": "@verified_stack_multipliers",
+          "ids": [137162, 137224, 137226, 217981, 221395],
+          "issue": "#618",
+          "reason": "Build 16042 tooltips 551308, 551343, 679906 and 739364 express these changes as a percentage bonus per stack. Add the bonus rather than compounding the multiplier."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex",
+          "match": "@redundant_morale_melee_rows",
+          "ids": [126428, 126438, 126448, 126462, 126472, 126482],
+          "issue": "#618",
+          "reason": "The six Siege of Tempest Refuge morale auras write identical penalties to damage-category and damage-type properties on the same target for the same lifetime. Keep the damage-type penalties and do not apply the redundant Melee Damage rows again."
         }
       ],
       "next_experiment": "Read the 7065 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
@@ -4100,6 +4129,8 @@
       "tests": [
         "apps/bezgelor_world/test/spell/aura_effects_test.exs",
         "apps/bezgelor_world/test/combat/glance_procs_test.exs",
+        "apps/bezgelor_world/test/spell/augmented_blade_cutoff_test.exs",
+        "apps/bezgelor_world/test/spell/whirlwind_empower_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
       "special_cases": [
@@ -4109,6 +4140,15 @@
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@glance_readiness_rows",
          "ids": [119202, 178862], "issue": "#708",
          "reason": "For Warrior and Engineer On Start, direct incoming Glance feeds only the Atomic Spear and Feedback readiness listeners, not the separate Feedback tier modifier. Other sources can use their own Glance rows."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@glance_start_spells",
+         "ids": [46707, 58450], "issue": "#708",
+         "reason": "Filter only the always-present Warrior and Engineer On Start Glance listeners, leaving other effects eligible under the generic trigger."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@vital_changed_rows",
+         "ids": [210339], "issue": "#550",
+         "reason": "Only Augmented Blade uses the new vital-change event. Its prerequisite 37374 requires less than 250 Kinetic Energy without Overdrive, then its own child turns the toggle off."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@proc_excluded_source_bases",
+         "ids": [210797, 19778, 37163], "issue": "#618",
+         "reason": "Build 16042 tooltip 516890 says Whirlwind Empower is consumed by other direct damage. Exclude Whirlwind (base 19778) and its damage proxy (base 37163) only from removal proc 210797, retaining its direct-hit group 333 requirement."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex", "match": "@unavailable_readiness_prerequisites",
          "ids": [20897, 23773, 29798, 36529], "issue": "#708",
          "reason": "The caster preserves admission for these Spell4Casting readiness prerequisites while their combat proc sources are incomplete or unverified."}
@@ -6004,6 +6044,8 @@
         "apps/bezgelor_world/test/spell/caster_test.exs",
         "apps/bezgelor_world/test/spell/spell_damage_test.exs",
         "apps/bezgelor_world/test/spell/aura_effects_test.exs",
+        "apps/bezgelor_world/test/spell/ruin_bonus_test.exs",
+        "apps/bezgelor_world/test/spell/whirlwind_empower_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
       "special_cases": [
@@ -6061,6 +6103,55 @@
           ],
           "issue": "#238",
           "reason": "Pounce (26865) with no foe in reach casts Blink no Target (26867) of the same tier, which no client row casts (designed, switch pounce_without_foe, off; player reports 596, 599, 1143, 1428); a rule would need the client's link between the two"
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/auras.ex",
+          "match": "effect_id: 210_337",
+          "ids": [210337],
+          "issue": "#618",
+          "reason": "Build 16042 tooltip 679906 specifies a 250 ms drain cadence. A new stack preserves the pending tick."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "@conditional_stack_proxy_rows",
+          "ids": [137160, 210337],
+          "issue": "#618",
+          "reason": "Check the caster prerequisites for the Kinetic Rage drain and the Try and Hurt Me stack builder. The Armor stack builder requires its Volatility interval or an active suit (tooltip 531960 and prerequisite 38897)."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "@whirlwind_empower_proxy_rows",
+          "ids": [209929, 209930, 209931, 209932, 209933],
+          "issue": "#618",
+          "reason": "Tooltip 516890 awards Empower for each hit. Only a landed hit from the preceding damage row on the same target qualifies."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "id: 229_867",
+          "ids": [229867],
+          "issue": "#618",
+          "reason": "Tooltip 510919 awards the Tier 8 Ruin bonus for each target hit. Use the same eligibility as its two damage-over-time rows, which run on either side of the bonus proxy."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "effect_id: 210_304",
+          "ids": [210304],
+          "issue": "#550",
+          "reason": "A collected Augmented Blade stack tick cannot build Rage after the strict low-energy cutoff or after the Blade-on aura is gone."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+          "match": "id: 217_944",
+          "ids": [217944],
+          "issue": "#618",
+          "reason": "Augmented Blade's off helper only starts while the Warrior has Kinetic Rage stacks from itself."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/zone/player_auras.ex",
+          "match": "effect_id: 217_944",
+          "ids": [217944],
+          "issue": "#618",
+          "reason": "The off helper's persistence check counts the Warrior's own Rage stacks and clears the helper when the last one is gone."
         }
       ],
       "next_experiment": "Read the 111 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
@@ -11656,9 +11747,18 @@
       "tests": [
         "apps/bezgelor_world/test/spell/aura_effects_test.exs",
         "apps/bezgelor_world/test/spell/auras_test.exs",
+        "apps/bezgelor_world/test/spell/kinetic_rage_stack_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
-      "special_cases": [],
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+          "match": "id: 217_947",
+          "ids": [217947],
+          "issue": "#618",
+          "reason": "The off helper's removal row takes one Kinetic Rage stack, not the whole application (tooltip 679906)."
+        }
+      ],
       "next_experiment": "Read the 3 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
       "columns": {
         "dataBits00": {

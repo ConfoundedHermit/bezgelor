@@ -235,6 +235,7 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
   defp gated?(effect) do
     Map.get(effect, :prerequisiteIdCasterApply, 0) != 0 or Map.get(effect, :prerequisiteIdTargetApply, 0) != 0 or
       (Map.get(effect, :effectType) == 0x1A and Map.get(effect, :dataBits06, 0) != 0) or
+      AuraEffects.force_remove_prerequisite(effect) != nil or
       cooldown_persistence_gate?(effect)
   end
 
@@ -254,6 +255,11 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
 
     assert spell_effect_route(effect, scenarios(), world) == :gated
     assert spell_effect_route(effect, scenarios(%{in_combat?: true}), world) == :action
+  end
+
+  test "Kinetic Rage stack removal counts as handled when a synthetic caster fails its gate" do
+    assert {:ok, effect} = Store.get(:spell4_effects, 217_947)
+    assert spell_effect_route(effect, scenarios(), %{effect_id: fn -> 1 end}) == :gated
   end
 
   defp spell_effect_coverage do

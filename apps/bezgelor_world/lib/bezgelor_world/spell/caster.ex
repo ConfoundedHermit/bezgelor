@@ -4443,6 +4443,20 @@ defmodule BezgelorWorld.Spell.Caster do
   defp proxy_target_holds?(id, target, caster),
     do: id in [0, nil] or not Prerequisite.handled?(id) or Prerequisite.met?(id, target, caster)
 
+  # Tier 4–8 Whirlwind's Empower proxy follows the instant damage row on the same target.
+  # A landed hit has a damage result even when absorption prevents all health loss.
+  @whirlwind_empower_proxy_rows [209_929, 209_930, 209_931, 209_932, 209_933]
+  defp proxy_target_eligible?(%{id: id}, %{effects: effects}, _caster)
+       when id in @whirlwind_empower_proxy_rows,
+    do: Enum.any?(effects, &match?(%{entry: %{effectType: @effect_damage}, damage: %{}}, &1))
+
+  # Ruin's bonus proxy runs between the normal and stealth DoT rows. Either DoT needs a
+  # damageable target that is not immune, even if the target still appears in the telegraph.
+  defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster),
+    do: can_damage?(target, caster) and not immune?(target, @effect_damage, caster)
+
+  defp proxy_target_eligible?(_effect, _target, _caster), do: true
+
   # A proxy makes the caster cast another spell (NexusForever has the *target*
   # cast it; the tables disagree: spells proxied from telegraph targets put
   # their effects on the primary target or the caster, as Relentless Strikes'
@@ -4464,6 +4478,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
     proxies =
       if fired < proxy_limit(effect) and
+           proxy_target_eligible?(effect, t, caster_unit) and
            Prerequisite.met?(Map.get(effect, :dataBits06, 0), caster_unit) and
            proxy_target_holds?(Map.get(effect, :dataBits07, 0), t.unit, caster_unit) do
         target =
@@ -4503,7 +4518,7 @@ defmodule BezgelorWorld.Spell.Caster do
          t,
          index,
          _spell4,
-         _caster,
+         caster,
          _opts,
          acc
        ) do
@@ -4513,7 +4528,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
     action =
       {:modify_vital, t.unit.guid, Map.get(effect, :dataBits00, 0),
-       Vital.signed(Map.get(effect, :dataBits01, 0))}
+       Vital.signed(Map.get(effect, :dataBits01, 0)) * vital_modifier_stacks(effect, caster)}
 
     {targets, actions ++ [action], proxies}
   end
@@ -4671,6 +4686,13 @@ defmodule BezgelorWorld.Spell.Caster do
 
     {targets, actions ++ new_actions, proxies}
   end
+
+  # Rage's 250 ms child drains 5 Kinetic Energy for each current stack.
+  # Per-caster counts count an application, not each of its three effect rows.
+  defp vital_modifier_stacks(%{id: 210_352}, %{guid: guid} = caster),
+    do: caster |> Map.get(:aura_caster_stacks, %{}) |> Map.get({79_757, guid}, 0)
+
+  defp vital_modifier_stacks(_effect, _caster), do: 1
 
   # dataBits00 is the Spell4 to cast, or with dataBits08 = 1 a Spell4Base cast at
   # the caster's tier (the Warrior auto-attack proxies Relentless Strikes, base
@@ -5182,7 +5204,7 @@ defmodule BezgelorWorld.Spell.Caster do
   def periodic_tick(%{periodic: %{kind: :proxy} = p} = aura, victim, _opts) do
     target = if victim.guid == aura.caster_guid, do: %{}, else: %{target_id: victim.guid}
 
-    if Map.get(victim, :alive?, true),
+    if Map.get(victim, :alive?, true) and periodic_proxy_enabled?(aura, victim),
       do: [
         {:proxy_tick, aura.caster_guid,
          Map.merge(%{spell4_id: p.spell4_id, user_initiated: false}, target)}
@@ -5277,6 +5299,20 @@ defmodule BezgelorWorld.Spell.Caster do
     Map.get(aura, :single_cast, false) and (Map.get(aura, :cast_id) || 0) > 0 and
       announce_damage_effect?(effect)
   end
+
+  # A captured Blade tick must not build Rage once the cutoff holds or Blade
+  # has already been removed. 37374 is the cutoff proc's prerequisite.
+  defp periodic_proxy_enabled?(%{effect_id: 210_304, spell4_id: blade}, holder),
+    do: blade in Map.get(holder, :auras, []) and not Prerequisite.met?(37_374, holder)
+
+  # Rage's drain and Try and Hurt Me's stack builder are on their own caster.
+  # Honor their verified tick gates without changing unrelated periodic proxies.
+  @conditional_stack_proxy_rows [137_160, 210_337]
+  defp periodic_proxy_enabled?(%{effect_id: id, periodic: %{effect: effect}}, holder)
+       when id in @conditional_stack_proxy_rows,
+       do: Prerequisite.met?(Map.get(effect, :dataBits06, 0), holder)
+
+  defp periodic_proxy_enabled?(_aura, _holder), do: true
 
   defp announce_damage_effect?(effect),
     do: Map.get(effect, :effectType) in @announced_types and (Map.get(effect, :id) || 0) > 0

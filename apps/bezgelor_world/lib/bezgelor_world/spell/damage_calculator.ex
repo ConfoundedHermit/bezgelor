@@ -124,6 +124,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @ignore_armor_base 122
   @critical_hit_severity_multiplier 127
   @base_lifesteal 137
+  @melee_damage_dealt 138
   @base_critical_mitigation 157
   @base_intensity 158
   @damage_mitigation_physical 144
@@ -138,6 +139,12 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @physical 1
   @tech_damage 2
   @magic_damage 3
+
+  # Spell4Base.school identifies the attack category, not the damage type.
+  @school_melee 1
+  # Smackdown's nine ranks proxy their main hit to the same school-zero base.
+  # That child also has other callers, so only inherit from Smackdown's root.
+  @melee_proxy_roots %{15_997 => 37_482}
 
   # CombatResult
   @critical 1
@@ -212,7 +219,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
     else
       base =
         attacker
-        |> base_damage(victim, effect)
+        |> base_damage(victim, effect, melee_multiplier(attacker, effect, opts))
         # A DistributedDamage row's share for this unit (`opts[:share]`, Spell.Caster).
         |> then(&round(&1 * Keyword.get(opts, :share, 1.0)))
         |> creature_scaled(attacker, victim)
@@ -499,7 +506,41 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
   @doc "Base damage before variance and mitigation: `base_value/3`, truncated, never below 0."
   @spec base_damage(unit(), unit(), map()) :: non_neg_integer()
-  def base_damage(attacker, victim, effect), do: max(trunc(base_value(attacker, victim, effect)), 0)
+  def base_damage(attacker, victim, effect), do: base_damage(attacker, victim, effect, 1.0)
+
+  defp base_damage(attacker, victim, effect, multiplier),
+    do: max(trunc(base_value(attacker, victim, effect) * multiplier), 0)
+
+  # Build 16042: the Relentless Strikes damage child is Melee (school 1).
+  # Quick Draw also deals Physical damage, but is not Melee. Read the
+  # category from the spell that owns the effect, with an explicit exception
+  # for a verified unclassified proxy. Keep the client's EffectValue unchanged.
+  defp melee_multiplier(attacker, effect, opts) do
+    with value when is_number(value) and value != 1 <-
+           Map.get(Map.get(attacker, :properties) || %{}, @melee_damage_dealt),
+         false <- npc?(attacker),
+         spell_id when is_integer(spell_id) and spell_id > 0 <- field(effect, :spellId),
+         {:ok, %{base_spell_id: base}} <- Store.get(:spells, spell_id),
+         {:ok, %{school: school}} <- Store.get_spell4_base(base),
+         true <- melee_school?(school, base, Keyword.get(opts, :root_spell4_id, 0)) do
+      max(value, 0.0)
+    else
+      _ -> 1.0
+    end
+  end
+
+  defp melee_school?(@school_melee, _base, _root), do: true
+
+  defp melee_school?(0, child_base, root) when is_integer(root) and root > 0 do
+    with parent_base when is_integer(parent_base) <- Map.get(@melee_proxy_roots, child_base),
+         {:ok, %{base_spell_id: ^parent_base}} <- Store.get(:spells, root) do
+      match?({:ok, %{school: @school_melee}}, Store.get_spell4_base(parent_base))
+    else
+      _ -> false
+    end
+  end
+
+  defp melee_school?(_school, _base, _root), do: false
 
   @doc """
   An effect's base value as the client computes it (WildStar64.exe

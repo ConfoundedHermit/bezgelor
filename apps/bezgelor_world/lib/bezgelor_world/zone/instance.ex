@@ -120,10 +120,12 @@ defmodule BezgelorWorld.Zone.Instance do
     DefaultAttack,
     FieldUnit,
     PlayerProperties,
+    Procs,
     SupportEffects,
     ThreatControl,
     Unit,
-    UnitEffects
+    UnitEffects,
+    Vital
   }
 
   alias BezgelorWorld.Zone.Creatures
@@ -6665,6 +6667,7 @@ defmodule BezgelorWorld.Zone.Instance do
   defp player_unit(entity, info, at \\ now()) do
     own_auras = Map.get(info, :auras, %{})
     own = Map.values(own_auras)
+    active_own_auras = Map.reject(own_auras, fn {_id, aura} -> Auras.expired?(aura, at) end)
     held = MapSet.new(own, & &1.spell4_id)
     # The riding modifiers count once (as auras once their casts landed).
     auras =
@@ -6674,13 +6677,14 @@ defmodule BezgelorWorld.Zone.Instance do
           &MapSet.member?(held, &1.spell4_id)
         )
 
-    # Aura-presence checks use the deadline, even before periodic cleanup removes the aura.
-    active_spell4_ids = for aura <- auras, not Auras.expired?(aura, at), do: aura.spell4_id
+    # Presence, stack admission and property modifiers use the deadline, even
+    # before periodic cleanup removes the aura from storage.
+    active_auras = Enum.reject(auras, &Auras.expired?(&1, at))
 
     properties =
       BezgelorWorld.Spell.PropertyModifiers.apply(
         info.properties,
-        auras,
+        active_auras,
         entity.level || 1,
         &BezgelorData.Store.unit_property_default/1
       )
@@ -6709,13 +6713,10 @@ defmodule BezgelorWorld.Zone.Instance do
     end)
     |> Map.update(:reputation, %{}, &PlayerAuras.with_overrides(&1, info))
     |> Map.put(:cooldown_modifier_auras, CooldownModifier.auras(own))
-    |> Map.put(:auras, active_spell4_ids)
-    |> Map.put(:aura_stacks, BezgelorWorld.Spell.Auras.stack_counts(Map.get(info, :auras, %{})))
+    |> Map.put(:auras, Enum.map(active_auras, & &1.spell4_id))
+    |> Map.put(:aura_stacks, Auras.stack_counts(active_own_auras))
     |> Map.put(:aura_casters, BezgelorWorld.Spell.Auras.casters(Map.get(info, :auras, %{})))
-    |> Map.put(
-      :aura_caster_stacks,
-      BezgelorWorld.Spell.Auras.caster_stacks(Map.get(info, :auras, %{}))
-    )
+    |> Map.put(:aura_caster_stacks, Auras.caster_stacks(active_own_auras))
     |> Map.put(:cc_states, Auras.cc_states(Map.get(info, :auras, %{}), at))
     |> Map.put(:threat_control, ThreatControl.damage_auras(Map.get(info, :auras, %{})))
     |> Map.put(:personal_damage_modifiers, Auras.personal_damage_modifiers(own_auras))
@@ -6744,18 +6745,33 @@ defmodule BezgelorWorld.Zone.Instance do
   # A VitalModifier on a player: store the new value and tell everyone (the
   # client shows a Warrior's Kinetic Energy from Stat Resource1). Creatures have
   # no class resources.
+  @kinetic_energy 6
   defp modify_vital(state, guid, vital, delta) do
     case Map.get(state.player_info, guid) do
       %{vitals: _} = info ->
         class = Map.get(info.character, :class)
+        before = Vital.value(info, @kinetic_energy)
         {info, outbound} = PlayerResources.modify_vital(info, guid, vital, delta, class)
         deliver(state, guid, outbound)
-        put_in(state.player_info[guid], info)
+        state = put_in(state.player_info[guid], info)
+
+        if Vital.value(info, @kinetic_energy) != before,
+          do: check_builder_watchers(state, guid, info),
+          else: state
 
       nil ->
         state
     end
   end
+
+  defp check_builder_watchers(state, guid, %{character: %{class: 1}, auras: auras})
+       when map_size(auras) > 0 do
+    if Procs.watches_vital_changes?(auras),
+      do: fire_player_procs(state, guid, :vital_changed, nil),
+      else: state
+  end
+
+  defp check_builder_watchers(state, _guid, _info), do: state
 
   # -- class resources, heals, absorbs, forced movement (other classes) -------
 
@@ -6826,7 +6842,10 @@ defmodule BezgelorWorld.Zone.Instance do
           )
 
         deliver(state, guid, outbound)
-        put_in(state.player_info[guid], info)
+        state = put_in(state.player_info[guid], info)
+        # Passive drain can cross the cutoff. Recheck even without a delta
+        # when Overdrive has just ended at zero energy.
+        check_builder_watchers(state, guid, info)
       end
     end)
   end

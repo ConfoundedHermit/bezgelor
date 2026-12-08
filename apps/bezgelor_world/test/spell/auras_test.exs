@@ -6,8 +6,9 @@ defmodule BezgelorWorld.Spell.AurasTest do
   """
   use ExUnit.Case, async: true
 
+  alias BezgelorData.Store
   alias BezgelorProtocol.ClientOracle
-  alias BezgelorWorld.Spell.{AuraPackets, Auras, InterruptArmor, Procs}
+  alias BezgelorWorld.Spell.{AuraEffects, AuraPackets, Auras, Caster, InterruptArmor, Procs}
 
   @me 0x2000_0001
   @other 0x2000_0002
@@ -88,6 +89,11 @@ defmodule BezgelorWorld.Spell.AurasTest do
       {auras, events} = add(auras, aura(@power_charge, id: 2, cast: 1))
       assert map_size(auras) == 2
       assert [{:added, _}] = events
+      assert Auras.stack_counts(auras) == %{@power_charge => 1}
+
+      {auras, _} = add(auras, aura(@power_charge, id: 3, cast: 2))
+      {auras, _} = add(auras, aura(@power_charge, id: 4, cast: 2))
+      assert Auras.stack_counts(auras) == %{@power_charge => 2}
     end
   end
 
@@ -110,6 +116,61 @@ defmodule BezgelorWorld.Spell.AurasTest do
       {auras, [_]} = Auras.advance_ticks(auras, 2_000)
       {auras, [_]} = Auras.advance_ticks(auras, 4_000)
       assert {_, []} = Auras.advance_ticks(auras, 6_000)
+    end
+
+    test "recasting Telekinetic Storm with different Psi preserves the old cast's seventh pulse" do
+      caster = %{guid: @me, type: :player, faction: 166, level: 10}
+
+      target = %{
+        guid: @mob,
+        type: :creature,
+        entity_type: 0,
+        faction: 171,
+        alive?: true,
+        health: 1_000,
+        max_health: 1_000,
+        shield: 0,
+        max_shield: 0,
+        properties: %{},
+        level: 10
+      }
+
+      first = storm_aura(0, 1, caster, target)
+      second = storm_aura(1, 2, caster, target)
+      assert first.spell4_id != second.spell4_id
+      {auras, _} = Auras.add(%{}, first, 0)
+
+      auras =
+        Enum.reduce(1..6, auras, fn pulse_number, auras ->
+          {auras, [pulse]} = Auras.advance_ticks(auras, pulse_number * 1_000)
+          assert pulse.cast_id == first.cast_id
+          auras
+        end)
+
+      {_, [final]} = Auras.advance_ticks(auras, 7_100)
+      assert final.next_tick_at == final.expires_at and final.expires_at == 7_000
+      {reapplied, events} = Auras.add(auras, second, 7_050)
+      assert {after_pulse, [^final]} = Auras.advance_ticks(reapplied, 7_100)
+      assert AuraPackets.for_events(@mob, events, reapplied) == []
+      actions = Caster.periodic_tick(final, target, random: &storm_roll/2)
+      assert {:damage, @mob, damage, _} = Enum.find(actions, &match?({:damage, _, _, _}, &1))
+      assert damage > 0
+
+      {remaining, expired} = Auras.expire(after_pulse, 7_100)
+
+      assert AuraPackets.for_events(@mob, expired, remaining) ==
+               [AuraPackets.buff_remove(@mob, final, :expired)]
+
+      assert [%{cast_id: 2, stacks: 1, next_tick_at: 8_050}] = Map.values(remaining)
+      assert {^remaining, []} = Auras.advance_ticks(remaining, 7_101)
+
+      # If the final pulse already ran, the recast expires the old row at once.
+      {swept, [^final]} = Auras.advance_ticks(auras, 7_000)
+      {only_new, events} = Auras.add(swept, second, 7_050)
+      assert only_new == remaining
+
+      assert AuraPackets.for_events(@mob, events, only_new) ==
+               [AuraPackets.buff_remove(@mob, final, :expired)]
     end
 
     test "selectors: spell group, spell, base, class, CC mask, stealth" do
@@ -151,6 +212,28 @@ defmodule BezgelorWorld.Spell.AurasTest do
       assert map_size(left) == 1 and length(removed) == 1
     end
   end
+
+  defp storm_aura(psi, cast, caster, target) do
+    # Telekinetic Storm's intermediate proxy has a different field spell per Psi.
+    proxy =
+      Enum.find(
+        Store.get_spell4_effects(43_248),
+        &(&1.effectType == 26 and Map.get(&1, :emmValue, 0) == psi)
+      )
+
+    {:ok, spell} = Store.get(:spells, proxy.dataBits00)
+    damage = Enum.find(Store.get_spell4_effects(spell.id), &(&1.effectType == 8))
+    effect = AuraEffects.bounded(damage, spell)
+    entry = %{unit: target, flags: 2, effects: []}
+
+    assert {_, [{:apply_aura, @mob, aura}], []} =
+             Caster.run_effect(effect, spell, caster, {[entry], [], []}, %{effect_id: fn -> cast end})
+
+    Map.put(aura, :cast_id, cast)
+  end
+
+  defp storm_roll(95, 103), do: 100
+  defp storm_roll(_low, high), do: high - 1
 
   describe "packets" do
     test "a removed application sends CC remove, its combat log entry and buff remove; stacks send BuffsUpdate" do

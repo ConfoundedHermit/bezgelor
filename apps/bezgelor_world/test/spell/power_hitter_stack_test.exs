@@ -51,6 +51,17 @@ defmodule BezgelorWorld.Spell.PowerHitterStackTest do
     assert_in_delta PlayerResources.effective_properties(info)[141], 1.095, 0.000001
   end
 
+  test "reapplying Empower at its deadline starts a new stack before the zone sweeps" do
+    {info, _, _} = apply_buff(@player, @empower, 147_730, 1, 0)
+    {info, _, _} = apply_buff(info, @empower, 147_730, 2, 1_000)
+
+    {fresh, packets, changes} = apply_buff(info, @empower, 147_730, 3, 11_000)
+    assert [%{cast_id: 3, stacks: 1, expires_at: 21_000}] = Map.values(fresh.auras)
+    assert [{:removed, %{cast_id: 2, stacks: 2}, :expired}, {:added, %{cast_id: 3}}] = changes.events
+    assert [{:to_all, :server_spell_buff_remove, _}] = packets
+    assert_in_delta severity(fresh), 1.55, 0.000001
+  end
+
   defp severity(info) do
     unit = %{level: info.character.level, properties: PlayerResources.effective_properties(info)}
     DamageCalculator.rating_percent(unit, 47)
