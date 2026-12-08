@@ -127,6 +127,11 @@ defmodule BezgelorWorld.Spell.Procs do
     69_704 => [@dealt_crit]
   }
 
+  # Only the verified On Start rows listen. Other sources use their generic Glance rows.
+  # Engineer On Start also has a
+  # separate Feedback Tier 4 spell modifier on 249, which is not a readiness listener.
+  @glance_readiness_rows [119_202, 178_862]
+
   @doc "Trigger ids by name."
   def triggers,
     do: %{
@@ -169,7 +174,7 @@ defmodule BezgelorWorld.Spell.Procs do
 
     auras
     |> Auras.procs(id)
-    |> Enum.filter(&(id in Map.get(@only_triggers, Map.get(&1, :spell4_id), [id])))
+    |> Enum.filter(&enabled?(&1, id))
     |> Enum.filter(&only_spell?(id, Map.get(&1, :spell4_id)))
     |> Enum.filter(&(Auras.proc_ready?(&1, now) and set_off?(&1.proc, source)))
     |> Enum.filter(&conditions_met?(&1, holder, other, met?))
@@ -228,6 +233,12 @@ defmodule BezgelorWorld.Spell.Procs do
       :error -> true
     end
   end
+
+  defp enabled?(%{spell4_id: spell4_id, effect_id: effect_id}, @glanced)
+       when spell4_id in [46_707, 58_450],
+       do: effect_id in @glance_readiness_rows
+
+  defp enabled?(aura, id), do: id in Map.get(@only_triggers, Map.get(aura, :spell4_id), [id])
 
   # dataBits06 on the proc's target, dataBits09 on the holder (the moduledoc); 0 is none.
   defp conditions_met?(%{proc: proc} = aura, holder, other, met?) do

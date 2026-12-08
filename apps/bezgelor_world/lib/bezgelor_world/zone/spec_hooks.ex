@@ -100,11 +100,12 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # passive the character carries from its entry into the world: it holds the class's procs. The
   # Warrior's 46707 gives Breaching Strikes' Fluff 54378 on a critical hit (trigger 145), which
   # the ability's cast prerequisite (22726) asks for. The Engineer's 58450 and the Medic's 52081
-  # are cast for their Multi-Hit rows (trigger 251; the Medic's lights Atomize), each conditioned
-  # on the ability being on the action set; their other rows do not fire (`Spell.Procs`): some
-  # would hand out tier and AMP effects to every character (Gamma Rays' tier-8 actuator, 52081's
-  # trigger-12 row, names only its spells and no condition on the holder, so a tier-1 Gamma Rays
-  # would get it). The Spellslinger's 69704 is cast for its crit row (175756): it gives Flame
+  # supply their Multi-Hit rows (trigger 251; the Medic's lights Atomize), each conditioned on
+  # the ability being on the action set. Incoming Glance readies slotted Atomic Spear and Feedback
+  # through the Warrior and Engineer passives (trigger 249). Other Engineer and Medic proc rows
+  # stay disabled (`Spell.Procs`). The Medic's Gamma Rays trigger-12 row, for example, names only
+  # its spells, so a tier-1 Gamma Rays would get the tier-8 actuator.
+  # The Spellslinger's 69704 is cast for its crit row (175756): it gives Flame
   # Burst's Crit Fluff 69706 on a group-333 critical while Flame Burst is on the action set, which the
   # ability's cast prerequisite (29143) asks for (reports 1354, 1469, 1588, 1635); its rows on
   # trigger 214 do not fire (`Spell.Procs`). `config :bezgelor_world, :spellslinger_on_start,

@@ -18,7 +18,8 @@ defmodule BezgelorWorld.Spell.Caster do
       whoever sees it (health update, death). `source` is the hit's spell
       (`%{spell4_id, root_spell4_id}`, the root 0 when not known), which procs
       that name spells check (`Spell.Procs`); `{:dealt_crit, attacker, victim,
-      source}` and `{:avoided, victim, attacker, source}` carry it too
+      source}`, `{:avoided, victim, attacker, source}` and `{:glanced, victim,
+      attacker, source}` carry it too
     * `{:schedule_queued, delay_ms, channel}` - call `cast_queued/4` for that
       global cooldown channel after the delay
     * `{:schedule_threshold, delay_ms, spell4_id}` - call `threshold_expired/4` after the delay
@@ -2589,8 +2590,8 @@ defmodule BezgelorWorld.Spell.Caster do
     end
   end
 
-  # Keep the prior admission behavior for these reactive abilities until
-  # their readiness effects can be gained through normal combat (CLS-19/21).
+  # Keep the prior admission behavior until each reaction's full readiness
+  # and consumption rules are verified (CLS-08/19/21).
   # Atomic Spear, Quick Burst, Feedback and Dual Shock.
   # Atomize and Flame Burst are checked: their startup passives grant readiness.
   # Each prerequisite id is shared by all nine ranks of the ability.
