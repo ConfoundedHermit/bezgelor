@@ -1,9 +1,8 @@
 defmodule BezgelorWorld.Test.SpellPacketDecode do
   @moduledoc """
   Reads back the cast packets the server writes (ServerSpellStart, ServerSpellConfirmCast,
-  ServerSpellGo), for tests that check where a cast was placed. Layouts as the writers in
-  `BezgelorProtocol.Packets.World` (`ServerSpellStart`, `ServerSpellConfirmCast`, `ServerSpellGo`,
-  `SpellPositions`, `SpellTargetInfo`).
+  ServerSpellGo, ServerSpellEffectResultAnnounce), for tests that check casts and their results.
+  Layouts as the writers in `BezgelorProtocol.Packets.World`.
   """
 
   alias BezgelorProtocol.PacketReader
@@ -64,7 +63,7 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
   @doc """
   ServerSpellGo: `%{server_unique_id, primary_destination, target_ids, targets, initial_positions,
   telegraphs}` (`targets`: `%{unit_id, flags, effects}` in order; `effects`:
-  `%{spell4_effect_id, delay_time}`).
+  `%{spell4_effect_id, delay_time, damage}`).
   """
   def go(bin) do
     r = PacketReader.new(bin)
@@ -89,6 +88,24 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
       targets: targets,
       initial_positions: initial,
       telegraphs: telegraphs
+    }
+  end
+
+  @doc "ServerSpellEffectResultAnnounce with its cast, effect, target and damage results."
+  def effect_result_announce(bin) do
+    r = PacketReader.new(bin)
+    {:ok, cast_id, r} = PacketReader.read_uint32(r)
+    {:ok, effect_id, r} = PacketReader.read_bits(r, 19)
+    {:ok, target_id, r} = PacketReader.read_uint32(r)
+    {:ok, count, r} = PacketReader.read_bits(r, 8)
+    {results, _r} =
+      Enum.map_reduce(List.duplicate(nil, count), r, fn _, reader -> effect_result(reader) end)
+
+    %{
+      server_unique_id: cast_id,
+      spell4_effect_id: effect_id,
+      target_id: target_id,
+      results: results
     }
   end
 
@@ -183,16 +200,49 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
     effect = %{spell4_effect_id: effect_id, delay_time: delay}
 
     if kind == 1 do
-      r = Enum.reduce(1..7, r, fn _, r -> elem(PacketReader.read_uint32(r), 2) end)
-      {:ok, _killed, r} = PacketReader.read_bits(r, 1)
-      {:ok, _result, r} = PacketReader.read_bits(r, 4)
-      {:ok, _type, r} = PacketReader.read_bits(r, 3)
-      {:ok, 0, r} = PacketReader.read_bits(r, 8)
-      {effect, r}
+      {damage, r} = effect_result(r)
+      {Map.put(effect, :damage, damage), r}
     else
       {:ok, _, r} = PacketReader.read_bits(r, 1)
-      {effect, r}
+      {Map.put(effect, :damage, nil), r}
     end
+  end
+
+  defp effect_result(r) do
+    {amounts, r} = damage_amounts(r)
+    {:ok, _killed, r} = PacketReader.read_bits(r, 1)
+    {:ok, _result, r} = PacketReader.read_bits(r, 4)
+    {:ok, _type, r} = PacketReader.read_bits(r, 3)
+    {:ok, count, r} = PacketReader.read_bits(r, 8)
+
+    {additional, r} =
+      Enum.map_reduce(List.duplicate(nil, count), r, fn _, reader ->
+        {amounts, reader} = damage_amounts(reader)
+        {:ok, _result, reader} = PacketReader.read_bits(reader, 3)
+        {amounts, reader}
+      end)
+
+    {Map.put(amounts, :additional_results, additional), r}
+  end
+
+  defp damage_amounts(r) do
+    fields = [
+      :raw_damage,
+      :raw_scaled_damage,
+      :absorbed_amount,
+      :shield_absorb_amount,
+      :adjusted_damage,
+      :overkill_amount,
+      :glance
+    ]
+
+    {values, r} =
+      Enum.map_reduce(fields, r, fn _, reader ->
+        {:ok, value, reader} = PacketReader.read_uint32(reader)
+        {value, reader}
+      end)
+
+    {Map.new(Enum.zip(fields, values)), r}
   end
 
   defp initial_positions(r) do

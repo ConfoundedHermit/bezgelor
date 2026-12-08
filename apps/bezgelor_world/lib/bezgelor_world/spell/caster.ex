@@ -65,8 +65,8 @@ defmodule BezgelorWorld.Spell.Caster do
       after the delay if this is still the current timer
     * `{:modify_vital, guid, vital, delta}` - change a player's class resource
     * `{:heal, guid, amount}` - restore a player's health
-    * `{:absorb, guid, amount, duration_ms}` - give a player an absorb shield
-    * `{:consume_absorb, guid, amount}` - damage the absorb shield took
+    * `{:consume_absorb, guid, amount}` - damage the absorb shield took. Two
+      ordered amounts are sent when the primary strike and Multi-Hit use different pools.
     * `{:forced_move, guid, position}` - move a unit (Gate's blink)
     * `{:teleport_unit, guid, position}` - a Teleport moves a creature within its zone
     * `{:delayed_cast, delay_ms, request}` - call `cast/4` with `request` after the
@@ -76,8 +76,9 @@ defmodule BezgelorWorld.Spell.Caster do
       spell's missile or the caster's animation (`BezgelorWorld.Spell.HitTiming`): perform
       `actions` (the damage or heal, its combat log, the threat) after the delay, when the
       missile reaches `target_guid` or the swing connects, and only if that unit is still there
-      and alive. `blocked` is nil, or, for a targeted hit (`targeted_hit?/2`), what to perform
-      instead when the terrain covers the line between the caster and the target as it lands
+      and alive. `{:resolve_hit, guid, hit}` in `actions` settles damage against the current
+      absorb and health on arrival and reports the result. `blocked` is nil or, for a targeted
+      hit (`targeted_hit?/2`), what to perform when terrain covers the line at impact
       (`BezgelorWorld.Sight.clear?/3`): the player caster's Caster_Needs_LoS result
     * `{:spawn_field_unit, field}` / `{:despawn_field_unit, guid}` - a ground-targeted cast's
       invisible unit at its point (`BezgelorWorld.Spell.FieldUnit`): create it before the
@@ -334,13 +335,14 @@ defmodule BezgelorWorld.Spell.Caster do
   A single cast whose last execution ran (or that opened a threshold window) and that
   hasn't had its ServerSpellFinish yet: `due` once its effects have run their course and
   its auras are gone, `held` while a threshold window it opened is open, `children` the
-  casts it proxied that haven't finished, `parent` the cast that proxied it, `aura_targets`
-  the units its execution put auras on.
+  casts it proxied that haven't finished, `impact_results` results that still need the cast
+  on the client, `parent` the cast that proxied it, `aura_targets` units it put auras on.
   """
   @type finishing :: %{
           required(:due) => boolean(),
           required(:held) => boolean(),
           required(:children) => non_neg_integer(),
+          optional(:impact_results) => non_neg_integer(),
           required(:parent) => pos_integer() | nil,
           optional(:aura_targets) => [non_neg_integer()]
         }
@@ -400,8 +402,7 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:appearance_effect, non_neg_integer(), atom(), non_neg_integer()}
           | {:schedule_recharge, non_neg_integer(), non_neg_integer(), reference()}
           | {:heal, non_neg_integer(), non_neg_integer()}
-          | {:absorb, non_neg_integer(), non_neg_integer(), non_neg_integer()}
-          | {:consume_absorb, non_neg_integer(), non_neg_integer()}
+          | {:consume_absorb, non_neg_integer(), non_neg_integer() | [pos_integer()]}
           | {:forced_move, non_neg_integer(), tuple()}
           | {:teleport_unit, non_neg_integer(), tuple()}
           | {:delayed_cast, non_neg_integer(), map()}
@@ -1629,6 +1630,7 @@ defmodule BezgelorWorld.Spell.Caster do
           phase: step.phase,
           emm: emm,
           root_spell4_id: root_spell4_id(cast, spell4),
+          announce_cast_id: if(Map.get(cast, :kind, :single) == :single, do: cast_id),
           go_shift: Map.get(cast, :go_shift, 0),
           aura_duration_ms: Map.get(cast, :aura_duration_ms),
           ground_position: Map.get(cast, :ground_position)
@@ -1993,6 +1995,11 @@ defmodule BezgelorWorld.Spell.Caster do
   defp schedule_finish(caster, cast_id, cast, spell4, effect_actions, children) do
     aura_targets = for {:apply_aura, target, _aura} <- effect_actions, uniq: true, do: target
 
+    impact_results =
+      Enum.sum(
+        for {:impact, _, _, landed, _} <- effect_actions, do: length(impact_result_ids(landed))
+      )
+
     entry =
       caster.finishing
       |> Map.get(cast_id, new_finishing())
@@ -2000,6 +2007,7 @@ defmodule BezgelorWorld.Spell.Caster do
         due: false,
         aura_targets: aura_targets,
         children: children,
+        impact_results: impact_results,
         parent: Map.get(cast, :parent_cast_id),
         field_unit: owned_field_unit(cast)
       })
@@ -2051,9 +2059,25 @@ defmodule BezgelorWorld.Spell.Caster do
   @spec finishing(t()) :: %{pos_integer() => finishing()}
   def finishing(%__MODULE__{finishing: finishing}), do: finishing
 
-  # A due cast finishes unless a threshold window it opened is open or a cast it proxied is
-  # still going; its Finish may release the cast that proxied it in turn.
-  defp finish_if_released(caster, cast_id, %{due: true, held: false, children: 0} = entry) do
+  @doc false
+  def impact_result_ids(actions) do
+    for {:resolve_hit, _, %{announce_cast_id: id}} <- actions, is_integer(id), do: id
+  end
+
+  @doc false
+  def finish_impact_result(caster, cast_id) do
+    case caster.finishing[cast_id] do
+      %{impact_results: n} = entry when n > 0 ->
+        finish_if_released(caster, cast_id, %{entry | impact_results: n - 1})
+
+      _ ->
+        {caster, []}
+    end
+  end
+
+  # The client must retain the cast until its last impact result has been sent.
+  defp finish_if_released(caster, cast_id, %{due: true, held: false, children: 0} = entry)
+       when not is_map_key(entry, :impact_results) or :erlang.map_get(:impact_results, entry) == 0 do
     caster = %{caster | finishing: Map.delete(caster.finishing, cast_id)}
     {caster, release} = release_child(caster, Map.get(entry, :parent))
     {caster, [finish_packet(cast_id) | release] ++ field_unit_gone(entry)}
@@ -4102,27 +4126,28 @@ defmodule BezgelorWorld.Spell.Caster do
         targets
         |> Enum.with_index()
         |> Enum.reduce({targets, actions, proxies}, fn {t, index}, acc ->
-          if Bitwise.band(t.flags, flags) != 0 and target_apply?(effect, t, caster_unit),
-            do:
-              on_impact(
-                acc,
-                apply_effect(
-                  type,
-                  effect,
-                  effect_id,
-                  t,
-                  index,
-                  spell4,
-                  caster_unit,
-                  calc_opts,
-                  acc
-                ),
+          if Bitwise.band(t.flags, flags) != 0 and target_apply?(effect, t, caster_unit) do
+            opts =
+              defer_hit_at_impact(
+                calc_opts,
                 timing,
                 t,
                 caster_unit,
-                params
-              ),
-            else: acc
+                acc,
+                params[:announce_cast_id]
+              )
+
+            on_impact(
+              acc,
+              apply_effect(type, effect, effect_id, t, index, spell4, caster_unit, opts, acc),
+              timing,
+              t,
+              caster_unit,
+              params
+            )
+          else
+            acc
+          end
         end)
 
       type in support_effects and
@@ -4166,8 +4191,9 @@ defmodule BezgelorWorld.Spell.Caster do
   # A hit the client times by the spell's missile or the caster's animation (Spell.HitTiming)
   # lands when the missile arrives or the swing connects: what the row did to the unit (the health
   # it took or gained, its combat log, the threat) waits in `{:impact, ms, unit_guid, actions}`.
-  # ServerSpellGo lists the result at once, as the client expects (it holds the number back
-  # itself). `before` is the accumulator the row started from. A targeted hit lands only if the
+  # ServerSpellGo registers the target and effect at once. For deferred damage it leaves the
+  # result to the impact so the client cannot queue a stale number. `before` is the accumulator
+  # the row started from. A targeted hit lands only if the
   # terrain does not cover the line when it lands (the zone checks, `BezgelorWorld.Sight`); if it
   # does, the player caster is told why instead (`out_of_sight/3`).
   # A ForcedMove row moves its unit at its own delayTime, not with the rows the execution waited
@@ -4206,6 +4232,30 @@ defmodule BezgelorWorld.Spell.Caster do
   defp shield_heal_impact?({:impact, _, _, [{:resolve_shield_heal, _, _}], _}), do: true
   defp shield_heal_impact?(_action), do: false
 
+  # Zone player snapshots carry live aura-owned pools. Keep the roll for their
+  # timed hits, but settle the absorb and health amounts only on arrival.
+  defp defer_hit_at_impact(
+         opts,
+         %{} = timing,
+         %{unit: %{type: :player, absorb_pools: _}} = t,
+         caster,
+         {targets, _, _},
+         cast_id
+       ) do
+    case impact_delay(timing, t, caster, targets) do
+      0 ->
+        opts
+
+      ms when ms <= @max_finish_hold ->
+        Keyword.merge(opts, defer_hit: true, announce_cast_id: cast_id)
+
+      _ ->
+        Keyword.put(opts, :defer_hit, true)
+    end
+  end
+
+  defp defer_hit_at_impact(opts, _timing, _t, _caster, _acc, _cast_id), do: opts
+
   defp on_impact(_before, acc, nil, _t, _caster_unit, _params), do: acc
 
   defp on_impact(
@@ -4218,8 +4268,7 @@ defmodule BezgelorWorld.Spell.Caster do
        ) do
     landed = Enum.drop(actions, length(before))
 
-    ms =
-      HitTiming.impact_ms(timing, caster_unit.position, impact_position(targets, t, caster_unit))
+    ms = impact_delay(timing, t, caster_unit, targets)
 
     blocked =
       if targeted_hit?(t, caster_unit),
@@ -4229,6 +4278,9 @@ defmodule BezgelorWorld.Spell.Caster do
       do: acc,
       else: {targets, before ++ [{:impact, ms, t.unit.guid, landed, blocked}], proxies}
   end
+
+  defp impact_delay(timing, t, caster, targets),
+    do: HitTiming.impact_ms(timing, caster.position, impact_position(targets, t, caster))
 
   # Where the missile flies to: the unit hit, or the spell's primary target when the unit hit is
   # the caster (0x140543460).
@@ -4609,7 +4661,13 @@ defmodule BezgelorWorld.Spell.Caster do
       end
 
     targets = List.replace_at(targets, index, %{t | effects: t.effects ++ [info]})
-    targets = track_health(targets, victim.guid, Map.get(info, :damage))
+
+    # A launch preview is not a landed hit and must not suppress later effect rows.
+    targets =
+      if opts[:defer_hit],
+        do: targets,
+        else: track_health(targets, victim.guid, Map.get(info, :damage))
+
     {targets, actions ++ new_actions, proxies}
   end
 
@@ -4738,17 +4796,15 @@ defmodule BezgelorWorld.Spell.Caster do
   def damageable?(victim, caster_unit), do: can_damage?(victim, caster_unit)
 
   # A hit between players of a running battleground: PvP Power / Defense.
-  defp pvp_scale(d, caster_unit, victim) do
-    case BezgelorWorld.Pvp.Combat.damage_factor(caster_unit, victim) do
-      factor when factor == 1.0 -> d
-      factor ->
-        scale = &max(round(&1 * factor), 0)
-        d = %{d | adjusted_damage: scale.(d.adjusted_damage)}
+  defp pvp_scale(d, factor) when factor == 1.0, do: d
 
-        case Map.get(d, :multi_hit) do
-          %{raw_scaled_damage: m} = multi -> %{d | multi_hit: %{multi | raw_scaled_damage: scale.(m)}}
-          _ -> d
-        end
+  defp pvp_scale(d, factor) do
+    scale = &max(round(&1 * factor), 0)
+    d = %{d | adjusted_damage: scale.(d.adjusted_damage)}
+
+    case Map.get(d, :multi_hit) do
+      %{raw_scaled_damage: m} = multi -> %{d | multi_hit: %{multi | raw_scaled_damage: scale.(m)}}
+      _ -> d
     end
   end
 
@@ -4776,23 +4832,20 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   defp land_damage(victim, caster_unit, effect, spell4, info, opts) do
-    cast_data = fn result ->
-      %{
-        caster_id: caster_unit.guid,
-        target_id: victim.guid,
-        spell4_id: spell4.id,
-        combat_result: result
-      }
-    end
-
     # The hit's spell, for the procs that name the spells setting them off (Spell.Procs).
     source = %{spell4_id: spell4.id, root_spell4_id: Keyword.get(opts, :root_spell4_id, 0)}
+    opts = if opts[:defer_hit], do: Keyword.put(opts, :defer_shield, true), else: opts
 
     case DamageCalculator.calculate(attacker(caster_unit), victim, effect, opts) do
       :deflect ->
         log =
           encode(%ServerCombatLog{
-            entry: {:deflect, %{multi_hit: false, cast_data: cast_data.(@combat_result_avoid)}}
+            entry:
+              {:deflect,
+               %{
+                 multi_hit: false,
+                 cast_data: damage_cast_data(caster_unit, victim, spell4, @combat_result_avoid)
+               }}
           })
 
         {Map.put(info, :dropped, true),
@@ -4800,14 +4853,75 @@ defmodule BezgelorWorld.Spell.Caster do
 
       {:hit, d} ->
         # PvP Power and Defense between players of a battleground (Pvp.Combat).
-        d = pvp_scale(d, caster_unit, victim)
-        # An absorb shield (SupportEffects' Absorption) takes the damage
-        # first, then health (DamageCalculator.land/2).
-        {d, dealt} = DamageCalculator.land(victim, d)
-        absorbed = d.absorbed_amount
-        # When the Multi-Hit is the killing blow, its own entry says so, not the main hit's.
-        killed = d.killed_target and not (get_in(d, [:multi_hit, :killed_target]) || false)
+        pvp_factor = BezgelorWorld.Pvp.Combat.damage_factor(caster_unit, victim)
 
+        if opts[:defer_hit] do
+          # Go creates the target and effect for the missile, but must not queue
+          # a floating number based on defenses that can change before impact.
+          hit = %{
+            roll: d,
+            pvp_factor: pvp_factor,
+            caster: caster_unit,
+            effect: effect,
+            spell4: spell4,
+            source: source,
+            announce_cast_id: if(announce_damage_effect?(effect), do: opts[:announce_cast_id])
+          }
+
+          {Map.put(info, :hit_result, d.combat_result), [{:resolve_hit, victim.guid, hit}]}
+        else
+          d = pvp_scale(d, pvp_factor)
+
+          {damage, _dealt, actions} =
+            hit_actions(victim, caster_unit, effect, spell4, d, source, opts[:periodic] || false)
+
+          {Map.put(info, :damage, damage), actions}
+        end
+    end
+  end
+
+  @doc false
+  def resolve_hit(victim, hit) do
+    %{roll: d, caster: caster, effect: effect, spell4: spell4, source: source} = hit
+
+    # Spend the shield that exists at impact, then apply the saved PvP factor
+    # to the remaining damage in the same order as an immediate hit.
+    d = victim |> DamageCalculator.apply_shield(d) |> pvp_scale(hit.pvp_factor)
+
+    {_damage, dealt, actions} =
+      hit_actions(victim, caster, effect, spell4, d, source, false, hit.announce_cast_id)
+
+    if effect.effectType == @effect_transference,
+      do: actions ++ transfer_heal(caster, effect, dealt, spell4),
+      else: actions
+  end
+
+  defp damage_cast_data(caster, victim, spell4, result),
+    do: %{caster_id: caster.guid, target_id: victim.guid, spell4_id: spell4.id, combat_result: result}
+
+  defp hit_actions(
+         victim,
+         caster_unit,
+         effect,
+         spell4,
+         d,
+         source,
+         periodic?,
+         announce_cast_id \\ nil
+       ) do
+    cast_data = &damage_cast_data(caster_unit, victim, spell4, &1)
+    {d, dealt} = DamageCalculator.land(victim, d)
+    absorbed = d.absorbed_amount
+    # When the Multi-Hit is the killing blow, its own entry says so, not the main hit's.
+    killed = d.killed_target and not (get_in(d, [:multi_hit, :killed_target]) || false)
+
+    primary =
+      if announce_cast_id do
+        # The client builds the primary floater and log from the announce.
+        # Multi-Hit keeps its separate type-6 log and floater.
+        result = d |> Map.delete(:multi_hit) |> Map.put(:killed_target, killed)
+        announce_damage(announce_cast_id, effect.id, victim.guid, result)
+      else
         log =
           encode(%ServerCombatLog{
             entry:
@@ -4821,36 +4935,47 @@ defmodule BezgelorWorld.Spell.Caster do
                  glance: d.glance_amount,
                  target_vulnerable: Map.get(d, :target_vulnerable, false),
                  killed: killed,
-                 # A damage-over-time tick (`periodic_tick/3`) says so.
-                 periodic: Keyword.get(opts, :periodic, false),
+                 periodic: periodic?,
                  damage_type: d.damage_type,
                  effect_type: @effect_damage,
                  cast_data: cast_data.(d.combat_result)
                }}
           })
 
-        # The absorb pays for the hit and its Multi-Hit.
-        absorb_used = absorbed + (get_in(d, [:multi_hit, :absorbed_amount]) || 0)
-        consumed = if absorb_used > 0, do: [{:consume_absorb, victim.guid, absorb_used}], else: []
+        {:to_all, :server_combat_log, log}
+      end
 
-        log_creature_hit(caster_unit, victim, d, dealt)
+    multi_absorbed = get_in(d, [:multi_hit, :absorbed_amount]) || 0
 
-        # The shield took its part (DamageCalculator: ShieldMitigationMax).
-        consumed =
-          if d.shield_absorb_amount > 0,
-            do: consumed ++ [{:consume_shield, victim.guid, d.shield_absorb_amount}],
-            else: consumed
+    consumed =
+      cond do
+        multi_absorbed > 0 and absorbed == List.first(DamageCalculator.absorb_pools(victim)) ->
+          [{:consume_absorb, victim.guid, [absorbed, multi_absorbed]}]
 
-        {Map.put(info, :damage, d),
-         [{:to_all, :server_combat_log, log} | multi_log(d, cast_data)] ++
-           consumed ++
-           [{:damage, victim.guid, dealt, source}] ++
-           threat(victim, caster_unit, effect, dealt) ++
-           lifesteal_heal(caster_unit, dealt + d.shield_absorb_amount) ++
-           crit_procs(d, caster_unit, victim, source) ++ multi_procs(d, caster_unit, victim, source) ++
-           glance_procs(d, caster_unit, victim, source, opts) ++
-           cc_breaks(victim, dealt)}
-    end
+        absorbed + multi_absorbed > 0 ->
+          [{:consume_absorb, victim.guid, absorbed + multi_absorbed}]
+
+        true ->
+          []
+      end
+
+    log_creature_hit(caster_unit, victim, d, dealt)
+
+    # The shield took its part (DamageCalculator: ShieldMitigationMax).
+    consumed =
+      if d.shield_absorb_amount > 0,
+        do: consumed ++ [{:consume_shield, victim.guid, d.shield_absorb_amount}],
+        else: consumed
+
+    {d, dealt,
+     [primary | multi_log(d, cast_data)] ++
+       consumed ++
+       [{:damage, victim.guid, dealt, source}] ++
+       threat(victim, caster_unit, effect, dealt) ++
+       lifesteal_heal(caster_unit, dealt + d.shield_absorb_amount) ++
+       crit_procs(d, caster_unit, victim, source) ++ multi_procs(d, caster_unit, victim, source) ++
+       glance_procs(d, caster_unit, victim, source, periodic: periodic?) ++
+       cc_breaks(victim, dealt)}
   end
 
   # The Multi-Hit's own combat log entry (the client's CombatLogMultiHit, type 6): the extra
@@ -5150,26 +5275,36 @@ defmodule BezgelorWorld.Spell.Caster do
 
   defp announced?(aura, effect) do
     Map.get(aura, :single_cast, false) and (Map.get(aura, :cast_id) || 0) > 0 and
-      Map.get(effect, :effectType) in @announced_types and (Map.get(effect, :id) || 0) > 0
+      announce_damage_effect?(effect)
   end
+
+  defp announce_damage_effect?(effect),
+    do: Map.get(effect, :effectType) in @announced_types and (Map.get(effect, :id) || 0) > 0
 
   # A damage tick shows as ServerSpellEffectResultAnnounce (the cast, the effect, the unit and the
   # result), in place of its damage combat log entry: the client makes the floating number and
   # the log line from it (0x1405d79f0). A tick that was avoided keeps its log.
   defp announce_tick(actions, aura, effect, victim, %{damage: d}) do
-    announce =
-      encode(%BezgelorProtocol.Packets.World.ServerSpellEffectResultAnnounce{
-        server_unique_id: aura.cast_id,
-        spell4_effect_id: effect.id,
-        target_id: victim.guid,
-        results: [d]
-      })
-
     {logs, rest} = Enum.split_with(actions, &match?({:to_all, :server_combat_log, _}, &1))
-    if length(logs) == 1, do: [{:to_all, :server_spell_effect_result_announce, announce} | rest], else: actions
+
+    if length(logs) == 1,
+      do: [announce_damage(aura.cast_id, effect.id, victim.guid, d) | rest],
+      else: actions
   end
 
   defp announce_tick(actions, _aura, _effect, _victim, _info), do: actions
+
+  defp announce_damage(cast_id, effect_id, target, damage) do
+    announce =
+      encode(%BezgelorProtocol.Packets.World.ServerSpellEffectResultAnnounce{
+        server_unique_id: cast_id,
+        spell4_effect_id: effect_id,
+        target_id: target,
+        results: [damage]
+      })
+
+    {:to_all, :server_spell_effect_result_announce, announce}
+  end
 
   defp attacker(unit) do
     Map.merge(
@@ -5195,12 +5330,16 @@ defmodule BezgelorWorld.Spell.Caster do
     Enum.map(targets, fn t ->
       if t.unit.guid == guid do
         health = Map.get(t.unit, :health_after, t.unit.health)
-        absorb = max((Map.get(t.unit, :absorb, 0) || 0) - Map.get(damage, :absorbed_amount, 0), 0)
+
+        pools = DamageCalculator.absorb_pools(t.unit)
+        {_, pools} = DamageCalculator.spend_absorb(pools, Map.get(damage, :absorbed_amount, 0))
+        {_, pools} = DamageCalculator.spend_absorb(pools, get_in(damage, [:multi_hit, :absorbed_amount]) || 0)
 
         unit =
           t.unit
           |> Map.put(:health_after, max(health - damage.adjusted_damage, 0))
-          |> Map.put(:absorb, absorb)
+          |> Map.put(:absorb, List.first(pools, 0))
+          |> Map.replace(:absorb_pools, pools)
 
         %{t | unit: unit}
       else
@@ -5303,11 +5442,10 @@ defmodule BezgelorWorld.Spell.Caster do
   # The client plays a spell's critical target visuals (Default_Wound_Critical) for a critical
   # entry on the cast's primary target (0x14053e5a0 picks visual stage 4 for it; 0x140541130).
   defp target_combat_result(effects) do
-    if Enum.any?(
-         effects,
-         &(match?(%{damage: %{combat_result: @combat_result_critical}}, &1) and
-             not Map.get(&1, :dropped, false))
-       ),
+    if Enum.any?(effects, fn e ->
+         result = Map.get(e, :hit_result) || get_in(e, [:damage, :combat_result])
+         result == @combat_result_critical and not Map.get(e, :dropped, false)
+       end),
        do: @combat_result_critical,
        else: @combat_result_hit
   end

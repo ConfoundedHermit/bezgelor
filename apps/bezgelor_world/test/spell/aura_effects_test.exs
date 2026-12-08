@@ -157,7 +157,7 @@ defmodule BezgelorWorld.Spell.AuraEffectsTest do
   test "an absorb makes half the threat of a heal of the same size" do
     esper = player(3)
     actions = run(%{spell4_id: 32823}, esper)
-    assert [{:absorb, guid, amount, _}] = Enum.filter(actions, &match?({:absorb, _, _, _}, &1))
+    assert [{guid, amount}] = for({g, %{absorb: n}} <- auras(actions), do: {g, n})
     assert [{:heal_threat, ^guid, ^guid, threat}] = Enum.filter(actions, &match?({:heal_threat, _, _, _}, &1))
 
     effect = %{threatMultiplier: 1.0}
@@ -240,8 +240,12 @@ defmodule BezgelorWorld.Spell.AuraEffectsTest do
   test "Phantasmal Armor: the absorb is a buff (TimeRemaining in SpellGo, an absorb aura)" do
     esper = player(3)
     actions = run(%{spell4_id: 32823}, esper)
-    assert Enum.any?(auras(actions), fn {_, a} -> a[:absorb] == true and a.duration == 10_000 end)
-    assert Enum.any?(actions, &match?({:absorb, _, _, 10_000}, &1))
+
+    assert Enum.any?(auras(actions), fn
+             {_, %{absorb: amount, duration: 10_000}} -> amount > 0
+             _ -> false
+           end)
+
     # Its proxy 76766 gives a point of interrupt armor for 5 s.
     assert Enum.any?(auras(actions), fn {_, a} -> a[:interrupt_armor] == 1 and a.duration == 5_000 end)
     assert go_effects(actions) != []

@@ -23,6 +23,7 @@ defmodule BezgelorWorld.Combat.SightAtImpactTest do
   alias BezgelorCore.{AI, Telegraph}
   alias BezgelorProtocol.PacketReader
   alias BezgelorWorld.Spell.{Caster, PlayerProperties}
+  alias BezgelorWorld.Test.SpellPacketDecode
 
   @tmp Path.join(System.tmp_dir!(), "bezgelor_sight_impact_#{System.unique_integer([:positive])}")
   # World 8's map is "smorettestworld" (World.assetPath), a test world with no spawns.
@@ -174,14 +175,21 @@ defmodule BezgelorWorld.Combat.SightAtImpactTest do
       swing(zone, mob, player)
       # Over the ridge, 4 m from the yeti: in its reach, but the ridge covers the line.
       Instance.player_moved(zone, player, {106.0, -100.0, 50.0}, nil)
-      Process.sleep(1_000)
+      packets = collect_packets(1_000)
+      refute Enum.any?(packets, &match?({:server_spell_effect_result_announce, _}, &1))
       assert health(zone, player) == full, "the swing landed through the ridge"
     end
 
     test "lands on a player who steps along open ground", %{zone: zone, player: player, mob: mob} do
       full = health(zone, player)
-      swing(zone, mob, player)
+      %{server_unique_id: cast_id} = SpellPacketDecode.go(swing(zone, mob, player))
       Instance.player_moved(zone, player, {96.0, -100.0, 52.0}, nil)
+
+      assert %{server_unique_id: ^cast_id, target_id: ^player, results: [_]} =
+               SpellPacketDecode.effect_result_announce(
+                 await_packet(:server_spell_effect_result_announce)
+               )
+
       assert eventually(fn -> health(zone, player) < full end, 2_000), "the swing did not land"
     end
   end

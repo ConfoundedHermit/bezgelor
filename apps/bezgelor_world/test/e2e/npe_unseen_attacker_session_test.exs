@@ -7,8 +7,8 @@ defmodule BezgelorWorld.E2E.NpeUnseenAttackerSessionTest do
   positions among the Virtual Defense Daguns (73465): report 37's (69 m from the turret),
   36's (116 m), 51's (115 m, where it filed "invisible") and 29's.
 
-  Every hit the client is told of on its player (CombatLogDamage, deflect or immune, with the
-  player as the target) must come from a unit the client was sent a ServerEntityCreate for and
+  Every hit the client is told of on its player (an impact result or a damage, deflect or immune
+  combat log) must come from a unit the client was sent a ServerEntityCreate for and
   not a ServerEntityDestroy since: the attacker is visible, or it does not hit. And once the
   player is out of the turret's reach and sight, the turret has let go of it.
   """
@@ -16,6 +16,7 @@ defmodule BezgelorWorld.E2E.NpeUnseenAttackerSessionTest do
 
   alias BezgelorDb.{Accounts, Characters, Realms, Repo}
   alias BezgelorProtocol.{PacketReader, PacketWriter, TcpListener}
+  alias BezgelorWorld.Test.SpellPacketDecode
   alias BezgelorWorld.TestClient
   alias BezgelorWorld.Zone.Instance
 
@@ -74,7 +75,7 @@ defmodule BezgelorWorld.E2E.NpeUnseenAttackerSessionTest do
        ctx do
     {client, zone, guid} = wake(ctx)
 
-    {client, known} = walk(client, zone, guid, @passing, MapSet.new(), 0)
+    {client, seen} = walk(client, zone, guid, @passing, %{units: MapSet.new(), casts: %{}}, 0)
     Process.put(:hits, 0)
     turret = unit(zone, @turret, @turret_spot)
 
@@ -83,16 +84,18 @@ defmodule BezgelorWorld.E2E.NpeUnseenAttackerSessionTest do
            end),
            "the turret did not open fire on the player passing it"
 
-    {client, known} = walk(client, zone, guid, @passing, known, 3_000)
-    assert MapSet.member?(known, turret), "the client was never sent the turret that fired at it"
+    {client, seen} = walk(client, zone, guid, @passing, seen, 3_000)
 
-    {client, _known} =
+    assert MapSet.member?(seen.units, turret),
+           "the client was never sent the turret that fired at it"
+
+    {client, _seen} =
       Enum.reduce(
         [{@report_37, 4_000}, {@report_36, 4_000}, {@report_51, 11_000}, {@report_29, 4_000}],
-        {client, known},
+        {client, seen},
         fn
-          {spot, ms}, {client, known} ->
-            {client, known} = walk(client, zone, guid, spot, known, ms)
+          {spot, ms}, {client, seen} ->
+            {client, seen} = walk(client, zone, guid, spot, seen, ms)
 
             refute match?(
                      %{ai: %{state: :combat, threat_table: %{^guid => _}}},
@@ -100,7 +103,7 @@ defmodule BezgelorWorld.E2E.NpeUnseenAttackerSessionTest do
                    ),
                    "the turret still fights the player at #{inspect(spot)}"
 
-            {client, known}
+            {client, seen}
         end
       )
 
@@ -112,41 +115,63 @@ defmodule BezgelorWorld.E2E.NpeUnseenAttackerSessionTest do
   # -- the walk ------------------------------------------------------------------------
 
   # Move to `spot`, stay `ms` (the player kept standing), and check every packet that came in:
-  # creates and destroys keep `known`, and every hit on the player is from a known unit.
-  defp walk(client, zone, guid, spot, known, ms) do
+  # Track visible units and the cast ids needed to attribute an impact result.
+  defp walk(client, zone, guid, spot, seen, ms) do
     :ok = Instance.update_entity(zone, guid, &%{&1 | health: 100_000, max_health: 100_000})
     client = move(client, spot)
     {client, packets} = TestClient.collect(client, max(ms, 300))
     client = TestClient.clear(client)
 
-    known =
-      Enum.reduce(packets, known, fn
-        {:server_entity_create, data}, known ->
-          MapSet.put(known, first_uint32(data))
+    seen =
+      Enum.reduce(packets, seen, fn
+        {:server_entity_create, data}, seen ->
+          update_in(seen.units, &MapSet.put(&1, first_uint32(data)))
 
-        {:server_entity_destroy, data}, known ->
-          MapSet.delete(known, first_uint32(data))
+        {:server_entity_destroy, data}, seen ->
+          update_in(seen.units, &MapSet.delete(&1, first_uint32(data)))
 
-        {:server_combat_log, data}, known ->
-          case hit(data) do
-            {caster, ^guid} ->
-              Process.put(:hits, (Process.get(:hits) || 0) + 1)
+        {:server_spell_start, data}, seen ->
+          %{server_unique_id: cast, caster_id: caster} = SpellPacketDecode.start(data)
+          put_in(seen.casts[cast], caster)
 
-              assert caster == guid or MapSet.member?(known, caster),
-                     "at #{inspect(spot)} the player was hit by unit #{caster}, which its client was never shown " <>
-                       "(#{inspect(Instance.get_creature(zone, caster) && Instance.get_creature(zone, caster).entity)})"
+        {:server_spell_finish, data}, seen ->
+          update_in(seen.casts, &Map.delete(&1, first_uint32(data)))
+
+        {:server_spell_effect_result_announce, data}, seen ->
+          case SpellPacketDecode.effect_result_announce(data) do
+            %{server_unique_id: cast, target_id: ^guid, results: [_ | _]} ->
+              assert_seen_hit(Map.fetch!(seen.casts, cast), guid, spot, zone, seen.units)
 
             _ ->
               :ok
           end
 
-          known
+          seen
 
-        _, known ->
-          known
+        {:server_combat_log, data}, seen ->
+          case hit(data) do
+            {caster, ^guid} ->
+              assert_seen_hit(caster, guid, spot, zone, seen.units)
+
+            _ ->
+              :ok
+          end
+
+          seen
+
+        _, seen ->
+          seen
       end)
 
-    {client, known}
+    {client, seen}
+  end
+
+  defp assert_seen_hit(caster, guid, spot, zone, known) do
+    Process.put(:hits, (Process.get(:hits) || 0) + 1)
+
+    assert caster == guid or MapSet.member?(known, caster),
+           "at #{inspect(spot)} the player was hit by unit #{caster}, which its client was never shown " <>
+             "(#{inspect(Instance.get_creature(zone, caster) && Instance.get_creature(zone, caster).entity)})"
   end
 
   defp first_uint32(<<guid::little-32, _::bits>>), do: guid

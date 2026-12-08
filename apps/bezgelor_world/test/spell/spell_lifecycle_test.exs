@@ -105,6 +105,27 @@ defmodule BezgelorWorld.Spell.SpellLifecycleTest do
       assert finishing == %{}
     end
 
+    test "the finish timer cannot release a cast before its last impact result" do
+      entry = %{
+        due: false,
+        held: false,
+        children: 0,
+        parent: nil,
+        aura_targets: [],
+        impact_results: 2
+      }
+
+      caster = %{Caster.new() | finishing: %{9 => entry}}
+
+      assert {caster, []} = Caster.finish_due(caster, 9, fn _ -> :none end, 1_000)
+      assert {caster, []} = Caster.finish_impact_result(caster, 9)
+
+      assert {caster, [{:to_all, :server_spell_finish, <<9::little-32>>}]} =
+               Caster.finish_impact_result(caster, 9)
+
+      assert Caster.finishing(caster) == %{}
+    end
+
     test "Leap's jump stays until its landing is cast; the press and the landing finish at once" do
       {:ok, jump} = BezgelorData.Store.get(:spells, 43051)
       {:ok, press} = BezgelorData.Store.get(:spells, 32128)

@@ -973,7 +973,9 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
     test "Phantasmal Armor shields the caster; damage takes from the shield first" do
       unit = player(3, %{15 => 1000.0})
       {_c, _unit, timed} = run(Caster.new(), %{spell4_base_id: @phantasmal_armor}, unit, 0, world([]))
-      assert [{guid, amount, 10_000}] = for {_t, {:absorb, g, a, d}} <- timed, do: {g, a, d}
+      assert [{guid, amount, 10_000}] =
+               for({_t, {:apply_aura, g, %{absorb: a, duration: d}}} <- timed, do: {g, a, d})
+
       assert guid == unit.guid and amount > 0
 
       # A yeti's auto-attack (33251) on the shielded player.

@@ -11,7 +11,7 @@ defmodule BezgelorWorld.Combat.LifestealTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias BezgelorProtocol.PacketWriter
+  alias BezgelorProtocol.{PacketReader, PacketWriter}
   alias BezgelorProtocol.Packets.World.ServerCombatLog
   alias BezgelorWorld.Spell.{Caster, DamageCalculator}
 
@@ -103,6 +103,25 @@ defmodule BezgelorWorld.Combat.LifestealTest do
     assert heals(actions) == []
   end
 
+  test "a critical tick emits a separate crit action alongside the damage" do
+    caster = %{attacker(:player, nil) | properties: %{34 => 50_000.0}}
+    target = %{victim() | properties: %{33 => 0.0, 101 => 0.0}}
+    actions = Caster.periodic_tick(dot(caster), target, random: fn low, _high -> low end)
+
+    assert dealt(actions) > 0
+    assert {:dealt_crit, @player, @creature, %{spell4_id: 100, root_spell4_id: 0}} in actions
+  end
+
+  test "a deflected tick emits an avoidance action without damage or absorb spend" do
+    caster = attacker(:player, nil)
+    target = %{victim(absorb: 1_000) | properties: %{33 => 50_000.0, 101 => 1.0}}
+    actions = Caster.periodic_tick(dot(caster), target, random: fn low, _high -> low end)
+
+    assert {:avoided, @creature, @player, %{spell4_id: 100, root_spell4_id: 0}} in actions
+    refute Enum.any?(actions, &match?({:damage, _, _, _}, &1))
+    refute Enum.any?(actions, &match?({:consume_absorb, _, _}, &1))
+  end
+
   test "overkill does not count" do
     caster = attacker(:player, 5_000.0)
     actions = tick(caster, victim(health: 10))
@@ -168,7 +187,7 @@ defmodule BezgelorWorld.Combat.LifestealTest do
   end
 
   # Nano Virus's damage over time (Spell4 70744): a Transference, dataBits05 the share it heals.
-  test "a Transference tick heals its caster with a heal number (Nano Virus)" do
+  defp transference_tick(target) do
     caster = attacker(:player, nil)
 
     drain = %{
@@ -192,9 +211,62 @@ defmodule BezgelorWorld.Combat.LifestealTest do
       }
     }
 
-    actions = Caster.periodic_tick(drain, victim(), random: fn _low, high -> high - 1 end)
+    Caster.periodic_tick(drain, target, random: fn _low, high -> high - 1 end)
+  end
+
+  test "a Transference tick heals its caster with a heal number (Nano Virus)" do
+    actions = transference_tick(victim())
     assert dealt(actions) > 0
     assert heals(actions) == [dealt(actions)]
     assert heal_log(dealt(actions), 70744) in logs(actions)
+  end
+
+  test "Transference ticks spend shield and absorb, and heal only for damage to health" do
+    total = dealt(transference_tick(victim()))
+    pool = div(total, 4)
+    assert pool > 0
+
+    for absorb <- [pool, total] do
+      target = victim(absorb: absorb)
+
+      target = %{
+        target
+        | shield: pool,
+          max_shield: pool,
+          properties: Map.put(target.properties, 175, 1.0)
+      }
+
+      absorbed = min(absorb, total - pool)
+      health_damage = total - pool - absorbed
+
+      actions = transference_tick(target)
+      assert {:consume_shield, @creature, pool} in actions
+      assert {:consume_absorb, @creature, absorbed} in actions
+      assert dealt(actions) == health_damage
+
+      [damage | healing] = logs(actions)
+      assert periodic_damage_amounts(damage) == {health_damage, pool, absorbed}
+
+      if health_damage == 0 do
+        assert heals(actions) == []
+        assert healing == []
+      else
+        assert heals(actions) == [health_damage]
+        assert healing == [heal_log(health_damage, 70744)]
+      end
+    end
+  end
+
+  defp periodic_damage_amounts(bin) do
+    {:ok, 3, r} = PacketReader.read_bits(PacketReader.new(bin), 6)
+    {:ok, health, r} = PacketReader.read_uint32(r)
+    {:ok, _raw, r} = PacketReader.read_uint32(r)
+    {:ok, shield, r} = PacketReader.read_uint32(r)
+    {:ok, absorb, r} = PacketReader.read_uint32(r)
+    {:ok, _overkill, r} = PacketReader.read_uint32(r)
+    {:ok, _glance, r} = PacketReader.read_uint32(r)
+    {:ok, _flags, r} = PacketReader.read_bits(r, 2)
+    {:ok, 1, _r} = PacketReader.read_bits(r, 1)
+    {health, shield, absorb}
   end
 end

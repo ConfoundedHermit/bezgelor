@@ -16,7 +16,6 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
       that have none any more (`reputation_overrides/1`);
     * `:faction` - `{:set, faction}` or `:restored` when a FactionSet aura changed the player's
       faction (`faction/1`);
-    * `:absorb_gone` - an absorb shield's aura went (clear the pool);
     * `:cc` - CC states that landed (interrupt the player's cast);
     * `:events` - the raw `Spell.Auras` events.
 
@@ -33,6 +32,7 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
     ServerUnitStealth
   }
   alias BezgelorWorld.Spell.{AuraPackets, Auras, InterruptArmor, Prerequisite}
+  alias BezgelorWorld.Zone.PlayerResources
   alias BezgelorProtocol.Packets.World.Housing.ServerShowActionBar
 
   @stat_interrupt_armor 21
@@ -45,6 +45,19 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
   def apply(info, guid, aura, now, stack_count \\ nil) do
     before = auras(info)
     {after_auras, events} = Auras.add(before, aura, now, stack_count)
+
+    info =
+      case List.keyfind(events, :added, 0) do
+        {:added, %{absorb: _} = added} ->
+          info
+          |> rebind_recast_absorb(events, added)
+          |> PlayerResources.retain_absorbs(after_auras)
+          |> PlayerResources.add_absorb(added, now)
+
+        _ ->
+          info
+      end
+
     finish(info, guid, before, after_auras, events)
   end
 
@@ -160,8 +173,30 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
 
   defp auras(info), do: Map.get(info, :auras) || %{}
 
+  # A weaker recast keeps its existing remainder and deadline under the new id.
+  defp rebind_recast_absorb(
+         info,
+         events,
+         %{spell4_id: spell, caster_guid: caster, effect_id: row} = added
+       ) do
+    previous =
+      Enum.find_value(events, fn
+        {:removed,
+         %{spell4_id: ^spell, caster_guid: ^caster, effect_id: ^row, effect_unique_id: id},
+         :replaced} ->
+          id
+
+        _ ->
+          nil
+      end)
+
+    if previous,
+      do: PlayerResources.rebind_absorb(info, previous, added.effect_unique_id),
+      else: info
+  end
+
   defp finish(info, guid, before, after_auras, events) do
-    info = Map.put(info, :auras, after_auras)
+    info = info |> PlayerResources.retain_absorbs(after_auras) |> Map.put(:auras, after_auras)
     packets = for {opcode, bin} <- AuraPackets.for_events(guid, events, after_auras), do: {:to_all, opcode, bin}
     # A Tether: the player's own client holds it to the anchor (Spell.Tether).
     packets = packets ++ for({:added, %{tether: %{anchor_id: anchor}}} <- events, do: tether_unit(anchor))
@@ -275,12 +310,6 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
     |> put_if(overrides != nil, :reputation_overrides, overrides)
     |> put_if(faction != nil, :faction, faction)
     |> put_if(armor_before != armor_after, :interrupt_armor, armor_after)
-    # (A re-cast shield replaces the old aura but keeps its new pool.)
-    |> put_if(
-      Enum.any?(events, &match?({:removed, %{absorb: true}, reason} when reason != :replaced, &1)),
-      :absorb_gone,
-      true
-    )
     |> put_if(true, :cc, for({:added, %{cc_state: cc}} when is_integer(cc) <- events, do: cc))
   end
 

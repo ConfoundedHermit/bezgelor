@@ -157,8 +157,14 @@ defmodule BezgelorWorld.Combat.HealThreatTest do
       before2 = creature(ctx.zone, c2).ai.threat_table[player]
 
       cast(ctx.zone, player, {:spell4, @phantasmal_armor})
-      eventually(fn -> zone_state(ctx.zone).player_info[player].absorb != nil end, 3_000, "no absorb")
-      absorb = zone_state(ctx.zone).player_info[player].absorb.amount
+
+      eventually(
+        fn -> match?(%{absorb: n} when n > 0, Instance.spell_state(ctx.zone, player)) end,
+        3_000,
+        "no absorb"
+      )
+
+      %{absorb: absorb} = Instance.spell_state(ctx.zone, player)
 
       gain1 = creature(ctx.zone, c1).ai.threat_table[player] - before1
       gain2 = creature(ctx.zone, c2).ai.threat_table[player] - before2

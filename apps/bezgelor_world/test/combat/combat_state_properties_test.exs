@@ -176,7 +176,7 @@ defmodule BezgelorWorld.Combat.CombatStatePropertiesTest do
   # -- shields and absorbs ------------------------------------------------------------
 
   defp shield_info(max, props) do
-    %{properties: Map.merge(%{41 => max / 1}, props), shield: nil, shield_hit_at: nil, absorb: nil}
+    %{properties: Map.merge(%{41 => max / 1}, props), shield: nil, shield_hit_at: nil}
   end
 
   property "shields stay between 0 and their maximum and refill only after the reboot time" do
@@ -226,24 +226,56 @@ defmodule BezgelorWorld.Combat.CombatStatePropertiesTest do
     end
   end
 
-  property "absorbs: the largest grant wins, consumption never goes below zero, expiry ends it" do
+  property "absorbs: the largest grant wins, only one pool pays per hit, and expiry ends grants" do
     check all(
             grants <- StreamData.list_of(StreamData.tuple({StreamData.integer(1..5_000), StreamData.member_of([0, 1_000, 5_000])}), max_length: 6),
             hits <- StreamData.list_of(StreamData.integer(0..3_000), max_length: 6)
           ) do
       info =
-        Enum.reduce(grants, %{absorb: nil}, fn {amount, duration}, info ->
+        grants
+        |> Enum.with_index(1)
+        |> Enum.reduce(%{}, fn {{amount, duration}, id}, info ->
           before = PlayerResources.absorb_left(info, 0)
-          info = PlayerResources.add_absorb(info, amount, duration, 0)
-          assert PlayerResources.absorb_left(info, 0) == max(before, amount)
-          info
+          existing = PlayerResources.active_absorb(info, 0)
+
+          aura = %{
+            absorb: amount,
+            expires_at: if(duration > 0, do: duration),
+            effect_unique_id: id
+          }
+
+          granted = PlayerResources.add_absorb(info, aura, 0)
+          assert PlayerResources.absorb_left(granted, 0) == max(before, amount)
+          assert PlayerResources.active_absorb(granted, 0).effect_unique_id ==
+                   if(amount > before, do: id, else: existing.effect_unique_id)
+
+          granted
         end)
 
-      Enum.reduce(hits, info, fn hit, info ->
-        before = PlayerResources.absorb_left(info, 1)
-        info = PlayerResources.consume_absorb(info, hit, 1)
-        assert PlayerResources.absorb_left(info, 1) == max(before - hit, 0)
-        info
+      Enum.reduce(hits, info, fn hit, before ->
+        after_hit = PlayerResources.consume_absorb(before, hit, 1)
+
+        case PlayerResources.active_absorb(before, 1) do
+          %{amount: left, effect_unique_id: id} when left > hit ->
+            assert %{effect_unique_id: ^id, amount: amount} =
+                     PlayerResources.active_absorb(after_hit, 1)
+
+            assert amount == left - hit
+            assert Map.delete(after_hit.absorbs, id) == Map.delete(before.absorbs, id)
+
+          %{effect_unique_id: id} ->
+            assert after_hit.absorbs == Map.delete(before.absorbs, id)
+
+            largest =
+              after_hit.absorbs |> Map.values() |> Enum.map(& &1.amount) |> Enum.max(fn -> 0 end)
+
+            assert PlayerResources.absorb_left(after_hit, 1) == largest
+
+          nil ->
+            assert PlayerResources.absorb_left(after_hit, 1) == 0
+        end
+
+        after_hit
       end)
       |> then(fn info ->
         # Timed grants are gone after they expire.
