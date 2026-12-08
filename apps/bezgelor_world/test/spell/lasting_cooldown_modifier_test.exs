@@ -4,6 +4,7 @@ defmodule BezgelorWorld.Spell.LastingCooldownModifierTest do
   alias BezgelorProtocol.PacketWriter
   alias BezgelorProtocol.Packets.World.ServerSpellCooldownStart
   alias BezgelorWorld.Spell.{Auras, Caster, CooldownModifier, PlayerProperties, Prerequisite}
+  alias BezgelorWorld.Zone.PlayerAuras
 
   @stealth_mastery 59_417
   @lethal_nano_skin 46_073
@@ -99,6 +100,40 @@ defmodule BezgelorWorld.Spell.LastingCooldownModifierTest do
     assert Caster.global_cooldown_until(expired, 0) == 3_250
     assert cooldown(22_840, 600) in actions
     assert cooldown(22_840, 1_250, 108) in actions
+  end
+
+  test "Power Strike's persistence gate controls its lasting modifier on new timers" do
+    # The only shared matches for its group 107 in build 16042 are test/deprecated spells.
+    counter = 54_337
+    onslaught = 22_837
+    group = 107
+    low_energy = %{player(1) | vitals: %{6 => 250}}
+
+    {_, blocked, _} = run(Caster.new(), counter, low_energy, 0, false)
+    assert blocked.cooldown_modifier_auras == []
+
+    ready = %{low_energy | vitals: %{6 => 251}}
+    {caster, affected, _} = run(Caster.new(), counter, ready, 0, false)
+    assert [%{effect_id: 128_560, persistence: [19_411]}] = affected.cooldown_modifier_auras
+
+    {active, _, actions} = run(caster, onslaught, affected, 1_000)
+    assert active.cooldowns[onslaught] == 1_300
+    assert active.shared_cooldowns[group] == {onslaught, 1_199}
+    assert Caster.global_cooldown_until(active, 0) == 2_500
+    assert cooldown(onslaught, 500) in actions
+    assert cooldown(onslaught, 333, group) in actions
+
+    # Losing the gate removes the effect through the normal persistence check.
+    {info, packets, _} =
+      PlayerAuras.check_persistence(%{auras: affected.aura_container}, affected.guid, low_energy)
+
+    assert info.auras == %{}
+    assert [{:to_all, :server_spell_buff_remove, _}] = packets
+
+    {normal, _, _} = run(caster, onslaught, with_auras(low_energy, info.auras), 1_000)
+    assert normal.cooldowns[onslaught] == 1_500
+    assert normal.shared_cooldowns[group] == {onslaught, 1_333}
+    assert Caster.global_cooldown_until(normal, 0) == 2_500
   end
 
   test "the Stance Master spell modifies both fresh Juggernaut cooldowns" do
