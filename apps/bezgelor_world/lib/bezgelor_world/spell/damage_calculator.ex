@@ -107,6 +107,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @support_rating 36
   @stamina 40
   @rating_critical_mitigation 37
+  @rating_intensity 56
   @armor 42
   @rating_crit_chance_decrease 43
   @rating_crit_severity_increase 47
@@ -122,6 +123,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @critical_hit_severity_multiplier 127
   @base_lifesteal 137
   @base_critical_mitigation 157
+  @base_intensity 158
   @damage_mitigation_physical 144
   @damage_mitigation_tech 145
   @damage_mitigation_magic 146
@@ -414,7 +416,10 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
   defp healing_scaled(caster, target, effect, amount) do
     if field(effect, :effectType) == @heal do
-      factor = max(property(caster, @healing_outgoing), 0.0) * max(property(target, @healing_incoming), 0.0)
+      factor =
+        (1.0 + intensity(caster)) * max(property(caster, @healing_outgoing), 0.0) *
+          max(property(target, @healing_incoming), 0.0)
+
       if factor == 1.0, do: amount, else: trunc(amount * factor)
     else
       amount
@@ -731,6 +736,19 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   """
   @spec lifesteal(map()) :: float()
   def lifesteal(unit), do: rating_percent(unit, @rating_lifesteal)
+
+  @doc """
+  A unit's Intensity as a fraction. Build 16042's GetIntensity helper (0x140462af0)
+  uses GameFormula 1243 and properties 56 and 158. Client text 711607 describes
+  the outgoing healing increase.
+  """
+  @spec intensity(map()) :: float()
+  def intensity(unit) do
+    rating = property(unit, @rating_intensity)
+    base = property(unit, @base_intensity)
+
+    if rating == 0.0 and base == 0.0, do: 0.0, else: rating_value(1243, level(unit), rating, base)
+  end
 
   @doc "A unit's chance or amount (a fraction) for a rating property (`@rating_formulas`)."
   @spec rating_percent(map(), non_neg_integer()) :: float()

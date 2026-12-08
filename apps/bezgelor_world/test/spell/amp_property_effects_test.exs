@@ -16,6 +16,7 @@ defmodule BezgelorWorld.Spell.AmpPropertyEffectsTest do
   use ExUnit.Case, async: true
 
   alias BezgelorCore.Telegraph
+  alias BezgelorProtocol.PacketReader
   alias BezgelorWorld.Spell.{Caster, PlayerProperties}
 
   @pos {100.0, 0.0, 100.0}
@@ -24,10 +25,11 @@ defmodule BezgelorWorld.Spell.AmpPropertyEffectsTest do
   # Esper abilities of the level 1 to 6 kit: Mind Over Body (22 Focus, 1250 ms cast, heals) and
   # Phantasmal Armor (45 s cooldown, a shield).
   @mind_over_body 19030
+  @runic_healing 23012
   @phantasmal_armor 19033
   @phantasmal_armor_cooldown_ms 45_000
 
-  defp player(properties) do
+  defp player(properties, class \\ 3) do
     %{
       guid: 0x2000_0001,
       type: :player,
@@ -41,9 +43,13 @@ defmodule BezgelorWorld.Spell.AmpPropertyEffectsTest do
       max_health: 600,
       shield: 0,
       max_shield: 0,
-      properties: Map.merge(PlayerProperties.base(3, 6) |> Map.put(36, 100.0) |> Map.put(35, 100.0), properties),
+      properties:
+        Map.merge(
+          PlayerProperties.base(class, 6) |> Map.put(36, 100.0) |> Map.put(35, 100.0),
+          properties
+        ),
       alive?: true,
-      class: 3,
+      class: class,
       vitals: %{15 => 1000.0},
       abilities: [],
       action_set: [],
@@ -133,21 +139,20 @@ defmodule BezgelorWorld.Spell.AmpPropertyEffectsTest do
       assert focus_spent(actions) == [-22]
     end
 
-    test "-2% per rank takes that share off the Focus cost" do
+    test "-2% per rank reduces the innate Focus cost before rounding" do
       foe = enemy()
 
       {_c, actions} =
         cast_and_execute(player(%{135 => 0.94}), %{spell4_base_id: @mind_over_body, target_id: foe.guid}, foe)
 
-      assert [spent] = focus_spent(actions)
-      assert_in_delta spent, -22 * 0.94, 1.0e-9
+      assert focus_spent(actions) == [-21]
     end
 
     test "the cost is checked at the scaled amount" do
       foe = enemy()
-      # 21.5 Focus: short of 22, enough at 94% of it (20.68).
-      poor = %{player(%{}) | vitals: %{15 => 21.5}}
-      cheap = %{player(%{135 => 0.94}) | vitals: %{15 => 21.5}}
+      # The discount reduces 22 to 20.68, which rounds to 21.
+      poor = %{player(%{}) | vitals: %{15 => 21.0}}
+      cheap = %{player(%{135 => 0.94}) | vitals: %{15 => 21.0}}
       request = %{spell4_base_id: @mind_over_body, target_id: foe.guid, client_cast_id: 3}
 
       {_c, refused} = Caster.cast(Caster.new(), request, poor, 0)
@@ -181,6 +186,79 @@ defmodule BezgelorWorld.Spell.AmpPropertyEffectsTest do
     test "an AMP's +1% outgoing is the 1.01 the property ends at" do
       base = healed(%{})
       assert healed(%{162 => 1.01}) == trunc(base * 1.01)
+    end
+  end
+
+  describe "Intensity (properties 56 and 158)" do
+    test "rating and base Intensity raise healing and the rounded Focus cost" do
+      foe = enemy()
+      request = %{spell4_base_id: @mind_over_body, target_id: foe.guid}
+      plain = player(%{})
+
+      # Level 6 and 300 rating yield 7% under GameFormula 1243. Base Intensity adds 13%.
+      intense = player(%{56 => 300.0, 158 => 0.13})
+      {_c, normal} = cast_and_execute(plain, request, [foe, plain])
+      {_c, boosted} = cast_and_execute(intense, request, [foe, intense])
+
+      assert [-22] = focus_spent(normal)
+      assert focus_spent(boosted) == [-26]
+
+      assert [base] = for({:heal, _guid, amount} <- normal, do: amount)
+      healed = trunc(base * 1.20)
+      assert healed > base
+      assert [{:heal, intense.guid, healed}] == for(action = {:heal, _, _} <- boosted, do: action)
+      assert [log] = for({:to_all, :server_combat_log, bin} <- boosted, do: bin)
+      {:ok, 12, reader} = PacketReader.read_bits(PacketReader.new(log), 6)
+      assert {:ok, ^healed, _reader} = PacketReader.read_uint32(reader)
+    end
+
+    test "admission checks the sum of Intensity and the existing Focus cost modifier" do
+      foe = enemy()
+      request = %{spell4_base_id: @mind_over_body, target_id: foe.guid}
+      intense = %{player(%{158 => 0.23}) | vitals: %{15 => 25}}
+
+      {_c, refused} = Caster.cast(Caster.new(), request, intense, 0)
+      assert [{:to_caster, :server_spell_cast_result, _}] = refused
+
+      # Addition rounds to 25; multiplying 0.90 by 1.23 would round to 24.
+      discounted = put_in(intense.properties[135], 0.90)
+      {_c, actions} = cast_and_execute(discounted, request, [foe, discounted])
+      assert focus_spent(actions) == [-25]
+    end
+
+    for {name, spell, class, intensity, cost} <- [
+          {"Mind Over Body", @mind_over_body, 3, 0.06, 23},
+          {"Runic Healing", @runic_healing, 7, 0.02, 16}
+        ] do
+      test "#{name} admits, rechecks and spends exactly #{cost} Focus with Intensity" do
+        foe = enemy()
+        spell = unquote(spell)
+        cost = unquote(cost)
+        exact = %{player(%{158 => unquote(intensity)}, unquote(class)) | vitals: %{15 => cost}}
+        short = put_in(exact.vitals[15], cost - 1)
+        request = %{spell4_base_id: spell}
+
+        request =
+          if spell == @mind_over_body, do: Map.put(request, :target_id, foe.guid), else: request
+
+        assert {_, [{:to_caster, :server_spell_cast_result, bin}]} =
+                 Caster.cast(Caster.new(), request, short, 0)
+
+        {:ok, _, reader} = PacketReader.read_uint32(PacketReader.new(bin))
+        {:ok, _, reader} = PacketReader.read_bits(reader, 18)
+        assert {:ok, 0xA7, _} = PacketReader.read_bits(reader, 9)
+
+        {caster, actions} = Caster.cast(Caster.new(), request, exact, 0)
+        assert [{:schedule, delay, id}] = for(action = {:schedule, _, _} <- actions, do: action)
+
+        {_, paid} = Caster.execute(caster, id, exact, delay, world([foe, exact]))
+        assert focus_spent(paid) == [-cost]
+
+        # The same cast must stop without paying if Focus falls before the paid step.
+        {_, stopped} = Caster.execute(caster, id, short, delay, world([foe, short]))
+        assert focus_spent(stopped) == []
+        assert {:to_caster, :server_spell_interrupted1, _} = List.keyfind(stopped, :to_caster, 0)
+      end
     end
   end
 end

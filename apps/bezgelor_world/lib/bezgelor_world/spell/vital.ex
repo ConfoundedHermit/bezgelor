@@ -31,6 +31,7 @@ defmodule BezgelorWorld.Spell.Vital do
   """
 
   alias BezgelorData.Store
+  alias BezgelorWorld.Spell.DamageCalculator
 
   @health 1
   @shield 3
@@ -187,6 +188,14 @@ defmodule BezgelorWorld.Spell.Vital do
         }
   end
 
+  @doc """
+  A spell's scaled innate costs. Build 16042 rounds scaled innate Focus to
+  whole points for admission (0x1403b3320). The execution check and debit use
+  that same cost.
+  """
+  @spec costs(map() | non_neg_integer(), map()) :: [map()]
+  def costs(spell4, unit), do: scale_costs(costs(spell4), unit, true)
+
   # UnitProperty2 135 FocusCostModifier: default 1.0, a multiplier on what a spell costs in Focus.
   # The client's Character window shows it times 100 as a percentage, and the 9 AMPs that carry it
   # (Esper, Medic, Spellslinger "efficiency" ranks) add -0.02 to the 1.0 default. Only Focus costs
@@ -194,21 +203,43 @@ defmodule BezgelorWorld.Spell.Vital do
   @property_focus_cost_modifier 135
 
   @doc """
-  `costs` with the unit's FocusCostModifier (property 135, 1.0 when it has none) applied to a
-  Focus cost. Other vitals are left alone, and so is the EMM extra of a Focus cost.
+  Scale threshold Focus costs by FocusCostModifier plus the Intensity cost bonus.
+  Threshold amounts retain their precision. Other vitals and EMM extras are unchanged.
   """
   @spec scale_costs([map()], map()) :: [map()]
-  def scale_costs(costs, unit) do
-    factor = property_factor(unit, @property_focus_cost_modifier)
+  def scale_costs(costs, unit), do: scale_costs(costs, unit, false)
 
-    if factor == 1.0 do
-      costs
-    else
-      Enum.map(costs, fn %{vital: vital, amount: amount} = cost ->
-        if canonical(vital, Map.get(unit, :class)) == {:ok, @focus},
-          do: %{cost | amount: amount * factor},
-          else: cost
-      end)
+  defp scale_costs(costs, unit, round_focus?) do
+    Enum.map(costs, fn
+      %{vital: @focus, amount: amount} = cost ->
+        factor = property_factor(unit, @property_focus_cost_modifier) + intensity_focus_cost(unit)
+        if factor == 1.0 do
+          cost
+        else
+          scaled = amount * factor
+          %{cost | amount: if(round_focus?, do: round(scaled), else: scaled)}
+        end
+
+      cost ->
+        cost
+    end)
+  end
+
+  # The client's Focus cost helper (0x140462a90) adds Intensity times
+  # GameFormula 1267 datafloat01 (1.0 in build 16042, with a 0.5 fallback).
+  defp intensity_focus_cost(unit) do
+    case DamageCalculator.intensity(unit) do
+      0.0 ->
+        0.0
+
+      intensity ->
+        scale =
+          case Store.get_game_formula(1267) do
+            {:ok, %{datafloat01: scale}} when is_number(scale) -> scale
+            _ -> 0.5
+          end
+
+        intensity * scale
     end
   end
 

@@ -2505,7 +2505,7 @@ defmodule BezgelorWorld.Spell.Caster do
          false <- on_spell_cooldown?(caster, spell4, request, now),
          true <- Charges.available?(caster.charges, spell4) || :no_charges,
          :ok <- check_cast_vitals(requirements, casting, vital_override?, request, unit, world),
-         :ok <- Vital.check_costs(unit, Vital.scale_costs(Vital.costs(spell4), unit)),
+         :ok <- Vital.check_costs(unit, Vital.costs(spell4, unit)),
          :ok <- check_cast_prerequisites(spell4, casting, vital_override?, request, unit, world) do
       check_global_cooldown(caster, spell4, request, now)
     else
@@ -2947,7 +2947,7 @@ defmodule BezgelorWorld.Spell.Caster do
       kind: schedule.kind,
       steps: schedule.steps,
       step: 0,
-      costs: Vital.scale_costs(Vital.costs(spell4), unit),
+      costs: Vital.costs(spell4, unit),
       telegraphs: if(start_telegraphs == [], do: nil, else: start_telegraphs),
       # ClientSideInteraction casts (castMethod 5): waiting for the client's answer
       # until `csi_deadline` (the client's start answer moves it).
