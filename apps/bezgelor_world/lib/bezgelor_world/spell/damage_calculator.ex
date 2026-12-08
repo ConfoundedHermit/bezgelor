@@ -44,6 +44,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   """
 
   alias BezgelorData.Store
+  alias BezgelorWorld.Spell.ThreatControl
 
   # SpellEffectType
   @transference 0x05
@@ -241,7 +242,37 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
       }
 
       d = if multi, do: Map.put(d, :multi_hit, multi), else: d
+      d = if opts[:defer_hit], do: d, else: apply_threat_control(d, attacker, victim, opts)
       {:hit, if(opts[:defer_shield], do: d, else: apply_shield(victim, d))}
+    end
+  end
+
+  @doc false
+  def apply_threat_control(d, attacker, victim, opts) do
+    case Keyword.get(opts, :threat_control, Map.get(attacker, :threat_control, [])) do
+      [] ->
+        d
+
+      auras ->
+        at = Keyword.get_lazy(opts, :now, fn -> System.monotonic_time(:millisecond) end)
+        factor = ThreatControl.damage_factor(auras, Map.get(victim, :guid), at)
+        if factor < 1.0, do: scale_control_damage(d, factor), else: d
+    end
+  end
+
+  defp scale_control_damage(d, factor) do
+    d = %{
+      d
+      | adjusted_damage: round(d.adjusted_damage * factor),
+        glance_amount: round(d.glance_amount * factor)
+    }
+
+    case d do
+      %{multi_hit: multi} ->
+        %{d | multi_hit: %{multi | raw_scaled_damage: round(multi.raw_scaled_damage * factor)}}
+
+      _ ->
+        d
     end
   end
 

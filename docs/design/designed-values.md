@@ -954,12 +954,26 @@ Within each area the most gameplay-relevant entries come first.
 - **Taunt and Pacify (Detaunt) diminish:** at most 3 applications on a unit
   in any rolling 10 s, each 25% shorter (100%, 75%, 50%); a 4th is refused.
   The only published DR rule (patch notes 07/31/2014, reference); the other
-  CC categories have no DR (their curve was never published). Creatures
-  only (taunts target creatures). Where: `spell/diminishing_returns.ex`,
-  `zone/creatures.ex` `apply_aura/4`. Status: reference (rule), designed
+  CC categories have no DR (their curve was never published). The window
+  applies per target and state, on creatures and players. Where:
+  `spell/diminishing_returns.ex`, `zone/creatures.ex`, `zone/player_auras.ex`.
+  Status: reference (rule), designed
   (scope).
-- **Taunt (CCState 13):** the creature attacks the taunter while the taunt
-  lasts. Where: `zone/creature_combat.ex` `taunter/3`. Status: designed.
+- **Taunt and Intimidate (CCState 13):** the creature attacks the source while
+  the control lasts. Intimidate (build 16042 CCStateAdditionalData 171) also
+  matches the highest threat already on that creature when the aura lands.
+  The threat stays after expiry and does not count as damage for kill credit.
+  Other state-13 applications do not match threat.
+  Creatures with encounter-declared immunity, such as Kuralak, refuse state 13
+  before it can affect targeting, threat, or damage.
+  Where: `zone/creature_combat.ex` `taunter/3`, `zone/creatures.ex` `apply_aura/4`.
+  Status: designed (forced targeting), reference (threat match).
+- **Taunt and Pacify damage reduction:** use the matching CCStateAdditionalData
+  row's positive multiplier below 1. Taunt reduces damage against targets
+  other than its source. Pacify (state 14) reduces damage against its source.
+  When more than one reduction applies, the strongest wins.
+  Where: `spell/threat_control.ex`, `spell/damage_calculator.ex`.
+  Status: from the tables (each factor), designed (overlap).
 - **Stealth:** creatures don't aggro on stealthed players and drop them from
   their target choice; a user cast breaks stealth unless its
   Spell4.spellCastStealthChange is 2 (0 and 1 break it). Damage cancels

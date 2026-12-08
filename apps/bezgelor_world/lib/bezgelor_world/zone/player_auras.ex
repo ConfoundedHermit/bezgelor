@@ -31,18 +31,38 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
     ServerEntityStatUpdateInteger,
     ServerUnitStealth
   }
-  alias BezgelorWorld.Spell.{AuraPackets, Auras, InterruptArmor, Prerequisite}
+  alias BezgelorWorld.Spell.{AuraPackets, Auras, DiminishingReturns, InterruptArmor, Prerequisite}
   alias BezgelorWorld.Zone.PlayerResources
   alias BezgelorProtocol.Packets.World.Housing.ServerShowActionBar
 
   @stat_interrupt_armor 21
+  @diminishing_cc DiminishingReturns.ruled()
 
   @type outbound :: [{:to_all | :to_player, atom(), binary()}]
 
   @doc "An aura lands on the player."
   @spec apply(map(), non_neg_integer(), map(), integer(), non_neg_integer() | nil) ::
           {map(), outbound(), map()}
-  def apply(info, guid, aura, now, stack_count \\ nil) do
+  def apply(info, guid, aura, now, stack_count \\ nil)
+
+  def apply(info, guid, %{cc_state: cc} = aura, now, stack_count) when cc in @diminishing_cc do
+    case DiminishingReturns.apply_aura(Map.get(info, :cc_dr, %{}), aura, now) do
+      {:ok, aura, history} ->
+        add(Map.put(info, :cc_dr, history), guid, aura, now, stack_count)
+
+      {:immune, history} ->
+        {opcode, data} =
+          AuraPackets.cc_log(guid, aura.caster_guid, aura.spell4_id, cc,
+            result: AuraPackets.cc_result(:diminishing_returns_trigger_cap)
+          )
+
+        {Map.put(info, :cc_dr, history), [{:to_all, opcode, data}], %{}}
+    end
+  end
+
+  def apply(info, guid, aura, now, stack_count), do: add(info, guid, aura, now, stack_count)
+
+  defp add(info, guid, aura, now, stack_count) do
     before = auras(info)
     {after_auras, events} = Auras.add(before, aura, now, stack_count)
 

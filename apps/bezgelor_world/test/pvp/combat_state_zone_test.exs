@@ -4,7 +4,7 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
   alias BezgelorData.Store
   alias BezgelorProtocol.PacketReader
   alias BezgelorWorld.CombatCase
-  alias BezgelorWorld.Spell.{AuraEffects, Unit}
+  alias BezgelorWorld.Spell.{AuraEffects, DamageCalculator, ThreatControl, Unit}
   alias BezgelorWorld.Test.SpellPacketDecode
   alias BezgelorWorld.Zone.{CreatureCombat, Duels, PlayerAuras, PlayerResources, PvpHooks}
 
@@ -24,6 +24,91 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
   @npc_dot 25_206
   @mind_burst_base 19_019
   @mind_burst 32_809
+  @plasma_blast_base 18_569
+
+  test "a second battleground Taunt stops reducing damage at the diminished deadline" do
+    zone = start_zone()
+
+    warriors =
+      for id <- [1, 3] do
+        enter(zone, connection(),
+          id: id,
+          position: {0.0, 0.0, 1.0},
+          character: [class: 1, level: 20, faction_id: 166]
+        )
+      end
+
+    enemy =
+      enter(zone, connection(),
+        id: 2,
+        luck: false,
+        health: 10_000,
+        character: [level: 20, faction_id: 167]
+      )
+
+    bystander = enter(zone, connection(), id: 4, character: [level: 20, faction_id: 166])
+    set_up_match(zone, %{1 => 0, 2 => 1, 3 => 0, 4 => 0})
+    Instance.pvp(zone, {:state, :in_progress})
+
+    [first, second] = warriors
+    CombatCase.cast(zone, first, @plasma_blast_base, enemy)
+    assert eventually(fn -> taunt_aura(zone, enemy, first) != nil end, 2_000)
+    first_taunt = taunt_aura(zone, enemy, first)
+    assert first_taunt.expires_at - first_taunt.applied_at == 5_000
+
+    # Remove the first aura without resetting the target's application history,
+    # so only the second Taunt can affect the checked damage.
+    :sys.replace_state(via(zone), fn state ->
+      {info, _, _} =
+        PlayerAuras.remove(
+          state.player_info[enemy],
+          enemy,
+          {:cast_id, first_taunt.cast_id},
+          :dispelled
+        )
+
+      put_in(state.player_info[enemy], info)
+    end)
+
+    CombatCase.cast(zone, second, @plasma_blast_base, enemy)
+    assert eventually(fn -> taunt_aura(zone, enemy, second) != nil end, 2_000)
+    second_taunt = taunt_aura(zone, enemy, second)
+    assert second_taunt.expires_at - second_taunt.applied_at == 3_750
+
+    state = zone_state(zone)
+    controls = ThreatControl.damage_auras(state.player_info[enemy].auras)
+    attacker = %{guid: enemy, type: :player, level: 20, health: 1_000, properties: %{}}
+    target = %{attacker | guid: bystander}
+
+    effect = %{
+      effectType: 8,
+      damageType: 1,
+      dataBits00: 1_065_353_216,
+      parameterType00: 10,
+      parameterValue00: 40.0
+    }
+
+    random = fn
+      95, 103 -> 100
+      1, 10_000 -> 9_999
+    end
+
+    assert {:hit, %{adjusted_damage: baseline}} =
+             DamageCalculator.calculate(attacker, target, effect, random: random)
+
+    assert baseline > 0
+
+    opts = [random: random, threat_control: controls]
+    cast_at = second_taunt.applied_at
+
+    assert {:hit, %{adjusted_damage: reduced}} =
+             DamageCalculator.calculate(attacker, target, effect, [now: cast_at + 3_749] ++ opts)
+
+    assert reduced == round(baseline * 0.75)
+
+    assert {:hit, %{adjusted_damage: ^baseline}} =
+             DamageCalculator.calculate(attacker, target, effect, [now: cast_at + 4_000] ++ opts)
+  end
 
   test "enemy health damage admits Spectral Form and Fixation in battleground combat" do
     zone = start_zone(scripts: [{:map, :all, Hit, nil}])
@@ -628,14 +713,21 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
     |> Enum.find(&(&1.type == 29 and &1.caster_guid == caster))
   end
 
-  defp set_up_match(zone) do
+  defp taunt_aura(zone, target, caster) do
+    zone_state(zone).player_info[target]
+    |> Map.get(:auras, %{})
+    |> Map.values()
+    |> Enum.find(&(&1[:cc_state] == 13 and &1.caster_guid == caster))
+  end
+
+  defp set_up_match(zone, teams \\ %{1 => 0, 2 => 1, 3 => 0}) do
     Instance.pvp(zone, {
       :setup,
       %{
         match_id: 61,
         map_id: 27,
         world_id: 797,
-        teams: %{1 => 0, 2 => 1, 3 => 0},
+        teams: teams,
         names: %{1 => "Esper", 2 => "Enemy", 3 => "Teammate"},
         prep_ms: 1_000,
         match_ms: 60_000,

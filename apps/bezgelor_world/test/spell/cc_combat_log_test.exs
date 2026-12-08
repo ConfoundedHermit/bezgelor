@@ -13,7 +13,7 @@ defmodule BezgelorWorld.Spell.CCCombatLogTest do
   alias BezgelorProtocol.{ClientOracle, PacketReader}
   alias BezgelorWorld.CreatureViewers
   alias BezgelorWorld.Spell.{AuraPackets, Auras}
-  alias BezgelorWorld.Zone.{Creatures, Instance}
+  alias BezgelorWorld.Zone.{Creatures, Instance, PlayerAuras}
 
   @kick 38_017
   @pos {1000.0, 10.0, 1000.0}
@@ -141,6 +141,33 @@ defmodule BezgelorWorld.Spell.CCCombatLogTest do
       assert_receive {:"$gen_cast", {:send_packet, :server_combat_log, data}}, 1_000
       assert %{state: @taunt, result: 9, removed: false, diminishing_returns: 10, target: ^guid} = decode(data)
     end
+  end
+
+  test "player Taunt and Pacify track separate caps and reopen as the rolling window expires" do
+    pacify = 14
+    start = -100_000
+
+    info =
+      Enum.reduce([{0, 10_000}, {1_000, 7_500}, {2_000, 5_000}], %{auras: %{}}, fn
+        {elapsed, duration}, info ->
+          aura = aura(cc: @taunt, cast: elapsed + 1)
+          {info, _, changes} = PlayerAuras.apply(info, @me, aura, start + elapsed)
+          assert {:added, %{duration: ^duration}} = List.keyfind(changes.events, :added, 0)
+          info
+      end)
+
+    {info, outbound, changes} =
+      PlayerAuras.apply(info, @me, aura(cc: @taunt, cast: 4), start + 3_000)
+
+    assert [{:to_all, :server_combat_log, data}] = outbound
+    assert %{state: @taunt, result: 9, removed: false, diminishing_returns: 10} = decode(data)
+    refute Enum.any?(Map.get(changes, :events, []), &match?({:added, _}, &1))
+
+    {info, _, changes} = PlayerAuras.apply(info, @me, aura(cc: pacify, cast: 5), start + 4_000)
+    assert {:added, %{duration: 10_000}} = List.keyfind(changes.events, :added, 0)
+
+    {_, _, changes} = PlayerAuras.apply(info, @me, aura(cc: @taunt, cast: 6), start + 10_000)
+    assert {:added, %{duration: 5_000}} = List.keyfind(changes.events, :added, 0)
   end
 
   describe "interrupt armor in a zone" do

@@ -74,6 +74,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   alias BezgelorWorld.Faction
   alias BezgelorWorld.Spell.{CCResilience, InterruptArmor, Prerequisite, PropertyModifiers, SupportEffects, Tether}
   alias BezgelorWorld.Spell.CooldownModifier
+  alias BezgelorWorld.Spell.ThreatControl
 
   @effect_vital_modifier 0x01
   @effect_heal_shields 0x76
@@ -257,7 +258,11 @@ defmodule BezgelorWorld.Spell.AuraEffects do
         extra =
           if cc == Tether.cc_state(),
             do: %{cc_state: cc, tether: Tether.for_effect(effect, caster)},
-            else: cc |> snare_share(effect) |> Map.put(:cc_state, cc)
+            else:
+              cc
+              |> snare_share(effect)
+              |> Map.merge(ThreatControl.aura_fields(cc, effect))
+              |> Map.put(:cc_state, cc)
 
         # The holder's CC resilience shortens it and its CC Duration Modifier can lengthen it
         # (Spell.CCResilience); with nothing of it left the state does not land.
@@ -304,7 +309,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
 
   # HealShields with a tickTime (the Juggernaut stance's shield regeneration).
   defp run(@effect_heal_shields, effect, effect_id, t, index, spell4, caster, acc) do
-    if SupportEffects.healable?(t.unit, caster),
+    if SupportEffects.resource_healable?(t.unit, caster),
       do:
         lasting(effect, effect_id, t, index, spell4, caster, acc, %{
           periodic: periodic(:heal_shield, effect, spell4, caster)

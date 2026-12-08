@@ -121,6 +121,7 @@ defmodule BezgelorWorld.Zone.Instance do
     FieldUnit,
     PlayerProperties,
     SupportEffects,
+    ThreatControl,
     Unit,
     UnitEffects
   }
@@ -4648,8 +4649,10 @@ defmodule BezgelorWorld.Zone.Instance do
             []
 
           victim ->
+            controls = threat_control_auras(state, hit.caster.guid)
+
             victim
-            |> Caster.resolve_hit(hit)
+            |> Caster.resolve_hit(hit, now: at, threat_control: controls)
             |> Enum.map(fn
               {:consume_absorb, guid, damage} -> {:consume_absorb, guid, {:at, at, damage}}
               action -> action
@@ -4991,7 +4994,13 @@ defmodule BezgelorWorld.Zone.Instance do
 
           attacker = periodic_attacker(state, victim, aura)
 
-          Enum.reduce(Caster.periodic_tick(aura, victim, caster_present: present?), state, fn
+          opts = [
+            caster_present: present?,
+            now: now,
+            threat_control: threat_control_auras(state, aura.caster_guid)
+          ]
+
+          Enum.reduce(Caster.periodic_tick(aura, victim, opts), state, fn
             {:to_all, opcode, data}, state ->
               send_to_players(state, opcode, data, nil)
               state
@@ -5053,6 +5062,18 @@ defmodule BezgelorWorld.Zone.Instance do
   end
 
   defp periodic_attacker(_state, _victim, aura), do: aura.caster_guid
+
+  # Already-launched hits and periodic damage keep their original roll or stats
+  # but use the source's current control auras, including any removals.
+  defp threat_control_auras(state, guid) do
+    auras =
+      case state.player_info[guid] do
+        nil -> Creatures.auras(state.zone_creatures, guid)
+        info -> Map.get(info, :auras, %{})
+      end
+
+    ThreatControl.damage_auras(auras)
+  end
 
   # A unit (player or creature) as spells see it, or nil.
   defp unit_of(state, guid, now) do
@@ -6695,6 +6716,7 @@ defmodule BezgelorWorld.Zone.Instance do
       BezgelorWorld.Spell.Auras.caster_stacks(Map.get(info, :auras, %{}))
     )
     |> Map.put(:cc_states, BezgelorWorld.Spell.Auras.cc_states(Map.get(info, :auras, %{})))
+    |> Map.put(:threat_control, ThreatControl.damage_auras(Map.get(info, :auras, %{})))
     |> Map.put(
       :threat_transfers,
       BezgelorWorld.Spell.Auras.threat_transfers(Map.get(info, :auras, %{}))
