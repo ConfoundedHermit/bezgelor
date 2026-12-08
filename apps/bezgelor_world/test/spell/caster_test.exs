@@ -277,18 +277,36 @@ defmodule BezgelorWorld.Spell.CasterTest do
       assert [{:to_all, :server_spell_start, _} | _] = actions
     end
 
-    test "reactive casts stay usable without a readiness aura the server cannot grant" do
-      # Atomic Spear, Quick Burst, Feedback and Dual Shock.
-      for {spell, prerequisite, class} <- [
-            {32_129, 20_897, 1},
-            {41_477, 23_773, 2},
-            {41_864, 29_798, 2},
-            {70_975, 36_529, 4}
-          ] do
+    test "Dual Shock still bypasses its deferred Multi-Heal readiness gate" do
+      assert %{prerequisiteIdCasterCast: 36_529} = Store.get_spell4_casting(70_975)
+      unit = Map.merge(@unit, %{type: :player, class: 4, vitals: %{15 => 100}, auras: []})
+
+      assert {_, [{:to_all, :server_spell_start, _} | _]} =
+               Caster.cast(Caster.new(), %{spell4_id: 70_975}, unit, 0)
+    end
+
+    test "readiness gates each player-cast rank without gating generated casts" do
+      # Atomic Spear's type-0 slot naming Overdrive is not a readiness alternative.
+      for {base, prerequisite, class, other_aura} <- [
+            {18_360, 20_897, 1, 42_908},
+            {25_673, 23_773, 2, 70_459},
+            {26_059, 29_798, 2, 50_150}
+          ],
+          tier <- 1..9 do
+        assert {:ok, %{id: spell}} = Store.get_spell4_for_tier(base, tier)
         assert %{prerequisiteIdCasterCast: ^prerequisite} = Store.get_spell4_casting(spell)
-        unit = Map.merge(@unit, %{type: :player, class: class, vitals: %{15 => 100}, auras: []})
-        {_caster, actions} = Caster.cast(Caster.new(), %{spell4_id: spell}, unit, 0)
-        assert [{:to_all, :server_spell_start, _} | _] = actions
+
+        caster = Caster.new()
+        unit = Map.merge(@unit, %{type: :player, class: class, auras: [other_aura]})
+        request = %{spell4_id: spell, client_cast_id: 9}
+
+        assert {^caster, [{:to_caster, :server_spell_cast_result, payload}]} =
+                 Caster.cast(caster, request, unit, 0)
+
+        assert payload == encode_result(9, spell, 0x97)
+
+        assert {_, [{:to_all, :server_spell_start, _} | _]} =
+                 Caster.cast(caster, Map.put(request, :user_initiated, false), unit, 0)
       end
     end
 

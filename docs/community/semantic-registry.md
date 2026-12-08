@@ -699,7 +699,7 @@ Every type's used columns have an entry in the registry (with the data's statist
 | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:663` | function head with a literal id `defp caster_persistence_holds?(%{id: 217_944, prerequisiteIdCasterPersistence: id}, caster)` | 217_944 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/auras.ex:183` | function head with a literal id `defp preserve_rage_drain(%{effect_id: 210_337} = aura, previous)` | 210_337 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:193` | id list attribute `@round_caster_spells` | 40_599 | #837 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:2598` | id list attribute `@unavailable_readiness_prerequisites` | 20_897, 23_773, 29_798, 36_529 | #708 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:2598` | id list attribute `@unavailable_readiness_prerequisites` | 36_529 | #708 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:3135` | id list attribute `@fields_at_caster` | 35_526 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4448` | id list attribute `@whirlwind_empower_proxy_rows` | 209_929, 209_930, 209_931, 209_932, 209_933 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4455` | function head with a literal id `defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster)` | 229_867 | #618 |

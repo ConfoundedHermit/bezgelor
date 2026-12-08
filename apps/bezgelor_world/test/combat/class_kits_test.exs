@@ -28,8 +28,15 @@ defmodule BezgelorWorld.Combat.ClassKitsTest do
   # Spell Power, Focus.
   @resources [{6, 1_000}, {8, 100}, {9, 100}, {15, 1_000}]
 
-  # Breaching Strikes readiness, Atomize readiness, and Combat Stealth.
-  @cast_auras %{32_353 => 54_378, 41_496 => 54_913, 38_803 => 39_407}
+  # Readiness for Atomic Spear, Breaching Strikes, Quick Burst, Atomize and Feedback, plus Combat Stealth.
+  @cast_auras %{
+    32_129 => 50_150,
+    32_353 => 54_378,
+    38_803 => 39_407,
+    41_477 => 58_451,
+    41_496 => 54_913,
+    41_864 => 70_459
+  }
 
   setup do
     packet_log()

@@ -4,6 +4,7 @@ defmodule BezgelorWorld.Combat.GlanceProcsTest do
   import BezgelorWorld.CombatCase
 
   alias BezgelorData.Store
+  alias BezgelorProtocol.PacketReader
   alias BezgelorWorld.Ability.Persistence
   alias BezgelorWorld.Spell.{DamageCalculator, Unit}
   alias BezgelorWorld.Zone.Instance
@@ -23,12 +24,15 @@ defmodule BezgelorWorld.Combat.GlanceProcsTest do
         {"Atomic Spear", 1_919, 1, 119_202, 18_360, 50_150},
         {"Feedback", 2_919, 2, 178_862, 26_059, 70_459}
       ] do
-    test "a Glance readies slotted #{name} on the defender", %{zone: zone, world: world} do
+    test "a Glance lets the defender cast slotted #{name} only while ready", %{
+      zone: {world, instance} = zone
+    } do
       character = unquote(character)
       class = unquote(class)
       listener_id = unquote(listener_id)
       base = unquote(base)
       readiness = unquote(readiness)
+      assert {:ok, %{id: spell}} = Store.get_spell4_for_tier(base, 1)
 
       Persistence.reset(character)
       defender = enter_player(zone, character, class: class, level: 50)
@@ -48,6 +52,9 @@ defmodule BezgelorWorld.Combat.GlanceProcsTest do
       land_hit(zone, attacker, defender, 0.0)
       assert %{proc: %{fired: 0}} = listener.()
 
+      cast(zone, defender, base, attacker, 1)
+      assert_refused(character, 1, spell)
+
       land_hit(zone, attacker, defender, 1.0)
       assert %{proc: %{fired: 1}} = listener.()
 
@@ -58,7 +65,45 @@ defmodule BezgelorWorld.Combat.GlanceProcsTest do
                Map.values(Map.get(creature(zone, attacker), :auras, %{})),
                &(&1.spell4_id == readiness)
              )
+
+      # Age the aura in a copy of the zone state so cleanup cannot run before this press.
+      :sys.replace_state(Instance.via_tuple(world, instance), fn state ->
+        {key, _aura} =
+          Enum.find(state.player_info[defender].auras, fn {_key, aura} ->
+            aura.spell4_id == readiness
+          end)
+
+        expired = System.monotonic_time(:millisecond) - 1
+        aged = put_in(state.player_info[defender].auras[key].expires_at, expired)
+        request = %{spell4_base_id: base, target_id: attacker, client_cast_id: 2}
+        {:noreply, after_press} = Instance.handle_cast({:cast_spell, defender, request}, aged)
+        assert %{spell4_id: ^readiness} = after_press.player_info[defender].auras[key]
+        assert after_press.player_info[defender].caster == state.player_info[defender].caster
+        state
+      end)
+
+      assert_refused(character, 2, spell)
+
+      flush_sent()
+      cast(zone, defender, base, attacker, 3)
+      assert_receive {:sent, ^character, :server_spell_start, payload}, 1_000
+      assert {:ok, _cast_id, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+      assert {:ok, ^spell, _reader} = PacketReader.read_bits(reader, 18)
+
+      if base == 18_360 do
+        eventually(
+          fn -> is_nil(find_aura(zone, defender, &(&1.spell4_id == readiness))) end,
+          1_000
+        )
+      end
     end
+  end
+
+  defp assert_refused(character, cast_id, spell) do
+    assert_receive {:sent, ^character, :server_spell_cast_result, payload}, 1_000
+    assert {:ok, ^cast_id, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+    assert {:ok, ^spell, reader} = PacketReader.read_bits(reader, 18)
+    assert {:ok, 0x97, _reader} = PacketReader.read_bits(reader, 9)
   end
 
   defp find_aura(zone, player, match?) do

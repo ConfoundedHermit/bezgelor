@@ -2590,12 +2590,12 @@ defmodule BezgelorWorld.Spell.Caster do
     end
   end
 
-  # Keep the prior admission behavior until each reaction's full readiness
-  # and consumption rules are verified (CLS-08/19/21).
-  # Atomic Spear, Quick Burst, Feedback and Dual Shock.
-  # Atomize and Flame Burst are checked: their startup passives grant readiness.
-  # Each prerequisite id is shared by all nine ranks of the ability.
-  @unavailable_readiness_prerequisites [20_897, 23_773, 29_798, 36_529]
+  # Each readiness prerequisite is shared by all nine ranks of its ability.
+  # Atomic Spear, Feedback and Quick Burst use the ordinary caster check
+  # because their existing class listeners grant the required auras.
+  # Keep Dual Shock usable until normal healing can trigger its table's
+  # Multi-Heal readiness aura.
+  @unavailable_readiness_prerequisites [36_529]
 
   # Check player presses before queueing or changing cast state, not the server's
   # triggered casts. As with effect target gates, leave undecoded conditions alone.

@@ -4150,8 +4150,8 @@
          "ids": [210797, 19778, 37163], "issue": "#618",
          "reason": "Build 16042 tooltip 516890 says Whirlwind Empower is consumed by other direct damage. Exclude Whirlwind (base 19778) and its damage proxy (base 37163) only from removal proc 210797, retaining its direct-hit group 333 requirement."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex", "match": "@unavailable_readiness_prerequisites",
-         "ids": [20897, 23773, 29798, 36529], "issue": "#708",
-         "reason": "The caster preserves admission for these Spell4Casting readiness prerequisites while their combat proc sources are incomplete or unverified."}
+         "ids": [36529], "issue": "#708",
+         "reason": "Dual Shock stays usable until the Multi-Heal event can grant its readiness aura."}
       ],
       "next_experiment": "The trigger enum (dataBits00) is designed (docs/research/2026-10-10-spell-effects.md); the client has no proc trigger enum. A retail combat log with proc timings would settle the common triggers.",
       "columns": {
