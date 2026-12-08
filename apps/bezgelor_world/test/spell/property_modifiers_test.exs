@@ -24,4 +24,26 @@ defmodule BezgelorWorld.Spell.PropertyModifiersTest do
     m = aura(%{dataBits00: 7, dataBits03: bits(10.0)})
     assert %{7 => 110.0} = PropertyModifiers.apply(%{}, [m], 1, fn 7 -> 100.0 end)
   end
+
+  test "tank Strikethrough adds unrounded Support Power at the row's priority" do
+    effect = %{
+      id: 220_114,
+      dataBits00: 32,
+      dataBits01: 3,
+      parameterType00: 13,
+      parameterValue00: 0.8
+    }
+
+    caster = %{properties: %{36 => 251.0}}
+    tank = %{modifier: PropertyModifiers.from_effect(effect, caster)}
+    strikethrough = aura(%{dataBits00: 32, dataBits01: 1, dataBits02: bits(2.0)})
+    properties = %{32 => 10.0}
+
+    # 251 rating gives 62.75 power and +50.2 rating, then the lower-priority multiplier applies.
+    result = PropertyModifiers.apply(properties, [strikethrough, tank], 15)
+    assert_in_delta result[32], 120.4, 0.0001
+
+    other = %{modifier: PropertyModifiers.from_effect(%{effect | id: 1}, caster)}
+    assert PropertyModifiers.apply(properties, [other], 15)[32] == 10.0
+  end
 end

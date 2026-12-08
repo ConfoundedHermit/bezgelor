@@ -18,7 +18,7 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
   alias BezgelorWorld.AmpWire
   alias BezgelorWorld.Spell.PropertyModifiers
   alias BezgelorWorld.TestHelpers
-  alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
+  alias BezgelorWorld.Zone.{Instance, InstanceSupervisor, PlayerResources}
 
   # Warrior abilities: Emergency Reserves (self cast, 9 tiers), Relentless Strikes, Kick
   @reserves 18585
@@ -864,6 +864,32 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
   end
 
   describe "stance" do
+    for {class, stance} <- [{1, "Juggernaut"}, {2, "Provoke"}, {5, "Evasive"}] do
+      test "#{stance} grants Strikethrough from Support Power until switching out", %{
+        zone: zone,
+        pid: pid
+      } do
+        enter(zone, 15, unquote(class))
+
+        :sys.replace_state(pid, fn state ->
+          update_in(state.player_info[@guid].properties, &Map.merge(&1, %{32 => 10.0, 36 => 400.0}))
+        end)
+
+        assert PlayerResources.effective_properties(info(pid))[32] == 10.0
+        Instance.spec_request(zone, @guid, {:set_stance, 1})
+        # Each tank passive casts this shared buff on its five-second periodic tick.
+        TestHelpers.wait_until(fn -> 83_330 in aura_spells(pid) end, 8_000)
+
+        props = PlayerResources.effective_properties(info(pid))
+        assert_in_delta props[32], 10.0 + props[36] * 0.25 * 0.8, 0.0001
+
+        Instance.spec_request(zone, @guid, {:set_stance, 0})
+        TestHelpers.wait_until(fn -> 83_330 not in aura_spells(pid) end)
+        assert info(pid).spec.innate == 0
+        assert PlayerResources.effective_properties(info(pid))[32] == 10.0
+      end
+    end
+
     test "the stance passive is on at entry; choosing another swaps it", %{zone: zone, pid: pid} do
       enter(zone)
       settle(pid)

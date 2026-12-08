@@ -584,11 +584,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @doc "The stat part of `base_value/3` (see there), before any normalisation."
   @spec stat_part(unit(), map()) :: float()
   def stat_part(caster, effect) do
-    {ap_scale, sp_scale} =
-      case Store.get_game_formula(1266) do
-        {:ok, f} -> {f.datafloat0, f.datafloat01}
-        :error -> {0.25, 0.25}
-      end
+    {ap_scale, sp_scale} = power_scales()
 
     value =
       parameters(effect)
@@ -602,7 +598,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
             @insight -> property(caster, @wisdom)
             @grit -> property(caster, @stamina)
             @assault_power -> property(caster, @assault_rating) * ap_scale
-            @support_power -> property(caster, @support_rating) * sp_scale
+            @support_power -> support_power(caster, sp_scale)
             _ -> 0.0
           end
 
@@ -610,6 +606,22 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
       end)
 
     if value >= 0, do: Float.floor(value + 0.5), else: Float.ceil(value - 0.5)
+  end
+
+  @doc "Support Power from the unit's effective Support Rating, before damage rounding."
+  @spec support_power(unit()) :: float()
+  def support_power(unit) do
+    {_ap_scale, sp_scale} = power_scales()
+    support_power(unit, sp_scale)
+  end
+
+  defp support_power(unit, scale), do: property(unit, @support_rating) * scale
+
+  defp power_scales do
+    case Store.get_game_formula(1266) do
+      {:ok, f} -> {f.datafloat0, f.datafloat01}
+      :error -> {0.25, 0.25}
+    end
   end
 
   # The client's unit part (0x140566ad0; NexusForever

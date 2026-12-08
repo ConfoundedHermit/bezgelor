@@ -276,8 +276,10 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     end
   end
 
-  defp run(@effect_unit_property_modifier, effect, effect_id, t, index, spell4, caster, acc),
-    do: lasting(effect, effect_id, t, index, spell4, caster, acc, %{modifier: PropertyModifiers.from_effect(effect)})
+  defp run(@effect_unit_property_modifier, effect, effect_id, t, index, spell4, caster, acc) do
+    modifier = PropertyModifiers.from_effect(effect, caster)
+    lasting(effect, effect_id, t, index, spell4, caster, acc, %{modifier: modifier})
+  end
 
   defp run(@effect_modify_spell_cooldown, effect, effect_id, t, index, spell4, caster, acc) do
     if t.unit.guid == caster.guid do
