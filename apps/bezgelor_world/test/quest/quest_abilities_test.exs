@@ -181,6 +181,7 @@ defmodule BezgelorWorld.Quest.QuestAbilitiesTest do
       MemoryStore.save_quest(@character_id, quest(6674, [5, 0, 0]))
       guid = enter(zone)
       :ok = Instance.zone_entered(zone, guid, 2517)
+      assert {:ok, %Entity{zone_id: 2517}} = Instance.get_entity(zone, guid)
 
       Instance.cast_objective_ability(zone, guid, %{spell4_id: 34448, target_id: 0, client_cast_id: 5})
       assert_receive {:sent, :server_spell_start, <<cast_id::little-32, _::binary>>}

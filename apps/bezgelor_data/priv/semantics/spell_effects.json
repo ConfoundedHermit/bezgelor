@@ -3573,6 +3573,13 @@
           ],
           "issue": "#238",
           "reason": "Defense Grid's field is laid where its caster stands (its tooltip); other Aura spells with a positional unit are not shown to be placed fields"
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex",
+          "match": "effect_id: 147_730",
+          "ids": [147730],
+          "issue": "#708",
+          "reason": "Build 16042 tooltip 550776 specifies five percentage points of critical hit severity per Empower stack. This effect applies the flat modifier once per active stack."
         }
       ],
       "next_experiment": "Read the 7065 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",

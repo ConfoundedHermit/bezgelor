@@ -280,7 +280,7 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
           |> put_in([:player_info, esper, :absorbs, backup, :amount], 1)
 
         Process.put(probe, expiry)
-        {:noreply, state} = Instance.handle_info({:creature_tick_run, 1}, state)
+        {:noreply, state} = Instance.handle_info({:creature_tick, 1}, state)
         state
       end)
 
@@ -345,7 +345,7 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
 
       {info, _, _} = PlayerAuras.apply(state.player_info[esper], esper, aura, now - effect.tickTime)
       state = put_in(state.player_info[esper], info)
-      {:noreply, state} = Instance.handle_info({:creature_tick_run, 1}, state)
+      {:noreply, state} = Instance.handle_info({:creature_tick, 1}, state)
       state
     end)
 
@@ -386,7 +386,7 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
           |> put_in([:player_info, esper, :auras, id, :next_tick_at], now)
 
         send(test, {:truce_tick, now, state.player_info[esper].absorbs})
-        {:noreply, after_tick} = Instance.handle_info({:creature_tick_run, 1}, state)
+        {:noreply, after_tick} = Instance.handle_info({:creature_tick, 1}, state)
         after_tick
       end)
 
