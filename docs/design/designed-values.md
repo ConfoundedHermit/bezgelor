@@ -246,6 +246,17 @@ Within each area the most gameplay-relevant entries come first.
   pierce cuts mitigation as `1 - resist x (1 - pierce)`.** Basis: Reloaded
   "Deep Dive: Combat Stat Revamp" (reference) and a 2017 player damage model
   (greenyneko, reference, medium). Where: `calculate/4`. Status: reference.
+- **Vigor scales rolled damage by `1 + health_fraction × vigor_bonus`.**
+  Build 16042's `GetVigor` (`0x14064b820`) gets a multiplier from GameFormula
+  1244, RatingVigor (57) and BaseVigor (196), then displays its difference
+  from 1.0 as a percent. Client text 711610 ties the bonus to current health.
+  The linear scale and its application to Multi-Hit follow the
+  [2017 retail damage model](https://www.greenyneko.com/2017/12/damage-calculation-in-wildstar.html).
+  The server uses the attacker's existing roll-time snapshot, including the
+  stored caster snapshot for periodic ticks, and folds the factor into the
+  variance step before rounding. The client helper does not establish timing
+  or rounding. Where: `spell/damage_calculator.ex`. Status: client (rating),
+  reference (linear scale), designed (pipeline placement).
 - **Deflect critical hit (1236) takes from the attacker's crit chance;
   critical mitigation (1242, as the client maps it) shrinks the crit bonus
   as `bonus x (1 - mitigation)`.** The multiplicative reading is ours (the

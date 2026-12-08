@@ -6,7 +6,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
   Order: deflect roll -> base damage (stat parameters + entity parameters, scaled
   by the effect's multiplier and the attacker's damage-dealt multiplier) ->
-  variance (95-102%) -> armor mitigation -> crit -> glance -> shield absorb.
+  variance (95-102%) and Vigor -> armor mitigation -> crit -> glance -> shield absorb.
 
   Units are maps:
 
@@ -109,6 +109,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @stamina 40
   @rating_critical_mitigation 37
   @rating_intensity 56
+  @rating_vigor 57
   @armor 42
   @rating_crit_chance_decrease 43
   @rating_crit_severity_increase 47
@@ -131,6 +132,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @base_glance_chance 164
   @shield_mitigation_max 175
   @base_glance_amount 195
+  @base_vigor 196
 
   # DamageType
   @physical 1
@@ -215,7 +217,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
         |> then(&round(&1 * Keyword.get(opts, :share, 1.0)))
         |> creature_scaled(attacker, victim)
 
-      damage = trunc(base * (random.(95, 103) / 100))
+      damage = trunc(base * (random.(95, 103) / 100) * vigor_factor(attacker))
       # Strikethrough beyond the victim's deflect pierces armor.
       pierce = min(rating_percent(attacker, @rating_armor_pierce) + max(strikethrough - deflect, 0.0), 1.0)
 
@@ -784,6 +786,21 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
     do: max(property(victim, damage_type + 158), 0.0)
 
   defp taken_multiplier(_victim, _damage_type), do: 1.0
+
+  defp vigor_factor(attacker) do
+    max_health = field(attacker, :max_health)
+    rating = property(attacker, @rating_vigor)
+    base = property(attacker, @base_vigor)
+
+    if max_health > 0 and (rating != 0 or base != 0) do
+      health_fraction = (field(attacker, :health) / max_health) |> max(0.0) |> min(1.0)
+      # Build 16042's GetVigor displays the bonus above GameFormula 1244's neutral 1.0.
+      bonus = rating_value(1244, level(attacker), rating, base) - 1.0
+      1.0 + health_fraction * bonus
+    else
+      1.0
+    end
+  end
 
   @doc """
   A unit's lifesteal: the share (a fraction) of the damage it deals that heals it

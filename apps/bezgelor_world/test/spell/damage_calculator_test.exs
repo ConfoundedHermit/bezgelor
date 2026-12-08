@@ -58,6 +58,53 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
            }
   end
 
+  test "Vigor adds rating and base, then scales damage by the attacker's current health" do
+    effect = %{@kick_damage | parameterValue02: 20.0}
+    # At level 50, GameFormula 1244 gives 17.5 points for this rating, plus 7.5 from BaseVigor.
+    attacker = %{@player | level: 50, properties: %{57 => 6_250, 196 => 0.075}}
+    opts = [random: fixed()]
+
+    for {health, expected} <- [{300, 1_250}, {150, 1_125}, {0, 1_000}] do
+      assert {:hit, %{raw_damage: 1_000, adjusted_damage: ^expected}} =
+               DamageCalculator.calculate(%{attacker | health: health}, @mob, effect, opts)
+    end
+
+    assert {:hit, %{adjusted_damage: 1_000}} =
+             DamageCalculator.calculate(%{attacker | properties: %{}}, @mob, effect, opts)
+
+    assert {:hit, %{adjusted_damage: 1_000}} =
+             DamageCalculator.calculate(%{attacker | max_health: 0}, @mob, effect, opts)
+  end
+
+  test "Vigor scales the extra hit and periodic damage without scaling heals or exact damage" do
+    effect = %{@kick_damage | parameterValue02: 20.0}
+
+    attacker = %{
+      @player
+      | level: 50,
+        health: 150,
+        properties: %{196 => 0.2, 154 => 1.0, 112 => 0.5}
+    }
+
+    opts = [random: fixed()]
+
+    assert {:hit, %{adjusted_damage: 1_100, multi_hit: %{raw_scaled_damage: 550}}} =
+             DamageCalculator.calculate(attacker, @mob, effect, opts)
+
+    periodic_opts = Keyword.put(opts, :periodic, true)
+
+    assert {:hit, %{adjusted_damage: 1_100} = tick} =
+             DamageCalculator.calculate(attacker, @mob, effect, periodic_opts)
+
+    refute Map.has_key?(tick, :multi_hit)
+
+    assert {:hit, %{adjusted_damage: 250}} =
+             DamageCalculator.calculate(attacker, @mob, effect, exact: true, share: 0.25)
+
+    heal = %{effect | effectType: 10, damageType: 4}
+    assert %{adjusted_damage: 1_000} = DamageCalculator.heal(attacker, @mob, heal, opts)
+  end
+
   test "the victim's Damage Taken Multiplier (159-161) changes a hit of its own damage type only" do
     attacker = %{@player | properties: %{35 => 10_000.0}}
     {:hit, plain} = DamageCalculator.calculate(attacker, @mob, @kick_damage, random: fixed())
