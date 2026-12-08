@@ -18,6 +18,9 @@ defmodule BezgelorWorld.Spell.CritProcsTest do
   @kick 38_017
   @on_start 46_707
   @breaching_fluff 54_378
+  @spellslinger_start 69_704
+  @flame_burst 30_666
+  @flame_fluff 69_706
 
   defp warrior(auras, crit_rating \\ 100_000.0) do
     %{
@@ -149,10 +152,11 @@ defmodule BezgelorWorld.Spell.CritProcsTest do
       }
     end
 
-    # The Engineer's and Medic's are cast for their Multi-Hit rows only (multi_hit_test.exs), the
-    # Spellslinger's for Flame Burst's Crit Fluff (flame_burst_crit_test.exs).
-    test "the Warrior's is cast, those with a Multi-Hit row, and the Spellslinger's" do
-      for cast <- [@on_start, 58_450, 52_081, 69_704], do: assert(SpecHooks.class_start_passive?(cast))
+    # The Engineer's and Medic's are cast for their Multi-Hit rows only (multi_hit_test.exs).
+    test "only class passives with supported rows are cast" do
+      for cast <- [@on_start, 58_450, 52_081, @spellslinger_start],
+          do: assert(SpecHooks.class_start_passive?(cast))
+
       for other <- [75_261, 70_634], do: refute(SpecHooks.class_start_passive?(other))
     end
 
@@ -177,5 +181,53 @@ defmodule BezgelorWorld.Spell.CritProcsTest do
       assert {left, [], [_]} = Procs.fire(auras, :dealt_crit, 7, 9, 250)
       assert [_] = Auras.procs(left, 145)
     end
+  end
+
+  test "a Quick Draw crit readies slotted Flame Burst on the Spellslinger once every 500 ms" do
+    holder = %{warrior([]) | class: 7}
+    foe = enemy()
+
+    start_spells =
+      SpecHooks.aura_spells(%{class: 7}, BezgelorDb.ActionSets.new_state(), holder.level)
+
+    assert @spellslinger_start in start_spells
+
+    startup = %{spell4_id: @spellslinger_start, user_initiated: false}
+    {_caster, actions} = cast_and_execute(holder, startup, foe, 10_000)
+
+    crit_auras =
+      for {:apply_aura, guid, %{proc: %{trigger: 145}} = aura} <- actions,
+          guid == holder.guid,
+          do: aura
+
+    assert [%{effect_id: 175_756} = proc] = crit_auras
+    {auras, _} = Auras.add(%{}, proc, 0)
+
+    fire = fn auras, unit, spell, root, at ->
+      Procs.fire(auras, :dealt_crit, unit.guid, foe.guid, at,
+        source: %{spell4_id: spell, root_spell4_id: root},
+        met?: fn id, guid, other ->
+          assert {guid, other} == {unit.guid, foe.guid}
+          Prerequisite.met?(id, unit, foe)
+        end
+      )
+    end
+
+    assert {_, [], []} = fire.(auras, holder, 43_498, 43_468, 0)
+
+    slotted = %{holder | action_set: [@flame_burst]}
+    # Quick Draw's impact belongs to group 333. Ignite's initiating spell does not.
+    assert {_, [], []} = fire.(auras, slotted, 34_756, 0, 0)
+    assert {auras, [], [{caster_guid, request}]} = fire.(auras, slotted, 43_498, 43_468, 0)
+    assert caster_guid == slotted.guid
+    assert request == %{spell4_id: @flame_fluff, user_initiated: false}
+
+    {_caster, actions} = cast_and_execute(slotted, request, foe, 10_000)
+
+    applied = Enum.filter(actions, &match?({:apply_aura, _, _}, &1))
+    assert [{:apply_aura, ^caster_guid, %{spell4_id: @flame_fluff, duration: 5_000}}] = applied
+
+    assert {_, [], []} = fire.(auras, slotted, 43_498, 43_468, 499)
+    assert {_, [], [{^caster_guid, ^request}]} = fire.(auras, slotted, 43_498, 43_468, 500)
   end
 end

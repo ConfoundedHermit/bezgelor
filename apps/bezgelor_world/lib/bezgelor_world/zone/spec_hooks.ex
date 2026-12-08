@@ -83,8 +83,8 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   @doc """
   The spell4 ids that should be lasting on a player of this state: the class's
-  "On Start" passive (Warrior, Engineer, Medic and Spellslinger, `class_start_passive?/1`), the active
-  set's AMP augment spells and the chosen stance's passive.
+  supported "On Start" passive (`class_start_passive?/1`), the active set's AMP
+  augment spells and the chosen stance's passive.
   """
   @spec aura_spells(map(), BezgelorDb.ActionSets.state(), pos_integer()) :: [non_neg_integer()]
   def aura_spells(character, spec, level) do
@@ -105,7 +105,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # would hand out tier and AMP effects to every character (Gamma Rays' tier-8 actuator, 52081's
   # trigger-12 row, names only its spells and no condition on the holder, so a tier-1 Gamma Rays
   # would get it). The Spellslinger's 69704 is cast for its crit row (175756): it gives Flame
-  # Burst's Crit Fluff 69706 on a critical while Flame Burst is on the action set, which the
+  # Burst's Crit Fluff 69706 on a group-333 critical while Flame Burst is on the action set, which the
   # ability's cast prerequisite (29143) asks for (reports 1354, 1469, 1588, 1635); its rows on
   # trigger 214 do not fire (`Spell.Procs`). `config :bezgelor_world, :spellslinger_on_start,
   # false` leaves it out. Esper 75261 and Stalker 70634 are not cast.

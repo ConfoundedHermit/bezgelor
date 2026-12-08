@@ -215,6 +215,20 @@ defmodule BezgelorWorld.E2E.KitAurasTest do
     client =
       Enum.reduce(@resources, client, fn {vital, amount}, client -> chat(client, "!character resource #{vital} #{amount}") end)
 
+    if spell4.id == 46_690 do
+      # Focused tests cover earning Flame Burst readiness. Give it directly in this kit sweep.
+      Instance.cast_spell(@zone, player, %{
+        spell4_id: 69_706,
+        target_id: player,
+        user_initiated: false
+      })
+
+      wait_until(
+        fn -> Enum.any?(Instance.spell_state(@zone, player).auras, &(&1.spell4_id == 69_706)) end,
+        5_000
+      )
+    end
+
     client = TestClient.send_packet(client, :client_cast_spell, cast_packet(n, index, target, true))
     # Its own start, or its surged version's (Spell Surge).
     alternate = Map.get(Store.get_spell4_aura(spell4.id), :spell4IdMechanicAlternateSpell)

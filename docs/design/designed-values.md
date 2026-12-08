@@ -709,9 +709,10 @@ Within each area the most gameplay-relevant entries come first.
   themselves off, and two damage procs could set each other off. Where:
   `spell/procs.ex` `from_proc?/2`, `zone/instance.ex` `damage_procs/4`. Status:
   designed.
-- **Class On Start passives: the Warrior's (46707), and the Multi-Hit rows of
-  the Engineer's (58450) and the Medic's (52081)**, on world entry with the
-  AMP and stance passives (their procs, as every proc, are never used up).
+- **Class On Start passives: the Warrior's (46707), the Multi-Hit rows of
+  the Engineer's (58450) and the Medic's (52081), and the Spellslinger's
+  critical-hit row (69704)**, on world entry with the AMP and stance passives
+  (their procs, as every proc, are never used up).
   The Warrior's trigger-145 row gives Breaching Strikes' Fluff 54378, which
   the ability's cast prerequisite 22726 asks for. The Medic's trigger-251 row
   (130893) gives Atomize's Fluff 54913 (prerequisite 22952) while Atomize is

@@ -4096,10 +4096,10 @@
       ],
       "special_cases": [
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@only_triggers",
-         "ids": [58450, 52081], "issue": "#463",
-         "reason": "the Engineer's and Medic's On Start passives are cast for their trigger-251 rows only; their other rows would give every character tier effects until each row's condition is understood"},
+         "ids": [58450, 52081, 69704], "issue": "#463",
+         "reason": "Only the Engineer and Medic Multi-Hit rows and the Spellslinger Flame Burst critical-hit row fire from these On Start passives. The other rows are not enabled."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex", "match": "@unavailable_readiness_prerequisites",
-         "ids": [20897, 23773, 29143, 29798, 36529], "issue": "#708",
+         "ids": [20897, 23773, 29798, 36529], "issue": "#708",
          "reason": "The caster preserves admission for these Spell4Casting readiness prerequisites while their combat proc sources are incomplete or unverified."}
       ],
       "next_experiment": "The trigger enum (dataBits00) is designed (docs/research/2026-10-10-spell-effects.md); the client has no proc trigger enum. A retail combat log with proc timings would settle the common triggers.",

@@ -86,6 +86,15 @@ defmodule BezgelorWorld.Combat.AmpProcsTest do
     # AMP 202: trigger 12, spell group 558 (Rapid Fire's and Quick Draw's damage), proc 76053.
     {player, creature} = fighter(ctx, 7, 701, 202)
 
+    # Give Flame Burst its real readiness aura without landing a setup hit that might proc the AMP.
+    Instance.cast_spell(ctx.zone, player, %{
+      spell4_id: 69_706,
+      target_id: player,
+      user_initiated: false
+    })
+
+    eventually(fn -> Enum.any?(Map.values(auras(ctx, player)), &(&1.spell4_id == 69_706)) end)
+
     before = health(ctx, creature)
     started = cast_at(ctx, 701, player, creature, 30_666, 1, 2_500)
     assert 46_690 in started, "Flame Burst did not start: #{inspect(started)}"
@@ -189,5 +198,71 @@ defmodule BezgelorWorld.Combat.AmpProcsTest do
     {player, creature} = fighter(ctx, 5, 501, 797)
     started = cast_at(ctx, 501, player, creature, 23_161, 1, 2_500)
     assert 40_925 in started, "Killer Instinct did not go off on Impale: #{inspect(started)}"
+  end
+
+  test "Don't Call it a Comeback checks post-hit health and rearms", ctx do
+    {stalker, attacker} = fighter(ctx, 5, 502, 830)
+    zone = ctx.zone
+    via = Instance.via_tuple(ctx.world_id, elem(zone, 1))
+    clone = 41_015
+    threshold = div(player(zone, stalker).max_health * 35, 100)
+    set_player_health(zone, stalker, threshold + 2)
+
+    hit = fn remaining ->
+      # Use a settled NPC spell hit so mitigation and random rolls cannot move the threshold.
+      send(
+        GenServer.whereis(via),
+        {:creature_spell_impact, attacker, stalker, [{:damage, stalker, 1, nil}], nil}
+      )
+
+      assert player(zone, stalker).health == remaining
+    end
+
+    listener = fn ->
+      Enum.find(auras(ctx, stalker), fn {_id, aura} -> aura.effect_id == 91_694 end)
+    end
+
+    hit.(threshold + 1)
+    assert {_, %{proc: %{window_at: nil, fired: 0}}} = listener.()
+    refute Map.has_key?(Instance.spell_state(zone, stalker).cooldowns, clone)
+
+    hit.(threshold)
+    assert {proc_id, %{proc: %{window_at: first_window, fired: 1}}} = listener.()
+    assert is_integer(first_window)
+
+    hit.(threshold - 1)
+    assert {^proc_id, %{proc: %{window_at: ^first_window, fired: 1}}} = listener.()
+
+    clone_cast = fn ->
+      Instance.spell_state(zone, stalker).auras
+      |> Enum.find_value(fn aura ->
+        if aura.spell4_id == clone and aura.effect_id == 205_900, do: aura.cast_id
+      end)
+    end
+
+    first_cast = eventually(clone_cast)
+    assert remaining = Instance.spell_state(zone, stalker).cooldowns[clone]
+    assert remaining > 0
+
+    # The listener has a one-second window and its child has a 45-second personal cooldown.
+    # Age both instead of sleeping or bypassing cast admission.
+    :sys.replace_state(via, fn state ->
+      expired = System.monotonic_time(:millisecond) - 46_000
+
+      state
+      |> put_in([:player_info, stalker, :auras, proc_id, :proc, :window_at], expired)
+      |> update_in([:player_info, stalker, :caster], fn caster ->
+        %{caster | cooldowns: Map.put(caster.cooldowns, clone, expired)}
+      end)
+    end)
+
+    hit.(threshold - 2)
+    assert {^proc_id, %{proc: %{window_at: next_window, fired: 1}}} = listener.()
+    assert is_integer(next_window) and next_window >= first_window
+
+    eventually(fn ->
+      cast_id = clone_cast.()
+      cast_id != nil and cast_id != first_cast
+    end)
   end
 end

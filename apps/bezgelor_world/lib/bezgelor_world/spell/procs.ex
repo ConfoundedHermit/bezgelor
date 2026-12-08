@@ -119,12 +119,13 @@ defmodule BezgelorWorld.Spell.Procs do
 
   @targets_other [4, 12]
 
-  # The Engineer's "On Start" passive is cast for its Multi-Hit and glance rows (Feedback), the
-  # Medic's for its Multi-Hit rows only, the
-  # Spellslinger's for its crit row (Flame Burst's Crit Fluff; designed, `Zone.SpecHooks`): their
-  # rows on other triggers do not fire (69704's trigger-214 rows give Runic Healing's bonuses, one a
-  # tier-8 bonus, to every Spellslinger).
-  @only_triggers %{58_450 => [@dealt_multi_hit, @glanced],52_081 => [@dealt_multi_hit], 69_704 => [@dealt_crit]}
+  # Selected "On Start" rows only (designed, `Zone.SpecHooks`): Engineer Multi-Hit and Glance, Medic
+  # Multi-Hit, and Spellslinger Flame Burst. Their rows on other triggers do not fire.
+  @only_triggers %{
+    58_450 => [@dealt_multi_hit, @glanced],
+    52_081 => [@dealt_multi_hit],
+    69_704 => [@dealt_crit]
+  }
 
   @doc "Trigger ids by name."
   def triggers,

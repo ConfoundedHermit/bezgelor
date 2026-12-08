@@ -114,6 +114,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
   alias BezgelorWorld.Spell.{
     AuraPackets,
+    Auras,
     Caster,
     CooldownModifier,
     DefaultAttack,
@@ -5450,7 +5451,10 @@ defmodule BezgelorWorld.Zone.Instance do
             else: player_aura_changes(state, guid, changes, previous_info)
 
         Enum.reduce(casts, state, fn {caster, request}, state ->
-          cast_for(state, caster, request, now)
+          # The dying player cannot finish a new cast. A living aura owner can.
+          if trigger == :death and caster == guid,
+            do: state,
+            else: cast_for(state, caster, request, now)
         end)
     end
   end
@@ -6451,10 +6455,12 @@ defmodule BezgelorWorld.Zone.Instance do
 
     # The event stream records a fall (killer_type :falling) and the kill board shows it
     # (PvpHooks: death reason Falling); scripts get no killer, as for any death by no unit.
+    killer = if attacker == :falling, do: nil, else: attacker
+    # Give debuff owners their death procs before auras are cleared.
+    state = fire_player_procs(state, guid, :death, killer)
     BezgelorWorld.Zone.EventHooks.died(state, guid, attacker)
     state = duel_hook(state, &DuelHooks.died(&1, guid))
     state = PvpHooks.died(state, guid, attacker, &script_effect/2)
-    killer = if attacker == :falling, do: nil, else: attacker
     state = ScriptHooks.player_died(state, guid, killer, &script_effect/2)
     state = ActivityHooks.died(state, guid)
     # Equipment durability loss (BezgelorWorld.Zone.ServiceHooks).
@@ -6646,6 +6652,9 @@ defmodule BezgelorWorld.Zone.Instance do
           &MapSet.member?(held, &1.spell4_id)
         )
 
+    # Aura-presence checks use the deadline, even before periodic cleanup removes the aura.
+    active_spell4_ids = for aura <- auras, not Auras.expired?(aura, at), do: aura.spell4_id
+
     properties =
       BezgelorWorld.Spell.PropertyModifiers.apply(
         info.properties,
@@ -6678,7 +6687,7 @@ defmodule BezgelorWorld.Zone.Instance do
     end)
     |> Map.update(:reputation, %{}, &PlayerAuras.with_overrides(&1, info))
     |> Map.put(:cooldown_modifier_auras, CooldownModifier.auras(own))
-    |> Map.put(:auras, Enum.map(auras, & &1.spell4_id))
+    |> Map.put(:auras, active_spell4_ids)
     |> Map.put(:aura_stacks, BezgelorWorld.Spell.Auras.stack_counts(Map.get(info, :auras, %{})))
     |> Map.put(:aura_casters, BezgelorWorld.Spell.Auras.casters(Map.get(info, :auras, %{})))
     |> Map.put(

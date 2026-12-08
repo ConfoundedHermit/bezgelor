@@ -2591,10 +2591,10 @@ defmodule BezgelorWorld.Spell.Caster do
 
   # Keep the prior admission behavior for these reactive abilities until
   # their readiness effects can be gained through normal combat (CLS-19/21).
-  # Atomic Spear, Quick Burst, Flame Burst, Feedback and Dual Shock.
-  # Atomize is checked: the Medic's Multi-Hit passive grants its readiness aura.
+  # Atomic Spear, Quick Burst, Feedback and Dual Shock.
+  # Atomize and Flame Burst are checked: their startup passives grant readiness.
   # Each prerequisite id is shared by all nine ranks of the ability.
-  @unavailable_readiness_prerequisites [20_897, 23_773, 29_143, 29_798, 36_529]
+  @unavailable_readiness_prerequisites [20_897, 23_773, 29_798, 36_529]
 
   # Check player presses before queueing or changing cast state, not the server's
   # triggered casts. As with effect target gates, leave undecoded conditions alone.
