@@ -92,7 +92,7 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
   def apply(properties, auras, level, default \\ fn _ -> 0.0 end) do
     auras
     |> Enum.filter(&match?(%{modifier: %{}}, &1))
-    |> Enum.map(& &1.modifier)
+    |> Enum.map(&stacked_modifier/1)
     |> Enum.sort_by(& &1.priority, :desc)
     |> Enum.reduce(properties, fn m, props ->
       value = Map.get_lazy(props, m.property, fn -> default.(m.property) end) / 1
@@ -109,6 +109,13 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
       Map.put(props, m.property, value)
     end)
   end
+
+  # Build 16042 tooltip 550776 specifies a flat critical severity bonus per Empower stack.
+  defp stacked_modifier(%{effect_id: 147_730, modifier: modifier, stacks: stacks})
+       when is_integer(stacks) and stacks > 1,
+       do: %{modifier | flat: modifier.flat * stacks}
+
+  defp stacked_modifier(%{modifier: modifier}), do: modifier
 
   defp budget_amount(scale, _level) when scale == 0, do: 0.0
 
