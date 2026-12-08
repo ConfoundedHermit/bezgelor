@@ -286,23 +286,26 @@ built with them stay on the server; they are never published or offered for down
 
 ## 4. Operate
 
-* **Update:** when upgrading an existing instance to the spell cast, shared cooldown and ability
-  charge fixes, refresh `Spell4Casting.json`, `Spell4Aura.json`, `spells.json` and
-  `Spell4CCConditions.json` from client build 16042. With the unpacked tables, this command
-  refreshes just those four files. For a fresh install, use the
+* **Update:** when upgrading an existing instance to the spell cast, shared cooldown, ability
+  charge and threat-control fixes, refresh `Spell4Casting.json`, `Spell4Aura.json`, `spells.json`,
+  `Spell4CCConditions.json` and `CCStateAdditionalData.json` from client build 16042. With the
+  unpacked tables, this command refreshes just those five files. For a fresh install, use the
   [full extraction guide](../../tools/extract/README.md) instead.
 
   ```bash
   python3 -I tools/tbl_extractor/extract_game_data.py "<unpacked>/DB" "<output dir>" \
-      --only Spell4Casting Spell4Aura Spell4.tbl Spell4CCConditions.tbl
+      --only Spell4Casting Spell4Aura Spell4.tbl Spell4CCConditions.tbl CCStateAdditionalData.tbl
   ```
 
-  Copy all four exports to the instance's `BEZGELOR_DATA_DIR` as described under
+  Copy all five exports to the instance's `BEZGELOR_DATA_DIR` as described under
   [Game data](#game-data), then deploy again (section 3), which restarts the server. The
   regenerated `spells.json` links spells such as Shatter Impairment to their rules in
-  `Spell4CCConditions.json`. Adding the rule table alone does not update an older spell
-  export. Older casting data keeps the previous vital checks. Older aura data leaves shared
-  cooldown timers off, and older spell data restores only one charge per interval.
+  `Spell4CCConditions.json`. Adding the rule table alone does not update an older spell export.
+  `CCStateAdditionalData.json` supplies Intimidate's threat match and the Taunt and Pacify damage
+  multipliers. Without it, eligible targets still receive the control states, but those threat
+  and damage adjustments do not apply. Older casting data keeps the previous vital checks.
+  Older aura data leaves shared cooldown timers off, and older spell data restores only one
+  charge per interval.
 
 * **Status:** `deploy/deploy.sh --host <server> --instance <i> status` lists the releases (current and previous
   marked, with tag and commit), the service state and the health report; `bezgelor-instance list` shows every
