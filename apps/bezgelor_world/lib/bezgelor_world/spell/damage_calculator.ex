@@ -44,7 +44,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   """
 
   alias BezgelorData.Store
-  alias BezgelorWorld.Spell.ThreatControl
+  alias BezgelorWorld.Spell.{Auras, ThreatControl}
 
   # SpellEffectType
   @transference 0x05
@@ -242,13 +242,19 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
       }
 
       d = if multi, do: Map.put(d, :multi_hit, multi), else: d
-      d = if opts[:defer_hit], do: d, else: apply_threat_control(d, attacker, victim, opts)
+      d = if opts[:defer_hit], do: d, else: apply_hit_modifiers(d, attacker, victim, opts)
       {:hit, if(opts[:defer_shield], do: d, else: apply_shield(victim, d))}
     end
   end
 
   @doc false
-  def apply_threat_control(d, attacker, victim, opts) do
+  def apply_hit_modifiers(d, attacker, victim, opts) do
+    d
+    |> apply_threat_control(attacker, victim, opts)
+    |> apply_personal_damage(attacker, victim, opts)
+  end
+
+  defp apply_threat_control(d, attacker, victim, opts) do
     case Keyword.get(opts, :threat_control, Map.get(attacker, :threat_control, [])) do
       [] ->
         d
@@ -256,11 +262,30 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
       auras ->
         at = Keyword.get_lazy(opts, :now, fn -> System.monotonic_time(:millisecond) end)
         factor = ThreatControl.damage_factor(auras, Map.get(victim, :guid), at)
-        if factor < 1.0, do: scale_control_damage(d, factor), else: d
+        if factor < 1.0, do: scale_hit_damage(d, factor), else: d
     end
   end
 
-  defp scale_control_damage(d, factor) do
+  defp apply_personal_damage(d, %{guid: guid}, %{personal_damage_modifiers: [_ | _] = marks}, opts) do
+    at = Keyword.get_lazy(opts, :now, fn -> System.monotonic_time(:millisecond) end)
+
+    # Analyze Weakness has three equivalent rows for one mark. Apply its
+    # bonus once, and only for the caster who owns the active mark.
+    factor =
+      Enum.find_value(marks, 1.0, fn
+        %{caster_guid: ^guid, personal_damage_factor: factor} = aura ->
+          if not Auras.expired?(aura, at), do: factor
+
+        _ ->
+          nil
+      end)
+
+    if factor == 1.0, do: d, else: scale_hit_damage(d, factor)
+  end
+
+  defp apply_personal_damage(d, _attacker, _victim, _opts), do: d
+
+  defp scale_hit_damage(d, factor) do
     d = %{
       d
       | adjusted_damage: round(d.adjusted_damage * factor),

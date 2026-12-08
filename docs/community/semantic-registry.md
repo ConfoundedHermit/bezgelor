@@ -12,7 +12,7 @@ Statuses: **established** (the client's code or several independent sources agre
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Quest objective types | 40 | 8 | 18 | 10 | 4 | 7774 of 10031 (77%) | 11 |
 | Prerequisites | 273 | 35 | 21 | 172 | 45 | 36737 of 49184 (75%) | 1 |
-| Spell effects | 151 | 15 | 38 | 18 | 80 | 121530 of 131218 (93%) | 16 |
+| Spell effects | 151 | 15 | 38 | 18 | 80 | 121557 of 131218 (93%) | 16 |
 | Public event objectives | 33 | 11 | 16 | 6 | 0 | 1248 of 3703 (34%) | 158 |
 | Creature default properties (max health) | 2 | 2 | 0 | 0 | 0 | 8616 of 8734 (99%) | 0 |
 
@@ -452,9 +452,9 @@ Registry: [`apps/bezgelor_data/priv/semantics/spell_effects.json`](../../apps/be
 
 Coverage (data rows our implementation handles generically, from the generalisation test):
 
-* all rows: **121530 of 131218** (93%);
-* rows of established or probable values: **110373 of 112307** (98%);
-* special cases: **15** registered; the lint finds 16 per-id code paths in the implementation (1 unlisted).
+* all rows: **121557 of 131218** (93%);
+* rows of established or probable values: **110400 of 112307** (98%);
+* special cases: **16** registered; the lint finds 16 per-id code paths in the implementation (1 unlisted).
 
 Handled means our code has a generic route that could complete the row; whether that route is right is what the status says (a hypothesis can be handled by a reading the evidence contradicts).
 
@@ -593,11 +593,11 @@ Handled means our code has a generic route that could complete the row; whether 
 | 146 | ActivateSpellCooldown | unknown | 1 | 0% |  |
 | 148 | SharedHealthPool | unknown | 13 | 0% |  |
 | 149 | Kill | unknown | 17 | 0% |  |
-| 151 | PersonalDmgHealMod | probable | 145 | 0% |  |
+| 151 | PersonalDmgHealMod | probable | 145 | 19% | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex`, `apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex` |
 
 Types in the client's SpellEffectType enum that no Spell4Effects row uses (17) are in the registry but not in this table.
 
-`EffectCoverage.outcome/1` (the classification telemetry and the portal use) calls 120714 of the 131218 rows handled or visual; the dispatch handles 121530. Where they differ the row's conditions stop it (self-targeted crowd control, damage to oneself, unmodelled ForcedMove kinds) or the classification is broader than the handler.
+`EffectCoverage.outcome/1` (the classification telemetry and the portal use) calls 120741 of the 131218 rows handled or visual; the dispatch handles 121557. Where they differ the row's conditions stop it (self-targeted crowd control, damage to oneself, unmodelled ForcedMove kinds) or the classification is broader than the handler.
 
 ### Per-type data columns: established or probable
 
@@ -689,7 +689,7 @@ Every type's used columns have an entry in the registry (with the data's statist
 | 118 | HealShields | 10 of 262 | 0 | 89656, 105816, 127174, 127175, 127176, 127177, 127178, 127179 |
 | 123 | UnlockPetFlair | 3 of 338 | 0 | 217918, 217919, 217920 |
 | 138 | DamageShields | 5 of 5 | 0 | 216605, 216612, 216620, 216649, 217698 |
-| 151 | PersonalDmgHealMod | 145 of 145 | 0 | 209687, 229586, 229593, 229625, 229626, 229627, 229639, 229640 |
+| 151 | PersonalDmgHealMod | 118 of 145 | 0 | 209687, 229586, 229593, 229625, 229626, 229627, 229639, 229640 |
 
 ### Special cases (per-id code paths)
 
@@ -711,6 +711,10 @@ Every type's used columns have an entry in the registry (with the data's statist
 | `apps/bezgelor_world/lib/bezgelor_world/spell/support_effects.ex:63` | id list attribute `@ravel_signal_left_out` | 44_214 | #746 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/support_effects.ex:67` | id list attribute `@pad_jumps` | 82_554, 82_606, 82_607, 82_711, 82_854, 88_619 | bez-wb7 |
 | `apps/bezgelor_world/lib/bezgelor_world/zone/mounts.ex:65` | id list attribute `@riding_spells` | 52539, 80530 | #238 |
+
+Registered outside the linted files:
+
+* `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex` (`231_591..231_617`), value 151: Build 16042 caster and target tooltips identify Analyze Weakness as the marking Stalker's damage bonus. Each rank has three rows with the same multiplier and duration, so a hit uses the bonus once. Other rows remain unhandled. (#237)
 
 ### Client differential
 

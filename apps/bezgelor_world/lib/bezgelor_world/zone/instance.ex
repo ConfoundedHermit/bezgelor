@@ -6663,7 +6663,8 @@ defmodule BezgelorWorld.Zone.Instance do
   end
 
   defp player_unit(entity, info, at \\ now()) do
-    own = info |> Map.get(:auras, %{}) |> Map.values()
+    own_auras = Map.get(info, :auras, %{})
+    own = Map.values(own_auras)
     held = MapSet.new(own, & &1.spell4_id)
     # The riding modifiers count once (as auras once their casts landed).
     auras =
@@ -6717,6 +6718,7 @@ defmodule BezgelorWorld.Zone.Instance do
     )
     |> Map.put(:cc_states, Auras.cc_states(Map.get(info, :auras, %{}), at))
     |> Map.put(:threat_control, ThreatControl.damage_auras(Map.get(info, :auras, %{})))
+    |> Map.put(:personal_damage_modifiers, Auras.personal_damage_modifiers(own_auras))
     |> Map.put(
       :threat_transfers,
       BezgelorWorld.Spell.Auras.threat_transfers(Map.get(info, :auras, %{}))

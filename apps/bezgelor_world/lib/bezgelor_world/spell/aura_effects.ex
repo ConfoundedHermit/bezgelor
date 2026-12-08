@@ -99,6 +99,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   @effect_threat_transfer 0x2F
   @effect_aggro_immune 0x4D
   @effect_delay_death 0x79
+  @effect_personal_damage_heal_modifier 0x97
   @effect_disguise 0x1F
   @effect_full_screen_effect 0x5F
   @effect_remove_stealth 0x54
@@ -164,6 +165,18 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   @spec handles?(map()) :: boolean()
   def handles?(%{effectType: @effect_modify_spell_cooldown} = effect),
     do: lasting?(effect) and not CooldownModifier.timed_shared_reset?(effect)
+
+  # Only Analyze Weakness is decoded here. Its three rows per rank together
+  # increase damage from the marking Stalker, as stated by the client tooltip.
+  def handles?(%{effectType: @effect_personal_damage_heal_modifier} = effect) do
+    case effect do
+      %{id: id, dataBits00: selector, dataBits01: 1} when id in 231_591..231_617 and selector in [6, 7, 8] ->
+        lasting?(effect)
+
+      _ ->
+        false
+    end
+  end
 
   def handles?(effect) do
     type = Map.get(effect, :effectType, 0)
@@ -364,6 +377,11 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     }
 
     lasting(effect, effect_id, t, index, spell4, caster, acc, %{proc: proc})
+  end
+
+  defp run(@effect_personal_damage_heal_modifier, effect, effect_id, t, i, spell4, caster, acc) do
+    factor = float(Map.get(effect, :dataBits02), 1.0)
+    lasting(effect, effect_id, t, i, spell4, caster, acc, %{personal_damage_factor: factor})
   end
 
   # ThreatTransfer (47) mode 0 (dataBits00): while it lasts, dataBits01 (a float) of the threat

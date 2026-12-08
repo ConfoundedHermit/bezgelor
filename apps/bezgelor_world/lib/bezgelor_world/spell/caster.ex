@@ -4885,9 +4885,9 @@ defmodule BezgelorWorld.Spell.Caster do
   def resolve_hit(victim, hit, opts \\ []) do
     %{roll: d, caster: caster, effect: effect, spell4: spell4, source: source} = hit
 
-    # Apply current crowd control before spending the shield that exists at
+    # Apply current hit modifiers before spending the shield that exists at
     # impact, then use the saved PvP factor as for an immediate hit.
-    d = DamageCalculator.apply_threat_control(d, caster, victim, opts)
+    d = DamageCalculator.apply_hit_modifiers(d, caster, victim, opts)
     d = victim |> DamageCalculator.apply_shield(d) |> pvp_scale(hit.pvp_factor)
 
     {_damage, dealt, actions} =

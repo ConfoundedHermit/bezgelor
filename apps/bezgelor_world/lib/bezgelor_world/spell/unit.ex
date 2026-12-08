@@ -271,6 +271,8 @@ defmodule BezgelorWorld.Spell.Unit do
       # Crowd-control states it is under (Vulnerability: DamageCalculator).
       cc_states: creature_state |> Map.get(:auras, %{}) |> BezgelorWorld.Spell.Auras.cc_states(),
       threat_control: ThreatControl.damage_auras(Map.get(creature_state, :auras, %{})),
+      personal_damage_modifiers:
+        Auras.personal_damage_modifiers(Map.get(creature_state, :auras, %{})),
       # SpellEffectTypes it is immune to (SpellEffectImmunity auras: Spell.Caster).
       effect_immunities:
         creature_state |> Map.get(:auras, %{}) |> BezgelorWorld.Spell.Auras.effect_immunities(),

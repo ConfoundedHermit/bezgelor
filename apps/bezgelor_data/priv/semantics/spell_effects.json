@@ -17686,7 +17686,7 @@
     },
     "151": {
       "name": "PersonalDmgHealMod",
-      "meaning": "A personal damage or heal multiplier against the target while it lasts: dataBits02 the multiplier (a float). Not implemented.",
+      "meaning": "A personal damage or heal multiplier while it lasts. Only Analyze Weakness is implemented: dataBits02 is the damage multiplier against the marked target for the Stalker who marked it.",
       "status": "probable",
       "hypotheses": [],
       "evidence": [
@@ -17710,14 +17710,31 @@
           "kind": "client-table",
           "source": "en-US ability tooltips (texts.json)",
           "note": "\"increasing all damage you deal to that target by $(eff=231591.data02pctAdd)\" (61 pctAdd, 31 pctSub references)"
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects rows 231591–231617 and Analyze Weakness target tooltips 768757–768765",
+          "note": "Every rank applies the same 1.2 multiplier for all three rows and specifies that the increase is to damage from the Stalker who marked the target. The rank determines duration."
         }
       ],
-      "consumers": [],
+      "consumers": [
+        "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex"
+      ],
       "tests": [
+        "apps/bezgelor_world/test/combat/analyze_weakness_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
-      "special_cases": [],
-      "next_experiment": "Implement as a damage multiplier on hits from the caster to the marked target; check what dataBits00 selects (damage vs heal).",
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+          "match": "231_591..231_617",
+          "ids": [231591, 231592, 231593, 231594, 231595, 231596, 231597, 231598, 231599, 231600, 231601, 231602, 231603, 231604, 231605, 231606, 231607, 231608, 231609, 231610, 231611, 231612, 231613, 231614, 231615, 231616, 231617],
+          "issue": "#237",
+          "reason": "Build 16042 caster and target tooltips identify Analyze Weakness as the marking Stalker's damage bonus. Each rank has three rows with the same multiplier and duration, so a hit uses the bonus once. Other rows remain unhandled."
+        }
+      ],
+      "next_experiment": "Verify how dataBits00 selects damage and healing and how dataBits01 changes the direction for other spells.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
