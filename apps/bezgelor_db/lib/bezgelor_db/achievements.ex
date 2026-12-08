@@ -35,6 +35,18 @@ defmodule BezgelorDb.Achievements do
   def get(character_id, achievement_id),
     do: Repo.get_by(Achievement, character_id: character_id, achievement_id: achievement_id)
 
+  @doc "Has the character completed any achievement in this group?"
+  @spec completed_any?(integer(), [integer()]) :: boolean()
+  def completed_any?(character_id, ids) do
+    Repo.exists?(
+      from(a in Achievement,
+        where:
+          a.character_id == ^character_id and a.achievement_id in ^ids and
+            not is_nil(a.date_completed)
+      )
+    )
+  end
+
   @doc """
   Save achievement rows (`row()` maps) in one statement: inserts new ones,
   updates the counters and completion of existing ones.

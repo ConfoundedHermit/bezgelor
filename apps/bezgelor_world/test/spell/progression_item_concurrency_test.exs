@@ -222,14 +222,8 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
     assert currency in CharacterCurrency.currency_fields()
     assert Vendor.buy_stack_count(@amp_power_upgrade) == 1
 
-    # Seed the actual client price directly so the normal rewards cap does
-    # not prevent this fixture from having enough to buy the item.
     balance = price + 1
-
-    id
-    |> Inventory.get_or_create_currency()
-    |> CharacterCurrency.changeset(%{currency => balance})
-    |> Repo.update!()
+    assert {:ok, %{^currency => ^balance}} = Inventory.modify_currency(id, currency, balance)
 
     {currency, balance}
   end

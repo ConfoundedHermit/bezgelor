@@ -84,6 +84,16 @@ defmodule BezgelorWorld.Progress.Tracker do
   end
 
   @impl true
+  def handle_info({:progress, {:item_use_completed, entry}}, state) do
+    # The point-item transaction already saved the hidden achievement and
+    # the item path sent its update. Only reconcile the tracker's live facts.
+    %{rows: rows} = Achievements.new([entry])
+    engine = state.engine
+    engine = update_in(engine.achievements.rows, &Map.merge(&1, rows))
+    cache(state.engine, engine)
+    {:noreply, %{state | engine: engine}}
+  end
+
   def handle_info({:progress, event}, state) do
     started = System.monotonic_time()
 

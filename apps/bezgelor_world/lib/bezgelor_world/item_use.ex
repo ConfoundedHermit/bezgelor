@@ -9,10 +9,11 @@ defmodule BezgelorWorld.ItemUse do
   `use` is `%{guid: item guid, character_id: id, zone: {world, instance}, entity_guid: guid}`.
   """
 
-  alias BezgelorDb.{Characters, Repo, WriteBehind}
+  alias BezgelorDb.{Achievements, Characters, Repo, WriteBehind}
   alias BezgelorDb.Inventory, as: DbInventory
   alias BezgelorProtocol.{Connection, PacketWriter}
-  alias BezgelorWorld.Inventory
+  alias BezgelorProtocol.Packets.World.ServerAchievementUpdate
+  alias BezgelorWorld.{Inventory, Progress}
   alias BezgelorWorld.Zone.Instance, as: ZoneInstance
 
   require Logger
@@ -34,17 +35,19 @@ defmodule BezgelorWorld.ItemUse do
       :ok
   end
 
-  @doc "Consume an item and save its effect in one database transaction, without publishing either."
+  @doc "Save the item use, its effect and any one-time completion together, without publishing."
   @spec consume_with(map(), (-> :ok | {:error, term()})) ::
-          {:ok, {[struct()], [{integer(), integer()}]}} | {:error, term()}
-  def consume_with(%{guid: guid, character_id: character_id}, save_effect) do
+          {:ok, {[struct()], [{integer(), integer()}], map() | nil}} | {:error, term()}
+  def consume_with(%{guid: guid, character_id: character_id} = use, save_effect) do
     with :ok <- WriteBehind.flush(character_id, [:inventory]) do
       Repo.transaction(fn ->
         with :ok <- Characters.lock_for_write(character_id),
+             :ok <- check_completion(character_id, use[:completion_gate]),
              {:ok, model} <- use_locked_item(character_id, guid),
              {:ok, packets} <- Inventory.commit(model, emit: false, flush_pending: false),
-             :ok <- save_effect.() do
-          {packets, Inventory.item_deltas(model)}
+             :ok <- save_effect.(),
+             {:ok, completion} <- save_completion(character_id, use[:completion_gate]) do
+          {packets, Inventory.item_deltas(model), completion}
         else
           {:error, reason} -> Repo.rollback(reason)
         end
@@ -57,9 +60,37 @@ defmodule BezgelorWorld.ItemUse do
   end
 
   @doc "Notify the player and quest system after a combined use has committed."
-  def publish(use, connection, {packets, deltas}) do
+  def publish(use, connection, {packets, deltas, completion}) do
     BezgelorWorld.EconomyEvents.items(use.character_id, deltas, :consume_charge)
+
+    packets =
+      if completion do
+        Progress.publish(use.character_id, {:item_use_completed, completion})
+        packets ++ [%ServerAchievementUpdate{achievements: [completion]}]
+      else
+        packets
+      end
+
     notify(use, connection, packets)
+  end
+
+  defp check_completion(_character_id, nil), do: :ok
+
+  defp check_completion(character_id, %{ids: ids}) do
+    if Achievements.completed_any?(character_id, ids), do: {:error, :already_completed}, else: :ok
+  end
+
+  defp save_completion(_character_id, nil), do: {:ok, nil}
+
+  defp save_completion(character_id, %{id: id}) do
+    entry = %{
+      achievement_id: id,
+      data0: 1,
+      data1: 0,
+      date_completed: DateTime.utc_now() |> DateTime.truncate(:second)
+    }
+
+    with :ok <- Achievements.save_all(character_id, [entry]), do: {:ok, entry}
   end
 
   defp use_item(character_id, guid) do

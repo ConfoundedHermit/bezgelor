@@ -34,6 +34,8 @@ defmodule BezgelorWorld.Handler.ItemUseHandler do
   """
   @behaviour BezgelorProtocol.Handler
 
+  alias BezgelorData.{AchievementTypes, Store}
+  alias BezgelorDb.Achievements
   alias BezgelorProtocol.PacketReader
   alias BezgelorProtocol.Packets.World.{ClientItemUse, ServerGenericError, ServerSpellCastResult}
   alias BezgelorWorld.Bank.Access
@@ -137,9 +139,13 @@ defmodule BezgelorWorld.Handler.ItemUseHandler do
     prerequisite = special.prerequisiteIdGeneric00
 
     result =
-      if unrecorded_use_gate?(prerequisite),
-        do: :prerequisite,
-        else: ZoneInstance.use_item(zone, session[:entity_guid], request, prerequisite, %{})
+      with {:ok, gate} <- completion_gate(prerequisite, item.item_id, special.spell4IdOnActivate),
+           false <- gate != nil and Achievements.completed_any?(session.character_id, gate.ids) do
+        request = put_in(request.item_use[:completion_gate], gate)
+        ZoneInstance.use_item(zone, session[:entity_guid], request, prerequisite, %{})
+      else
+        _ -> :prerequisite
+      end
 
     case result do
       # Used up when the cast executes (BezgelorWorld.ItemUse).
@@ -166,40 +172,71 @@ defmodule BezgelorWorld.Handler.ItemUseHandler do
     end
   end
 
-  # A once-per-character item the server cannot hold to once. The AMP Power Upgrade and Ability
-  # Tier Point Unlock items (28 ItemSpecial gates, sold by the renown and prestige vendors) are
-  # gated "achievement N == 0", where N (Achievement type 79, objectId the item) records the use.
-  # Read as the client reads it (Spell.Prerequisite, 0x14049f770) the gate passes until N is
-  # earned, but the server awards no type-79 achievement, so every copy would pass and each
-  # Ability Tier Point Unlock would add a point. Such an item stays refused, as it was before
-  # type 7 read `value`, until the server records the use: a gate with an "== 0" condition on an
-  # achievement whose type `BezgelorData.AchievementTypes` does not implement. (The two
-  # "!= 1" item gates, on type 80, read the same before and after and are left alone.)
-  defp unrecorded_use_gate?(id, depth \\ 0)
-  defp unrecorded_use_gate?(id, depth) when id in [0, nil] or depth > 4, do: false
+  # These point items use "achievement == 0" as a once-per-character gate.
+  # Some variants share a conjunctive gate, so record the achievement for the
+  # actual item but reject a prior completion anywhere in that group.
+  defp completion_gate(prerequisite, item_id, spell_id) do
+    case Enum.uniq(unrecorded_use_gates(prerequisite, 0, true)) do
+      [] ->
+        {:ok, nil}
 
-  defp unrecorded_use_gate?(id, depth) do
-    case BezgelorData.Store.get_prerequisite(id) do
+      gates ->
+        with true <- point_grant?(spell_id),
+             true <- Enum.all?(gates, &match?({%{achievementTypeId: 79, value: 1}, true}, &1)),
+             [id] <- for({%{id: id, objectId: ^item_id}, true} <- gates, do: id) do
+          {:ok, %{id: id, ids: Enum.map(gates, fn {row, _} -> row.id end)}}
+        else
+          # Keep refusing other gates whose completion we cannot record.
+          _ -> :prerequisite
+        end
+    end
+  end
+
+  # Only the single self-grants that the caster sends through the atomic item path.
+  defp point_grant?(spell_id) when spell_id in [67_476, 67_478] do
+    case {spell_id, Store.get_spell4_effects(spell_id)} do
+      {67_476, [%{effectType: 128, targetFlags: 1, dataBits00: 1}]} -> true
+      {67_478, [%{effectType: 78, targetFlags: 1, dataBits00: 1}]} -> true
+      _ -> false
+    end
+  end
+
+  defp point_grant?(_spell_id), do: false
+
+  defp unrecorded_use_gates(id, depth, _conjunctive?) when id in [0, nil] or depth > 4, do: []
+
+  defp unrecorded_use_gates(id, depth, conjunctive?) do
+    case Store.get_prerequisite(id) do
       {:ok, entry} ->
-        Enum.any?(0..2, fn i ->
+        conjunctive? = conjunctive? and Bitwise.band(Map.get(entry, :flags, 0), 1) == 0
+
+        Enum.flat_map(0..2, fn i ->
           case {Map.get(entry, :"prerequisiteTypeId#{i}", 0),
                 Map.get(entry, :"prerequisiteComparisonId#{i}", 0),
                 Map.get(entry, :"objectId#{i}", 0), Map.get(entry, :"value#{i}", 0)} do
-            {7, 1, achievement_id, 0} -> not awardable?(achievement_id)
-            {11, _comparison, other, _value} -> unrecorded_use_gate?(other, depth + 1)
-            _ -> false
+            {7, 1, achievement_id, 0} ->
+              unrecorded_achievement(achievement_id, conjunctive?)
+
+            {11, comparison, other, _value} ->
+              unrecorded_use_gates(other, depth + 1, conjunctive? and comparison == 1)
+
+            _ ->
+              []
           end
         end)
 
       :error ->
-        false
+        []
     end
   end
 
-  defp awardable?(achievement_id) do
-    case BezgelorData.Store.get_achievement(achievement_id) do
-      {:ok, %{achievementTypeId: type}} -> BezgelorData.AchievementTypes.implemented?(type)
-      _ -> false
+  defp unrecorded_achievement(achievement_id, conjunctive?) do
+    case Store.get_achievement(achievement_id) do
+      {:ok, %{achievementTypeId: type} = row} ->
+        if AchievementTypes.implemented?(type), do: [], else: [{row, conjunctive?}]
+
+      _ ->
+        [{nil, conjunctive?}]
     end
   end
 

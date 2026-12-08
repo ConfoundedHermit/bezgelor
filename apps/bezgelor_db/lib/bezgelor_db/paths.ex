@@ -44,6 +44,17 @@ defmodule BezgelorDb.Paths do
     end)
   end
 
+  @doc "The XP earned on a specific path, or zero if the character has no entry for it."
+  @spec total_xp(integer(), 0..3) :: non_neg_integer()
+  def total_xp(character_id, path) do
+    Repo.one(
+      from(p in CharacterPath,
+        where: p.character_id == ^character_id and p.path == ^path,
+        select: p.total_xp
+      )
+    ) || 0
+  end
+
   @doc "Save a path entry."
   @spec save_entry(integer(), entry()) :: :ok | {:error, term()}
   def save_entry(character_id, %{path: path} = entry) do
