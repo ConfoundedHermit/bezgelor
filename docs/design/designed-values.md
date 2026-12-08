@@ -11823,10 +11823,13 @@ the values are `Pvp.Rules.hold/0` (config `:pvp_hold` overrides each).
   Where: `Pvp.Rules.rewards/1`, `Pvp.Rewards`. Status: to tune.
 - **PvP Power (UnitProperty2 48) multiplies damage and healing between players
   of a running match and PvP Defense (49) divides damage: each 1000 rating is
-  +10% at level 50 (scaled by 50/level), capped at 50%; healing gets Power only.**
-  Basis: guess (the client has no formula; the public record says Power later
-  affected healing). Where: `Pvp.Rules.power_factor/3`, `Pvp.Combat`. Status:
-  to tune.
+  +10% at level 50 (scaled by 50/level), capped at 50% before signed percentage
+  offsets. Healing gets Power only.** Basis: the rating scale and the ratio
+  are server design choices. The build 16042 UI helpers add the offense offset
+  (166) to the rating-derived damage and healing terms and subtract the defense
+  offset (167) from the remaining-damage term. This establishes the sign and
+  units of the offsets, not the retail server's hit formula. Where:
+  `Pvp.Rules.power_factor/4`, `Pvp.Combat`. Status: to tune.
 - **The reward goes to whoever is in the match at the end; a deserter gets none.**
   Basis: designed. Where: `Matching.Pvp.announce/4`. Status: designed.
 

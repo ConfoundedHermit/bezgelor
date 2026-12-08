@@ -77,9 +77,9 @@ defmodule BezgelorWorld.Spell.Caster do
       spell's missile or the caster's animation (`BezgelorWorld.Spell.HitTiming`): perform
       `actions` (the damage or heal, its combat log, the threat) after the delay, when the
       missile reaches `target_guid` or the swing connects, and only if that unit is still there
-      and alive. `{:resolve_hit, guid, hit}` in `actions` settles damage against the current
-      absorb and health on arrival and reports the result. `blocked` is nil or, for a targeted
-      hit (`targeted_hit?/2`), what to perform when terrain covers the line at impact
+      and alive. `{:resolve_hit, guid, hit}` in `actions` settles damage against the target's
+      current defenses and health on arrival and reports the result. `blocked` is nil or, for
+      a targeted hit (`targeted_hit?/2`), what to perform when terrain covers the line at impact
       (`BezgelorWorld.Sight.clear?/3`): the player caster's Caster_Needs_LoS result
     * `{:spawn_field_unit, field}` / `{:despawn_field_unit, guid}` - a ground-targeted cast's
       invisible unit at its point (`BezgelorWorld.Spell.FieldUnit`): create it before the
@@ -4853,15 +4853,11 @@ defmodule BezgelorWorld.Spell.Caster do
          [{:to_all, :server_combat_log, log}, {:avoided, victim.guid, caster_unit.guid, source}]}
 
       {:hit, d} ->
-        # PvP Power and Defense between players of a battleground (Pvp.Combat).
-        pvp_factor = BezgelorWorld.Pvp.Combat.damage_factor(caster_unit, victim)
-
         if opts[:defer_hit] do
           # Go creates the target and effect for the missile, but must not queue
           # a floating number based on defenses that can change before impact.
           hit = %{
             roll: d,
-            pvp_factor: pvp_factor,
             caster: caster_unit,
             effect: effect,
             spell4: spell4,
@@ -4871,6 +4867,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
           {Map.put(info, :hit_result, d.combat_result), [{:resolve_hit, victim.guid, hit}]}
         else
+          pvp_factor = BezgelorWorld.Pvp.Combat.damage_factor(caster_unit, victim)
           d = pvp_scale(d, pvp_factor)
 
           {damage, _dealt, actions} =
@@ -4885,10 +4882,11 @@ defmodule BezgelorWorld.Spell.Caster do
   def resolve_hit(victim, hit, opts \\ []) do
     %{roll: d, caster: caster, effect: effect, spell4: spell4, source: source} = hit
 
-    # Apply current hit modifiers before spending the shield that exists at
-    # impact, then use the saved PvP factor as for an immediate hit.
+    # Keep the roll and caster's PvP Offense from launch. Read the target's
+    # PvP Defense at impact and scale the damage left after its current shield.
+    pvp_factor = BezgelorWorld.Pvp.Combat.damage_factor(caster, victim)
     d = DamageCalculator.apply_hit_modifiers(d, caster, victim, opts)
-    d = victim |> DamageCalculator.apply_shield(d) |> pvp_scale(hit.pvp_factor)
+    d = victim |> DamageCalculator.apply_shield(d) |> pvp_scale(pvp_factor)
 
     {_damage, dealt, actions} =
       hit_actions(victim, caster, effect, spell4, d, source, false, hit.announce_cast_id)

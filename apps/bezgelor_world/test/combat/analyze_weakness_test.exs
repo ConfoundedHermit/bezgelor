@@ -84,7 +84,6 @@ defmodule BezgelorWorld.Combat.AnalyzeWeaknessTest do
       effect: @damage,
       spell4: @spell,
       source: %{spell4_id: @spell.id, root_spell4_id: 0},
-      pvp_factor: 1.0,
       announce_cast_id: nil
     }
 

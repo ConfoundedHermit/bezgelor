@@ -9,8 +9,9 @@ defmodule BezgelorWorld.Spell.MissileTimingTest do
   use ExUnit.Case, async: true
 
   alias BezgelorCore.Telegraph
+  alias BezgelorData.Store
   alias BezgelorProtocol.ClientOracle
-  alias BezgelorWorld.Spell.{Caster, Missile, PlayerProperties}
+  alias BezgelorWorld.Spell.{Caster, Missile, PlayerProperties, PropertyModifiers}
   alias BezgelorWorld.Test.SpellPacketDecode, as: Decode
 
   @pos {100.0, 0.0, 100.0}
@@ -120,6 +121,52 @@ defmodule BezgelorWorld.Spell.MissileTimingTest do
   defp mind_burst_ms(distance), do: 99 + 500 + trunc(distance / 175 * 1000)
 
   describe "Mind Burst" do
+    for {change, exposed_at_launch?} <- [{:applied, false}, {:removed, true}] do
+      test "battleground damage uses the defender's Expose #{change} in flight" do
+        caster = player(3, %{6 => 3.0}) |> Map.merge(%{pvp_team: 0, pvp_active: true})
+        caster = %{caster | properties: Map.merge(caster.properties, %{48 => 0, 166 => 0.12})}
+        guid = caster.guid + 1
+
+        target =
+          player(1, %{})
+          |> Map.merge(%{
+            guid: guid,
+            position: ahead(10.0),
+            pvp_team: 1,
+            pvp_active: true,
+            absorb_pools: [],
+            health: 5_000,
+            max_health: 5_000,
+            properties: %{49 => 0, 167 => 0.0}
+          })
+
+        assert [expose] = Enum.filter(Store.get_spell4_effects(60_972), &(&1.id == 148_102))
+        modifier = PropertyModifiers.from_effect(expose)
+        assert %{property: 167, flat: offset} = modifier
+        assert_in_delta offset, -0.065, 1.0e-7
+
+        properties =
+          PropertyModifiers.apply(target.properties, [%{modifier: modifier}], target.level)
+
+        exposed = %{target | properties: properties}
+
+        {at_launch, at_impact} =
+          if unquote(exposed_at_launch?), do: {exposed, target}, else: {target, exposed}
+
+        {_at, actions} = go(%{spell4_base_id: @mind_burst, target_id: guid}, caster, [at_launch])
+        assert [{_, ^guid, landed}] = impacts(actions)
+
+        assert {:resolve_hit, ^guid, %{roll: %{adjusted_damage: roll}} = hit} =
+                 List.keyfind(landed, :resolve_hit, 0)
+
+        expected = round(roll * 1.12 / (1 + at_impact.properties[167]))
+        actions = Caster.resolve_hit(at_impact, hit)
+
+        assert [{:damage, ^guid, ^expected, _}] =
+                 for({:damage, _, _, _} = damage <- actions, do: damage)
+      end
+    end
+
     test "its damage lands when the missile arrives; ServerSpellGo goes out at the Go" do
       target = creature(1, ahead(10.0))
       unit = player(3, %{6 => 3.0})

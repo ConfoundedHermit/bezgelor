@@ -104,7 +104,6 @@ defmodule BezgelorWorld.Combat.GlanceProcsTest do
       effect: effect,
       spell4: %{id: @yeti_swing},
       source: %{spell4_id: @yeti_swing, root_spell4_id: 0},
-      pvp_factor: 1.0,
       announce_cast_id: nil
     }
 

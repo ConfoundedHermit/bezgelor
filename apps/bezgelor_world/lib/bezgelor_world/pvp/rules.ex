@@ -276,23 +276,32 @@ defmodule BezgelorWorld.Pvp.Rules do
   # -- PvP power and defense ------------------------------------------------------------------
 
   @doc """
-  The damage and healing factor of PvP Power (UnitProperty2 48 `PvPOffensiveRating`) and the
-  damage mitigation of PvP Defense (49), applied only between players in a match (designed:
-  the client has no formula for them). Each rating point is worth `1 / 10 000` of a
-  fraction at the level cap and scales with `50 / level`, capped at +/-50%:
+  The match's designed PvP Power and Defense factor. Each rating point is worth
+  `1 / 10 000` of a fraction at the level cap and scales with `50 / level`, capped at 50%:
 
-      factor = (1 + offense_pct) / (1 + defense_pct)
+      factor = (1 + offense_pct + offense_offset) / (1 + defense_pct + defense_offset)
 
-  where `pct = min(rating / 10_000 * 50 / level, 0.5)` (so 1000 rating at level 50 is +10%).
-  Healing uses the offense term only (the post-launch PvP Power change on the public record).
+  The build 16042 UI helpers at `0x140464600`, `0x140464750` and `0x140464930`
+  apply the signed offsets after the rating terms. That verifies the offsets,
+  not the rating scale or the ratio used by the server. Healing uses offense only.
   """
-  @spec power_factor(number(), number(), pos_integer()) :: float()
-  def power_factor(offense_rating, defense_rating, level) do
-    (1 + pct(offense_rating, level)) / (1 + pct(defense_rating, level))
+  @spec power_factor(number(), number(), pos_integer(), {number(), number()}) :: float()
+  def power_factor(
+        offense_rating,
+        defense_rating,
+        level,
+        {offense_offset, defense_offset} \\ {0.0, 0.0}
+      ) do
+    defense = 1 + pct(defense_rating, level)
+    adjusted_defense = defense + defense_offset
+    # If an invalid offset would make the divisor nonpositive, use rating alone.
+    divisor = if adjusted_defense > 0.0, do: adjusted_defense, else: defense
+    heal_factor(offense_rating, level, offense_offset) / divisor
   end
 
-  @spec heal_factor(number(), pos_integer()) :: float()
-  def heal_factor(offense_rating, level), do: 1 + pct(offense_rating, level)
+  @spec heal_factor(number(), pos_integer(), number()) :: float()
+  def heal_factor(offense_rating, level, offense_offset \\ 0.0),
+    do: max(1 + pct(offense_rating, level) + offense_offset, 0.0)
 
   defp pct(rating, level) when is_number(rating) and rating > 0, do: min(rating / 10_000 * 50 / max(level, 1), 0.5)
   defp pct(_, _), do: 0.0

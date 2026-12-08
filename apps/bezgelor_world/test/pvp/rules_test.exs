@@ -2,6 +2,7 @@ defmodule BezgelorWorld.Pvp.RulesTest do
   use ExUnit.Case, async: true
 
   alias BezgelorWorld.Pvp.{Combat, Rewards, Rules}
+  alias BezgelorWorld.Spell.Caster
 
   describe "teams" do
     test "Dominion is Red, Exile is Blue; the temporary factions are Matching Team 1 and 2" do
@@ -123,6 +124,16 @@ defmodule BezgelorWorld.Pvp.RulesTest do
       assert_in_delta Rules.power_factor(1000, 0, 25), 1.2, 1.0e-9
       assert_in_delta Rules.heal_factor(1000, 50), 1.1, 1.0e-9
     end
+
+    test "percentage offsets apply after the rating cap and can lower defense below zero" do
+      assert_in_delta Rules.power_factor(1_000_000, 0, 50, {0.01, 0.0}), 1.51, 1.0e-9
+      assert_in_delta Rules.power_factor(0, 0, 50, {0.0, -0.065}), 1 / 0.935, 1.0e-9
+    end
+
+    test "invalid offsets cannot create a negative heal or a nonpositive damage divisor" do
+      assert Rules.heal_factor(0, 50, -1.1) == 0.0
+      assert Rules.power_factor(1000, 0, 50, {0.0, -1.0}) == 1.1
+    end
   end
 
   describe "who may hurt whom" do
@@ -158,5 +169,68 @@ defmodule BezgelorWorld.Pvp.RulesTest do
       assert Combat.heal_factor(unit(0, true, %{48 => 1000}), unit(1, true)) == 1.0
       assert Combat.heal_factor(%{}, %{}) == 1.0
     end
+
+    test "fixed battleground damage reads separate signed Offense and Defense offsets" do
+      attacker = fighter(1, 0, %{48 => 1_000})
+      victim = fighter(2, 1, %{49 => 1_000})
+      offense = put_in(attacker.properties[166], 0.01)
+      defense = put_in(victim.properties[167], 0.01)
+      sunder = put_in(victim.properties[167], -0.065)
+      cleansed = update_in(sunder.properties, &Map.delete(&1, 167))
+
+      assert tick_amount(:damage, attacker, victim) == 1_000
+      assert tick_amount(:damage, offense, victim) == round(1_000 * 1.11 / 1.10)
+      assert tick_amount(:damage, attacker, defense) == round(1_000 * 1.10 / 1.11)
+      assert tick_amount(:damage, attacker, sunder) == round(1_000 * 1.10 / 1.035)
+      assert tick_amount(:damage, attacker, cleansed) == 1_000
+
+      assert tick_amount(:damage, %{offense | pvp_team: nil}, %{sunder | pvp_team: nil}) == 1_000
+    end
+
+    test "fixed battleground healing reads the caster's Offense offset only" do
+      caster = fighter(1, 0, %{48 => 1_000})
+      target = fighter(2, 0, %{167 => 0.01})
+      buffed = %{caster | properties: %{48 => 1_000, 166 => 0.01, 167 => 0.01}}
+      expired = update_in(buffed.properties, &Map.delete(&1, 166))
+
+      assert tick_amount(:heal, caster, target) == 1_100
+      assert tick_amount(:heal, buffed, target) == 1_110
+      assert tick_amount(:heal, expired, target) == 1_100
+      assert tick_amount(:heal, %{buffed | pvp_team: nil}, %{target | pvp_team: nil}) == 1_000
+    end
+  end
+
+  defp fighter(guid, team, properties) do
+    unit(team, true, properties)
+    |> Map.merge(%{guid: guid, entity_type: 20, alive?: true, health: 2_000, max_health: 4_000})
+  end
+
+  defp tick_amount(kind, caster, target) do
+    effect_type = if kind == :heal, do: 10, else: 8
+
+    effect = %{
+      effectType: effect_type,
+      damageType: 1,
+      dataBits00: 1_065_353_216,
+      dataBits01: 1_000
+    }
+
+    aura = %{
+      effect_unique_id: 1,
+      periodic: %{kind: kind, caster: caster, spell4: %{id: 1}, effect: effect}
+    }
+
+    random = fn
+      95, 103 -> 100
+      1, 10_000 -> 9_999
+    end
+
+    aura
+    |> Caster.periodic_tick(target, random: random)
+    |> Enum.find_value(fn
+      {:damage, _, amount, _} when kind == :damage -> amount
+      {:heal, _, amount} when kind == :heal -> amount
+      _ -> nil
+    end)
   end
 end

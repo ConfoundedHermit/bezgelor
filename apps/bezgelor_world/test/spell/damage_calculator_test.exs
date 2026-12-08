@@ -125,7 +125,15 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
   end
 
   test "a delayed roll spends only the impact shield and absorb before reporting damage" do
-    caster = Map.merge(@player, %{guid: 1, type: :player})
+    caster =
+      Map.merge(@player, %{
+        guid: 1,
+        type: :player,
+        pvp_team: 0,
+        pvp_active: true,
+        properties: %{48 => 120}
+      })
+
     target = Map.merge(@mob, %{guid: 2, type: :player, shield: 100, properties: %{175 => 1.0}})
     effect = %{@kick_damage | parameterValue02: 100.0}
 
@@ -146,14 +154,20 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
 
     # The launch shield is gone for the first hit. For the second, the live
     # shield takes 25% and PvP scaling affects the remainder, not its debit.
-    for {live_shield, share, pvp_factor, absorb, shield_used, dealt} <- [
-          {0, 1.0, 1.0, 200, 0, 100},
-          {200, 0.25, 1.2, 80, 75, 190}
+    for {live_shield, share, team, absorb, shield_used, dealt} <- [
+          {0, 1.0, nil, 200, 0, 100},
+          {200, 0.25, 1, 80, 75, 190}
         ] do
       target =
-        Map.merge(target, %{shield: live_shield, properties: %{175 => share}, absorb: absorb})
+        Map.merge(target, %{
+          shield: live_shield,
+          properties: %{175 => share},
+          absorb: absorb,
+          pvp_team: team,
+          pvp_active: true
+        })
 
-      actions = Caster.resolve_hit(target, Map.put(hit, :pvp_factor, pvp_factor))
+      actions = Caster.resolve_hit(target, hit)
 
       assert [{:to_all, :server_spell_effect_result_announce, packet}] =
                Enum.filter(
