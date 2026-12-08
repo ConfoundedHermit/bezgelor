@@ -390,6 +390,28 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       refute Enum.any?(actions, &match?({:to_caster, :server_spell_threshold_update, _}, &1))
     end
 
+    test "a re-press at the release deadline cannot call off the shot if the timer is late" do
+      unit = player(7, %{})
+      press = %{spell4_base_id: @charged_shot}
+      {c, _} = Caster.cast(Caster.new(), press, unit, 0)
+      {c, _} = Caster.release(c, @charged_shot, unit, 950)
+
+      assert {^c, []} = Caster.cast(c, press, unit, 1_150)
+      {c, _} = Caster.threshold_expired(c, 34718, unit, 1_150)
+      assert stage_casts(c, 34718) == [34720]
+      assert c.thresholds == %{}
+    end
+
+    test "a repeated key-up does not extend the release grace" do
+      unit = player(7, %{})
+      {c, _} = Caster.cast(Caster.new(), %{spell4_base_id: @charged_shot}, unit, 0)
+      {c, _} = Caster.release(c, @charged_shot, unit, 950)
+
+      assert {^c, []} = Caster.release(c, @charged_shot, unit, 1_000)
+      {c, _} = Caster.threshold_expired(c, 34718, unit, 1_150)
+      assert stage_casts(c, 34718) == [34720]
+    end
+
     test "the window's end fires the current stage" do
       unit = player(7, %{})
       {c, _} = Caster.cast(Caster.new(), %{spell4_base_id: @charged_shot}, unit, 0)
@@ -425,6 +447,62 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
       assert c.thresholds == %{}
       {_c, actions} = Caster.cast(c, press, unit, 2_300)
       assert {:to_caster, :server_spell_confirm_cast, _} = List.keyfind(actions, :to_caster, 0)
+    end
+
+    @vitality_burst 23_479
+    @rapid_fire_base 21_056
+
+    test "other ChargeRelease and RapidTap openers are also refused during a hold" do
+      unit = player(7, %{15 => 100.0})
+      {c, _} = Caster.cast(Caster.new(), %{spell4_base_id: @charged_shot}, unit, 0)
+
+      for {base, spell4, kind} <- [
+            {@vitality_burst, 39_132, :charge},
+            {@rapid_fire_base, 35_356, :tap}
+          ] do
+        press = %{spell4_base_id: base, client_cast_id: 6}
+        refusal = cast_result(6, spell4, Caster.cast_results().spell_already_casting)
+
+        assert {^c, [{:to_caster, :server_spell_cast_result, ^refusal}]} =
+                 Caster.cast(c, press, unit, 1_500)
+
+        {released, _} = Caster.release(c, @charged_shot, unit, 1_500)
+        {next, _} = Caster.cast(released, press, unit, 1_550)
+        assert %{kind: ^kind} = next.thresholds[spell4]
+      end
+    end
+
+    test "an already-open RapidTap cannot advance during another ability's hold" do
+      unit = player(7, %{})
+      press = %{spell4_base_id: @rapid_fire_base, client_cast_id: 6}
+      {c, _} = Caster.cast(Caster.new(), press, unit, 0)
+      assert %{kind: :tap, index: 0} = c.thresholds[35_356]
+      {c, _} = Caster.cast(c, %{spell4_base_id: @charged_shot}, unit, 1_500)
+      assert %{kind: :charge} = c.thresholds[34718]
+
+      refusal = cast_result(6, 35_356, Caster.cast_results().spell_already_casting)
+
+      assert {^c, [{:to_caster, :server_spell_cast_result, ^refusal}]} =
+               Caster.cast(c, press, unit, 3_000)
+    end
+
+    test "a charge already released still fires while a new charge is held" do
+      unit = player(7, %{15 => 100.0})
+      press = %{spell4_base_id: @charged_shot, client_cast_id: 5}
+      {c, _} = Caster.cast(Caster.new(), press, unit, 0)
+      {c, _} = Caster.threshold_expired(c, 34718, unit, 1_000)
+      {c, _} = Caster.release(c, @charged_shot, unit, 1_500)
+      {c, _} = Caster.cast(c, %{spell4_base_id: @vitality_burst}, unit, 1_550)
+      assert %{kind: :charge} = c.thresholds[39_132]
+
+      refusal = cast_result(5, 34718, Caster.cast_results().spell_already_casting)
+
+      assert {^c, [{:to_caster, :server_spell_cast_result, ^refusal}]} =
+               Caster.cast(c, press, unit, 1_650)
+
+      {next, _} = Caster.threshold_expired(c, 34718, unit, 1_700)
+      assert stage_casts(next, 34718) == [34722]
+      assert Map.keys(next.thresholds) == [39_132]
     end
 
     test "the zone's repeat of another held key while it charges is refused, quietly, and the charge goes on" do
