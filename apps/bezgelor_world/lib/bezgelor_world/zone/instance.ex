@@ -6158,11 +6158,17 @@ defmodule BezgelorWorld.Zone.Instance do
 
         {info, actions} = Mobility.request(info, ctx, request)
         state = put_in(state.player_info[guid], info)
+        dash_input? = match?({kind, _} when kind in [:dash, :knockdown_break], request)
 
         {state, started?} =
           Enum.reduce(actions, {state, false}, fn
             {:cast, spell4_id}, {state, started?} ->
-              request = %{spell4_id: spell4_id, user_initiated: false}
+              # Check the dash's table conditions without treating it as an ability press.
+              request = %{
+                spell4_id: spell4_id,
+                user_initiated: false,
+                check_caster_state: dash_input?
+              }
 
               {state, cast_actions} =
                 update_caster_actions(state, guid, fn caster, unit, info ->
@@ -6184,7 +6190,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
         # A dash or knockdown dive the zone accepted (its cast started; a refused one
         # starts nothing) is allowed its distance by the connection's movement check.
-        with {kind, _} when kind in [:dash, :knockdown_break] <- request,
+        with true <- dash_input?,
              true <- started?,
              %{connection: connection} when is_pid(connection) <- state.player_info[guid] do
           send(connection, {:dash_granted})

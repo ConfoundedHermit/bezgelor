@@ -96,6 +96,15 @@ class SharedCooldowns(unittest.TestCase):
 
 
 class SpellCasting(unittest.TestCase):
+    def test_stationary_flag_alone_keeps_a_casting_row(self):
+        transform = extract_game_data.TABLE_CONFIG["Spell4Casting"]["transform"]
+        self.assertEqual(transform([
+            {"ID": 1, "propertyFlags": 0x10000200},
+            {"ID": 2, "propertyFlags": 0x10000000},
+        ]), [
+            {"ID": 1, "propertyFlags": 0x10000200},
+        ])
+
     def test_cast_prerequisites_keep_rows_without_costs_or_flags(self):
         transform = extract_game_data.TABLE_CONFIG["Spell4Casting"]["transform"]
         self.assertEqual(transform([

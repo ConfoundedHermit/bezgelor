@@ -47,6 +47,7 @@ defmodule BezgelorWorld.Zone.Mobility do
   require Logger
 
   alias BezgelorData.Store
+  alias BezgelorWorld.Spell.Auras
 
   @walk 0
   @run 1
@@ -177,7 +178,7 @@ defmodule BezgelorWorld.Zone.Mobility do
   @latency_allowance_ms 200
 
   defp decide(state, info, ctx, {:knockdown_break, direction}) do
-    knocked = knockdowns(info)
+    knocked = knockdowns(info, ctx[:now])
 
     cond do
       ctx[:dead?] ->
@@ -322,8 +323,11 @@ defmodule BezgelorWorld.Zone.Mobility do
   defp mode_name(@run), do: "Run"
   defp mode_name(@sprint), do: "Sprint"
 
-  defp knockdowns(info),
-    do: info |> Map.get(:auras, %{}) |> Map.values() |> Enum.filter(&(Map.get(&1, :cc_state) == @knockdown))
+  defp knockdowns(info, now) do
+    for {_id, %{cc_state: @knockdown} = aura} <- Map.get(info, :auras, %{}),
+        is_nil(now) or not Auras.expired?(aura, now),
+        do: aura
+  end
 
   # The newest knockdown's lockout.
   defp locked_out?(_knocked, nil), do: false

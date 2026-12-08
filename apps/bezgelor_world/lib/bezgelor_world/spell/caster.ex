@@ -365,6 +365,7 @@ defmodule BezgelorWorld.Spell.Caster do
           optional(:confirm_cast) => boolean(),
           optional(:spell4_id) => non_neg_integer(),
           optional(:default_attack) => non_neg_integer() | nil,
+          optional(:check_caster_state) => boolean(),
           optional(:refuse_on_global_cooldown) => boolean(),
           optional(:ground_position) => {number(), number(), number()},
           optional(:origin_unit) => %{
@@ -2545,7 +2546,8 @@ defmodule BezgelorWorld.Spell.Caster do
       is_nil(Map.get(request, :item_use)) and not activation?(request)
   end
 
-  # The caster's state, for casts a player starts or a unit's activation:
+  # The caster's state, for casts a player starts (including dash requests)
+  # or a unit's activation:
   # first the states it must or must not be in (Spell4Conditions: a bit of
   # conditionMask is checked, the same bit of conditionValue says whether the
   # state must hold), then the crowd-control states that block the spell
@@ -2554,7 +2556,8 @@ defmodule BezgelorWorld.Spell.Caster do
   # are not checked. Falling, moving, vehicle, taxi, swimming, jumping and
   # sprinting are left to the client.
   defp check_caster_state(spell4, request, unit) do
-    if user_initiated?(request) or activation?(request) do
+    if user_initiated?(request) or activation?(request) or
+         Map.get(request, :check_caster_state, false) do
       with :ok <- check_conditions(Map.get(spell4, :caster_conditions_id, 0), unit) do
         check_cc_conditions(Map.get(spell4, :caster_cc_conditions_id, 0), unit)
       end
