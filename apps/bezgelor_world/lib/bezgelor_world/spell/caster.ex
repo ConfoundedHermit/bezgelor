@@ -4512,9 +4512,11 @@ defmodule BezgelorWorld.Spell.Caster do
     do: Enum.any?(effects, &match?(%{entry: %{effectType: @effect_damage}, damage: %{}}, &1))
 
   # Ruin's bonus proxy runs between the normal and stealth DoT rows. Either DoT needs a
-  # damageable target that is not immune, even if the target still appears in the telegraph.
-  defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster),
-    do: can_damage?(target, caster) and not immune?(target, @effect_damage, caster)
+  # damageable target that is not immune or shielded by script, even if still in the telegraph.
+  defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster) do
+    can_damage?(target, caster) and not Map.get(target, :invulnerable?, false) and
+      not immune?(target, @effect_damage, caster)
+  end
 
   defp proxy_target_eligible?(_effect, _target, _caster), do: true
 

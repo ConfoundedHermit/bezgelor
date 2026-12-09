@@ -12967,9 +12967,14 @@
         "BezgelorWorld.Spell.SupportEffects"
       ],
       "tests": [
+        "apps/bezgelor_world/test/spell/assassinate_charge_refill_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
-      "special_cases": [],
+      "special_cases": [
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex", "match": "in [49_067, 49_076, 76_937, 76_946]",
+         "ids": [49067, 49076, 76937, 76946], "issue": "#708",
+         "reason": "Tooltip 506153 grants a full refill on a killing blow. Only the normal and surged damage children of Tier 8 Assassinate can earn the existing three-charge refill (Spell4 54652)."}
+      ],
       "next_experiment": "No tooltip names its columns: find the client code that reads the type, or a retail capture of one of its 9 spells.",
       "columns": {
         "dataBits00": {

@@ -117,7 +117,12 @@ defmodule BezgelorWorld.Spell.Procs do
 
   # Triggers fired for the named proc spells only (`Spell.EsperProcs`): the other rows naming them
   # stay as they were.
-  @only_spells %{@spell_landed => [51_963, 56_992], @spell_cast => [41_594], @crit_landed => [41_579, 61_006], @resource_gained => [57_786]}
+  @only_spells %{
+    @spell_landed => [51_963, 56_992],
+    @spell_cast => [41_594],
+    @crit_landed => [41_579, 61_006],
+    @resource_gained => [57_786]
+  }
 
   @targets_other [4, 12]
 
@@ -130,8 +135,7 @@ defmodule BezgelorWorld.Spell.Procs do
   }
 
   # Only the verified On Start rows listen. Other sources use their generic Glance rows.
-  # Engineer On Start also has a
-  # separate Feedback Tier 4 spell modifier on 249, which is not a readiness listener.
+  # Engineer On Start also has a separate Feedback Tier 4 modifier on 249.
   @glance_start_spells [46_707, 58_450]
   @glance_readiness_rows [119_202, 178_862]
 
