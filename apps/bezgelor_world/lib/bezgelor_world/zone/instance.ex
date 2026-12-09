@@ -1999,6 +1999,10 @@ defmodule BezgelorWorld.Zone.Instance do
                 [Access.key(:player_info), guid],
                 &if(&1, do: Arrival.moved(&1, position), else: &1)
               )
+              |> update_player_info(guid, fn
+                %{character: %{class: 7}} = info -> Map.put(info, :runic_moved_at, now())
+                info -> info
+              end)
               |> update_caster(guid, fn caster ->
                 motion = {System.monotonic_time(:millisecond), entity.position, position}
                 Caster.moved(caster, guid, motion)
@@ -6853,6 +6857,10 @@ defmodule BezgelorWorld.Zone.Instance do
     |> Map.put(:threat_control, ThreatControl.damage_auras(Map.get(info, :auras, %{})))
     |> Map.put(:personal_damage_modifiers, Auras.personal_damage_modifiers(own_auras))
     |> Map.put(:forced_actions, BezgelorWorld.Spell.ForcedAction.auras(own_auras))
+    |> Map.put(
+      :runic_stationary?,
+      BezgelorWorld.Spell.RunicHealing.stationary?(info[:runic_moved_at], at)
+    )
     |> Map.put(
       :threat_transfers,
       BezgelorWorld.Spell.Auras.threat_transfers(Map.get(info, :auras, %{}))

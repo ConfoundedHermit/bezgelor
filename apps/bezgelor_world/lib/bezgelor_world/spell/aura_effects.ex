@@ -182,9 +182,14 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   def handles?(%{effectType: @effect_modify_spell, id: 188_986, dataBits00: 23_531} = effect),
     do: lasting?(effect)
 
+  # Barrier's five-second Crisis Wave bonus, verified by build 16042 tooltip 640563.
+  def handles?(%{effectType: @effect_modify_spell, id: 228_563, dataBits01: 747} = effect),
+    do: lasting?(effect)
+
   # The verified class rows apply a timed shield disable, not a shield drain.
   def handles?(%{effectType: @effect_shield_overload, id: id, durationTime: duration})
-      when (id in [147_229, 176_991, 179_393] or id in 193_409..193_413) and is_integer(duration),
+      when (id in [147_229, 176_991, 179_393] or id in 193_409..193_413 or id in 210_212..210_216) and
+             is_integer(duration),
       do: duration > 0 and duration < @endless_duration
 
   def handles?(%{effectType: @effect_forced_action} = effect),

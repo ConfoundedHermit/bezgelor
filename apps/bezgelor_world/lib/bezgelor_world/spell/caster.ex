@@ -509,6 +509,7 @@ defmodule BezgelorWorld.Spell.Caster do
          {:ok, spell4} <- mechanic_alternate(pressed, unit, request),
          :ok <- check_held_charge(caster, spell4, request, now),
          {:ok, spell4, cast_request, threshold} <- threshold_step(caster, spell4, request, now),
+         spell4 = apply_barrier_bonus(spell4, cast_request, unit),
          :ok <- check_threshold_costs(threshold, unit),
          :ok <- check_not_casting(caster, spell4, cast_request, threshold, now),
          :ok <- check_cast(caster, spell4, cast_request, unit, now, world) do
@@ -1742,6 +1743,13 @@ defmodule BezgelorWorld.Spell.Caster do
         designed =
           if last?, do: Enum.map(DesignedLinks.on_finish(spell4), &%{spell4_id: &1}), else: []
 
+        # Barrier's proc row 228564 calls this self-removal spell on the next Crisis Wave.
+        # Dispatch it for the successful modified cast only, not for a refused press.
+        designed =
+          if last? and Map.get(spell4, :barrier_bonus, false),
+            do: [%{spell4_id: 87_439} | designed],
+            else: designed
+
         # ... and Pounce with no foe in reach (DesignedLinks.unaimed/2, behind a switch).
         designed = designed ++ Enum.map(DesignedLinks.unaimed(spell4, proxies), &%{spell4_id: &1})
 
@@ -2174,7 +2182,10 @@ defmodule BezgelorWorld.Spell.Caster do
   # (Bolt Caster's three bolts, 25 Volatility a cast). Returns the vital changes
   # and the EMM extra spent (nil without an EMM cost).
   defp pay(cast, step, unit) do
-    costs = Map.get(cast, :costs, [])
+    costs =
+      if BezgelorWorld.Spell.RunicHealing.tier_eight?(cast.spell4),
+        do: cast_costs(cast.spell4, unit),
+        else: Map.get(cast, :costs, [])
 
     cond do
       costs == [] ->
@@ -2535,7 +2546,7 @@ defmodule BezgelorWorld.Spell.Caster do
          false <- on_spell_cooldown?(caster, spell4, request, now),
          true <- Charges.available?(caster.charges, spell4) || :no_charges,
          :ok <- check_cast_vitals(requirements, casting, vital_override?, request, unit, world),
-         :ok <- Vital.check_costs(unit, Vital.costs(spell4, unit)),
+         :ok <- Vital.check_costs(unit, cast_costs(spell4, unit)),
          :ok <- check_cast_prerequisites(spell4, casting, vital_override?, request, unit, world) do
       check_global_cooldown(caster, spell4, request, now)
     else
@@ -2546,6 +2557,24 @@ defmodule BezgelorWorld.Spell.Caster do
       {:error, vital} -> {:error, Vital.cast_result(vital, Map.get(unit, :class)), spell4.id}
     end
   end
+
+  # Build 16042 tooltip 640563 and modification rows 526/527: the next
+  # Crisis Wave within Barrier's five-second window is instant and costs
+  # no Actuators. Focus still applies, including normal Focus modifiers.
+  defp apply_barrier_bonus(%{base_spell_id: 25_579} = spell4, request, %{guid: guid} = unit) do
+    stacks = Map.get(unit, :aura_caster_stacks, %{})
+
+    if ability_cooldown?(request) and Map.get(stacks, {87_437, guid}, 0) > 0,
+      do: Map.merge(spell4, %{cast_time: 0, barrier_bonus: true}),
+      else: spell4
+  end
+
+  defp apply_barrier_bonus(spell4, _request, _unit), do: spell4
+
+  defp cast_costs(%{barrier_bonus: true} = spell4, unit),
+    do: Enum.reject(Vital.costs(spell4, unit), &(&1.vital == 18))
+
+  defp cast_costs(spell4, unit), do: Vital.costs(spell4, unit)
 
   # Keep the source Spell4 for exact-rank effects and packets, but a player
   # cannot bypass its personal cooldown by switching to another rank.
@@ -2974,7 +3003,7 @@ defmodule BezgelorWorld.Spell.Caster do
       kind: schedule.kind,
       steps: schedule.steps,
       step: 0,
-      costs: Vital.costs(spell4, unit),
+      costs: cast_costs(spell4, unit),
       telegraphs: if(start_telegraphs == [], do: nil, else: start_telegraphs),
       # ClientSideInteraction casts (castMethod 5): waiting for the client's answer
       # until `csi_deadline` (the client's start answer moves it).

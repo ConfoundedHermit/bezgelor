@@ -12,7 +12,7 @@ Statuses: **established** (the client's code or several independent sources agre
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Quest objective types | 40 | 8 | 18 | 10 | 4 | 7769 of 10031 (77%) | 11 |
 | Prerequisites | 273 | 35 | 21 | 172 | 45 | 36738 of 49184 (75%) | 2 |
-| Spell effects | 151 | 15 | 42 | 17 | 77 | 121599 of 131218 (93%) | 37 |
+| Spell effects | 151 | 15 | 42 | 17 | 77 | 121605 of 131218 (93%) | 39 |
 | Public event objectives | 33 | 11 | 16 | 6 | 0 | 1248 of 3703 (34%) | 158 |
 | Creature default properties (max health) | 2 | 2 | 0 | 0 | 0 | 8616 of 8734 (99%) | 0 |
 
@@ -453,9 +453,9 @@ Registry: [`apps/bezgelor_data/priv/semantics/spell_effects.json`](../../apps/be
 
 Coverage (data rows our implementation handles generically, from the generalisation test):
 
-* all rows: **121599 of 131218** (93%);
-* rows of established or probable values: **110433 of 112718** (98%);
-* special cases: **42** registered; the lint finds 37 per-id code paths in the implementation (0 unlisted).
+* all rows: **121605 of 131218** (93%);
+* rows of established or probable values: **110439 of 112718** (98%);
+* special cases: **44** registered; the lint finds 39 per-id code paths in the implementation (0 unlisted).
 
 Handled means our code has a generic route that could complete the row; whether that route is right is what the status says (a hypothesis can be handled by a reading the evidence contradicts).
 
@@ -513,14 +513,14 @@ Handled means our code has a generic route that could complete the row; whether 
 | 51 | SpellForceRemoveChanneled | unknown | 175 | 100% |  |
 | 52 | ModifyInterruptArmor | probable | 38 | 87% | `BezgelorWorld.Spell.AuraEffects`, `BezgelorWorld.Spell.InterruptArmor` |
 | 53 | SpellDispel | hypothesis | 168 | 100% | `BezgelorWorld.Spell.AuraEffects` |
-| 55 | ModifySpell | probable | 255 | 0% | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex`, `apps/bezgelor_world/lib/bezgelor_world/spell/vital.ex` |
+| 55 | ModifySpell | probable | 255 | 1% | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex`, `apps/bezgelor_world/lib/bezgelor_world/spell/vital.ex` +1 |
 | 56 | ModifySpellEffect | unknown | 82 | 0% |  |
 | 57 | AddSpell | unknown | 4 | 100% |  |
 | 58 | AddSpellEffect | unknown | 25 | 0% |  |
 | 59 | SuppressSpellEffect | unknown | 16 | 0% |  |
 | 60 | ModifyCreatureFlags | unknown | 75 | 0% |  |
 | 62 | VacuumLoot | unknown | 5 | 0% |  |
-| 64 | ShieldOverload | probable | 55 | 15% | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex`, `apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex` +1 |
+| 64 | ShieldOverload | probable | 55 | 24% | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex`, `apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex` +1 |
 | 65 | Teleport | established | 389 | 100% | `BezgelorWorld.Spell.Caster` |
 | 66 | TitleGrant | established | 51 | 100% | `BezgelorWorld.Spell.Caster.run_effect/6` |
 | 67 | TitleRevoke | unknown | 1 | 0% |  |
@@ -598,7 +598,7 @@ Handled means our code has a generic route that could complete the row; whether 
 
 Types in the client's SpellEffectType enum that no Spell4Effects row uses (17) are in the registry but not in this table.
 
-`EffectCoverage.outcome/1` (the classification telemetry and the portal use) calls 120833 of the 131218 rows handled or visual; the dispatch handles 121599. Where they differ the row's conditions stop it (self-targeted crowd control, damage to oneself, unmodelled ForcedMove kinds) or the classification is broader than the handler.
+`EffectCoverage.outcome/1` (the classification telemetry and the portal use) calls 120839 of the 131218 rows handled or visual; the dispatch handles 121605. Where they differ the row's conditions stop it (self-targeted crowd control, damage to oneself, unmodelled ForcedMove kinds) or the classification is broader than the handler.
 
 ### Per-type data columns: established or probable
 
@@ -682,8 +682,8 @@ Every type's used columns have an entry in the registry (with the data's statist
 | 37 | ReputationModify | 1 of 70 | 0 | 188539 |
 | 47 | ThreatTransfer | 15 of 32 | 0 | 67420, 67425, 67853, 70783, 85699, 86139, 89971, 91470 |
 | 52 | ModifyInterruptArmor | 5 of 38 | 0 | 125840, 127966, 127967, 127968, 127969 |
-| 55 | ModifySpell | 254 of 255 | 0 | 5397, 5399, 5401, 5403, 14613, 14848, 14852, 14853 |
-| 64 | ShieldOverload | 47 of 55 | 0 | 46588, 48633, 56446, 72530, 73241, 82956, 96174, 100141 |
+| 55 | ModifySpell | 253 of 255 | 0 | 5397, 5399, 5401, 5403, 14613, 14848, 14852, 14853 |
+| 64 | ShieldOverload | 42 of 55 | 0 | 46588, 48633, 56446, 72530, 73241, 82956, 96174, 100141 |
 | 65 | Teleport | 1 of 389 | 0 | 15653 |
 | 73 | ModifySpellCooldown | 34 of 522 | 0 | 125955, 125969, 179929, 179932, 192334, 207203, 207204, 207205 |
 | 79 | SpellEffectImmunity | 5 of 229 | 0 | 109176, 109178, 109179, 109181, 109183 |
@@ -701,16 +701,18 @@ Every type's used columns have an entry in the registry (with the data's statist
 | where | kind | ids | issue |
 |---|---|---|---|
 | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:182` | function head with a literal id `def handles?(%{effectType: @effect_modify_spell, id: 188_986, dataBits00: 23_531} = effect)` | 188_986, 23_531 | #237 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:187` | membership in literal ids `in [147_229, 176_991, 179_393]` | 147_229, 176_991, 179_393 | #237 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:703` | function head with a literal id `def force_remove_prerequisite(%{id: 217_947, dataBits04: 1})` | 217_947 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:745` | function head with a literal id `defp caster_persistence_holds?(%{id: 217_944, prerequisiteIdCasterPersistence: id}, caster)` | 217_944 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:186` | function head with a literal id `def handles?(%{effectType: @effect_modify_spell, id: 228_563, dataBits01: 747} = effect)` | 228_563, 747 | #237 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:191` | membership in literal ids `in [147_229, 176_991, 179_393]` | 147_229, 176_991, 179_393 | #237 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:708` | function head with a literal id `def force_remove_prerequisite(%{id: 217_947, dataBits04: 1})` | 217_947 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:750` | function head with a literal id `defp caster_persistence_holds?(%{id: 217_944, prerequisiteIdCasterPersistence: id}, caster)` | 217_944 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:195` | id list attribute `@round_caster_spells` | 40_599 | #837 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:3169` | id list attribute `@fields_at_caster` | 35_526 | #238 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4562` | id list attribute `@landed_stack_proxy_rows` | 209_929, 209_930, 209_931, 209_932, 209_933 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4576` | function head with a literal id `defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster)` | 229_867 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4810` | function head with a literal id `defp vital_modifier_stacks(%{id: 210_352}, %{guid: guid} = caster)` | 210_352 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5450` | function head with a literal id `defp periodic_proxy_enabled?(%{effect_id: 210_304, spell4_id: blade}, holder)` | 210_304 | #550 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5455` | id list attribute `@conditional_stack_proxy_rows` | 137_160, 210_337 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:2564` | function head with a literal id `defp apply_barrier_bonus(%{base_spell_id: 25_579} = spell4, request, %{guid: guid} = unit)` | 25_579 | #237 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:3198` | id list attribute `@fields_at_caster` | 35_526 | #238 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4591` | id list attribute `@landed_stack_proxy_rows` | 209_929, 209_930, 209_931, 209_932, 209_933 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4605` | function head with a literal id `defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster)` | 229_867 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4839` | function head with a literal id `defp vital_modifier_stacks(%{id: 210_352}, %{guid: guid} = caster)` | 210_352 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5479` | function head with a literal id `defp periodic_proxy_enabled?(%{effect_id: 210_304, spell4_id: blade}, holder)` | 210_304 | #550 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5484` | id list attribute `@conditional_stack_proxy_rows` | 137_160, 210_337 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex:152` | id list attribute `@melee_proxy_roots` | 15_997, 37_482 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex:155` | id list attribute `@armor_pierce_bases` | 20_727, 20_728, 20_729, 21_650, 21_651, 21_652, 21_653, 21_677 ... | #237 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex:190` | id list attribute `@full_armor_pierce_effects` | 228_151 | #237 |

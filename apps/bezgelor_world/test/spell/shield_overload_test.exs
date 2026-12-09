@@ -43,6 +43,23 @@ defmodule BezgelorWorld.Spell.ShieldOverloadTest do
     assert_overload(row, 4)
   end
 
+  test "Ripsaw overloads eligible area targets from displayed Tier 4 through Tier 8" do
+    {:ok, base} = Store.get_spell4_for_tier(47_091, 1)
+    {:ok, prior} = Store.get_spell4_for_tier(47_091, 4)
+    assert overload_rows(base.id) == []
+    assert overload_rows(prior.id) == []
+
+    for tier <- 5..9 do
+      {:ok, %{id: spell4_id}} = Store.get_spell4_for_tier(47_091, tier)
+      effect_id = 210_212 + tier - 5
+
+      assert [%{id: ^effect_id, spellId: ^spell4_id, durationTime: 3_000} = row] =
+               overload_rows(spell4_id)
+
+      assert_overload(row, 4)
+    end
+  end
+
   test "a disabled ordinary shield absorbs nothing even with capacity available" do
     victim = %{shield: 80, max_shield: 100, properties: %{175 => 0.5}}
     hit = %{adjusted_damage: 60, shield_absorb_amount: 0, absorbed_amount: 0}
@@ -89,16 +106,27 @@ defmodule BezgelorWorld.Spell.ShieldOverloadZoneTest do
 
   alias BezgelorWorld.Zone.{Instance, PlayerResources}
 
-  @medic_id 77_643
+  @caster_id 77_643
   @target_id 77_644
   @position {1000.0, 10.0, 1000.0}
   @dematerialize 63_522
-  @overload_effect 179_393
+  @dematerialize_overload 179_393
+  @ripsaw_t3 70_021
+  @ripsaw_t4 70_022
+  @ripsaw_overload 210_212
   @pistol_shot 435
 
   test "Dematerialize temporarily bypasses ordinary shields, then they absorb again" do
+    assert_shield_bypass(4, @dematerialize, @dematerialize_overload, nil)
+  end
+
+  test "Ripsaw's Tier 4 upgrade bypasses shields until the overload expires" do
+    assert_shield_bypass(1, @ripsaw_t4, @ripsaw_overload, @ripsaw_t3)
+  end
+
+  defp assert_shield_bypass(class, spell, effect_id, prior_spell) do
     {{world, instance} = zone, _world} = start_zone()
-    medic = enter_player(zone, @medic_id, class: 4, level: 50, position: @position)
+    caster = enter_player(zone, @caster_id, class: class, level: 50, position: @position)
 
     victim =
       enter_player(zone, @target_id,
@@ -115,8 +143,8 @@ defmodule BezgelorWorld.Spell.ShieldOverloadZoneTest do
          match_id: world,
          map_id: 27,
          world_id: world,
-         teams: %{@medic_id => 0, @target_id => 1},
-         names: %{@medic_id => "Medic", @target_id => "Target"},
+         teams: %{@caster_id => 0, @target_id => 1},
+         names: %{@caster_id => "Caster", @target_id => "Target"},
          prep_ms: 1_000,
          match_ms: 60_000,
          wave_ms: 60_000
@@ -129,7 +157,7 @@ defmodule BezgelorWorld.Spell.ShieldOverloadZoneTest do
 
     :sys.replace_state(via, fn state ->
       state =
-        update_in(state.player_info[medic].properties, &Map.merge(&1, %{29 => 0.0, 154 => 0.0}))
+        update_in(state.player_info[caster].properties, &Map.merge(&1, %{29 => 0.0, 154 => 0.0}))
 
       state =
         update_in(
@@ -148,20 +176,32 @@ defmodule BezgelorWorld.Spell.ShieldOverloadZoneTest do
       put_in(state.player_info[victim].shield, 10_000)
     end)
 
-    trigger(zone, medic, @dematerialize, victim)
+    if prior_spell do
+      health = player(zone, victim).health
+      shield = shield(zone, victim)
+      trigger(zone, caster, prior_spell, victim)
+      eventually(fn -> shield(zone, victim) < shield end)
+      assert player(zone, victim).health == health
+      refute Enum.any?(Instance.spell_state(zone, victim).auras, &(&1.effect_id == effect_id))
+    end
+
+    health = player(zone, victim).health
+    shield = shield(zone, victim)
+    trigger(zone, caster, spell, victim)
 
     aura =
       eventually(fn ->
         Instance.spell_state(zone, victim).auras
-        |> Enum.find(&(&1.effect_id == @overload_effect))
+        |> Enum.find(&(&1.effect_id == effect_id))
       end)
 
     assert aura.remaining_ms > 0
+    eventually(fn -> player(zone, victim).health < health or shield(zone, victim) < shield end)
     shield = shield(zone, victim)
     assert shield > 0
     health = player(zone, victim).health
 
-    trigger(zone, medic, @pistol_shot, victim)
+    trigger(zone, caster, @pistol_shot, victim)
     eventually(fn -> player(zone, victim).health < health end)
     assert shield(zone, victim) == shield
     health = player(zone, victim).health
@@ -173,7 +213,7 @@ defmodule BezgelorWorld.Spell.ShieldOverloadZoneTest do
       )
     end)
 
-    trigger(zone, medic, @pistol_shot, victim)
+    trigger(zone, caster, @pistol_shot, victim)
     eventually(fn -> shield(zone, victim) < shield end)
     assert player(zone, victim).health == health
   end

@@ -535,7 +535,8 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @spec heal(unit(), unit(), map(), keyword()) :: description()
   def heal(caster, target, effect, opts \\ []) do
     random = Keyword.get(opts, :random, &next/2)
-    base = base_damage(caster, target, effect)
+    multiplier = BezgelorWorld.Spell.RunicHealing.heal_multiplier(effect, caster)
+    base = base_damage(caster, target, effect, multiplier)
     amount = trunc(base * (random.(95, 103) / 100))
 
     {amount, result} =

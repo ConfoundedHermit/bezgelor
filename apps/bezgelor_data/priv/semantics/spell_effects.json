@@ -9495,7 +9495,7 @@
     },
     "55": {
       "name": "ModifySpell",
-      "meaning": "A modification to another spell. Nano Field row 188986 makes the second press cost no Suit Power for two seconds.",
+      "meaning": "A modification to another spell. Nano Field row 188986 makes the second press cost no Suit Power for two seconds. Barrier row 228563 makes the next Crisis Wave instant and waives its Actuator cost within five seconds.",
       "status": "probable",
       "hypotheses": [],
       "evidence": [
@@ -9519,15 +9519,22 @@
           "kind": "client-table",
           "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
           "note": "Tooltip 515178 names the free second press. The self aura on 73025 names second-press base 23531 and its 2000 ms duration. Ranked second-press casts force-remove that aura."
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4, Spell4Effects, Spell4Modification and en-US tooltip 640563",
+          "note": "Barrier at displayed Tier 4 or higher proxies self aura 87437. Modification rows 526 and 527 zero Crisis Wave's cast time and reduce its two-Actuator cost by two; they do not modify Focus. Proc 228564 names self-removal spell 87439, whose ForceRemove row removes 87437."
         }
       ],
       "consumers": [
         "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
-        "apps/bezgelor_world/lib/bezgelor_world/spell/vital.ex"
+        "apps/bezgelor_world/lib/bezgelor_world/spell/vital.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex"
       ],
       "tests": [
         "apps/bezgelor_world/test/semantics/generalisation_test.exs",
-        "apps/bezgelor_world/test/spell/nano_field_cost_zone_test.exs"
+        "apps/bezgelor_world/test/spell/nano_field_cost_zone_test.exs",
+        "apps/bezgelor_world/test/spell/barrier_crisis_wave_zone_test.exs"
       ],
       "special_cases": [
         {
@@ -9535,7 +9542,7 @@
           "match": "188_986",
           "ids": [188986],
           "issue": "#237",
-          "reason": "Only the Nano Field cost exemption is verified."
+          "reason": "The verified Nano Field row grants the second-press Suit Power waiver."
         },
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/vital.ex",
@@ -9543,6 +9550,20 @@
           "ids": [23531, 73025],
           "issue": "#237",
           "reason": "Only Nano Field's second press uses this self aura to waive Suit Power."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+          "match": "228_563",
+          "ids": [228563],
+          "issue": "#237",
+          "reason": "The verified Barrier row grants the five-second, single-cast Crisis Wave bonus."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "25_579",
+          "ids": [25579],
+          "issue": "#237",
+          "reason": "Only the Crisis Wave family uses Barrier helper 87437 to remove cast time and the Actuator cost."
         }
       ],
       "next_experiment": "Decode Spell4Modification selectors, parameters, and evaluation types before enabling other rows.",
@@ -10304,7 +10325,7 @@
         {
           "kind": "client-table",
           "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
-          "note": "Unstable Anomaly 491679, Dematerialize 512953 and 630752, Meltdown 533208, and Phlebotomize 514827 identify a timed shield deactivation."
+          "note": "Unstable Anomaly 491679, Dematerialize 512953 and 630752, Meltdown 533208, Phlebotomize 514827, and Ripsaw 569375 and 741939–741943 identify a timed shield deactivation. Ripsaw rows 210212–210216 have no payload."
         }
       ],
       "consumers": [
@@ -10320,7 +10341,7 @@
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
           "match": "[147_229, 176_991, 179_393]",
-          "ids": [147229, 176991, 179393, 193409, 193410, 193411, 193412, 193413],
+          "ids": [147229, 176991, 179393, 193409, 193410, 193411, 193412, 193413, 210212, 210213, 210214, 210215, 210216],
           "issue": "#237",
           "reason": "Tooltip-backed class applications. Other rows and their payloads stay unhandled."
         }

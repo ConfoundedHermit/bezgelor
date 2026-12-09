@@ -79,10 +79,21 @@ casts Atomic Surge and is told 17000; without them 20000).
      tiers that use the same tables, which would then change spells for everyone).
    * Leave them: the sentence on the roadmap stays true for these 16 AMPs.
 
-   One tier row is supported without interpreting the modification table. Build 16042 tooltip 515178 and row 188986
+   Verified tier rows can have scoped support without interpreting the general modification tables. Build 16042
+   tooltip 515178 and row 188986
    identify Nano Field's two-second free second press. The server skips only that press's Suit Power cost while its
    self aura is active, and the existing second-press effect removes the aura. The named type-56 targets do not establish
    their missing values or the evaluation mode.
+
+   Build 16042 tooltip 640563 and modification rows 526 and 527 show that Barrier's Tier 4 helper 87437 removes
+   the next Crisis Wave's cast time and two-Actuator cost for five seconds. Focus still applies. The successful
+   modified cast invokes the table's cleanup spell 87439 to remove the helper.
+
+   Runic Healing's On Start helpers (87470 and 69864) establish a 15% boost to its primary health heal and a
+   six-Focus discount per paid phase at displayed Tier 8. They require the caster to be stationary (prerequisite
+   35860). The zone uses the existing 500 ms position-settling window for this spell only. Each phase uses the
+   latest accepted movement, so the heal and discount can change during a cast. No general movement proc or
+   effect-modification dispatch is enabled.
 2. **DelayDeath (121).** The shared handler holds a lethally hit player at one health and handles the follow-up by mode.
    Last Stand (AMP 822) is covered separately through purchase and set selection. Its mode-0 row holds the Stalker for
    three seconds, starts the periodic heal, and applies a two-minute marker that blocks another save. The zone tests

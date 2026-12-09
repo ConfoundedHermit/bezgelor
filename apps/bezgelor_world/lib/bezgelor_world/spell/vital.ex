@@ -31,7 +31,7 @@ defmodule BezgelorWorld.Spell.Vital do
   """
 
   alias BezgelorData.Store
-  alias BezgelorWorld.Spell.DamageCalculator
+  alias BezgelorWorld.Spell.{DamageCalculator, RunicHealing}
 
   @health 1
   @shield 3
@@ -195,7 +195,7 @@ defmodule BezgelorWorld.Spell.Vital do
   """
   @spec costs(map() | non_neg_integer(), map()) :: [map()]
   def costs(spell4, unit) do
-    costs = scale_costs(costs(spell4), unit, true)
+    costs = spell4 |> costs() |> RunicHealing.focus_costs(spell4, unit) |> scale_costs(unit, true)
 
     # Build 16042 tooltip 515178: the second Nano Field press uses no Suit
     # Power while the Tier 4 free-cost aura is active. Row 188986 targets the
