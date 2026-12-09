@@ -11,8 +11,8 @@ Statuses: **established** (the client's code or several independent sources agre
 | subsystem | values | established | probable | hypothesis | unknown | handled generically | special cases |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Quest objective types | 40 | 8 | 18 | 10 | 4 | 7769 of 10031 (77%) | 11 |
-| Prerequisites | 273 | 35 | 21 | 172 | 45 | 36737 of 49184 (75%) | 1 |
-| Spell effects | 151 | 15 | 38 | 18 | 80 | 121498 of 131218 (93%) | 31 |
+| Prerequisites | 273 | 35 | 21 | 172 | 45 | 36738 of 49184 (75%) | 2 |
+| Spell effects | 151 | 15 | 38 | 18 | 80 | 121498 of 131218 (93%) | 32 |
 | Public event objectives | 33 | 11 | 16 | 6 | 0 | 1248 of 3703 (34%) | 158 |
 | Creature default properties (max health) | 2 | 2 | 0 | 0 | 0 | 8616 of 8734 (99%) | 0 |
 
@@ -142,9 +142,9 @@ Registry: [`apps/bezgelor_data/priv/semantics/prerequisites.json`](../../apps/be
 
 Coverage (data conditions our implementation handles generically, from the generalisation test):
 
-* all conditions: **36737 of 49184** (75%);
+* all conditions: **36738 of 49184** (75%);
 * conditions of established or probable values: **35971 of 36110** (100%);
-* special cases: **3** registered; the lint finds 1 per-id code path in the implementation (0 unlisted).
+* special cases: **4** registered; the lint finds 2 per-id code paths in the implementation (0 unlisted).
 
 Handled means our code has a generic route that could complete the condition; whether that route is right is what the status says (a hypothesis can be handled by a reading the evidence contradicts).
 
@@ -338,7 +338,7 @@ Handled means our code has a generic route that could complete the condition; wh
 | 230 | WarplotRating | hypothesis | 8 | 0% |  |
 | 231 | EldanAugmentation231 | hypothesis | 241 | 0% |  |
 | 232 | Plane | hypothesis | 10 | 0% |  |
-| 233 | Spell233 | hypothesis | 81 | 0% |  |
+| 233 | Spell233 | hypothesis | 81 | 1% |  |
 | 234 | WarplotUpgrade | hypothesis | 1 | 0% |  |
 | 235 | BonusAbilityTierPoints | hypothesis | 2 | 0% |  |
 | 237 | BonusPower | hypothesis | 2 | 0% |  |
@@ -397,6 +397,7 @@ Types in PrerequisiteType.tbl that no Prerequisite row uses (41) are in the regi
 | where | kind | ids | issue |
 |---|---|---|---|
 | `apps/bezgelor_world/lib/bezgelor_world/spell/prerequisite.ex:295` | id list attribute `@checked_is_creature` | 36_882 | #864 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/prerequisite.ex:300` | id list attribute `@checked_spell_rank` | 36_465 | #708 |
 
 Registered outside the linted files:
 
@@ -454,7 +455,7 @@ Coverage (data rows our implementation handles generically, from the generalisat
 
 * all rows: **121498 of 131218** (93%);
 * rows of established or probable values: **110341 of 112307** (98%);
-* special cases: **32** registered; the lint finds 31 per-id code paths in the implementation (0 unlisted).
+* special cases: **35** registered; the lint finds 32 per-id code paths in the implementation (0 unlisted).
 
 Handled means our code has a generic route that could complete the row; whether that route is right is what the status says (a hypothesis can be handled by a reading the evidence contradicts).
 
@@ -695,16 +696,16 @@ Every type's used columns have an entry in the registry (with the data's statist
 
 | where | kind | ids | issue |
 |---|---|---|---|
-| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:630` | function head with a literal id `def force_remove_prerequisite(%{id: 217_947, dataBits04: 1})` | 217_947 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:672` | function head with a literal id `defp caster_persistence_holds?(%{id: 217_944, prerequisiteIdCasterPersistence: id}, caster)` | 217_944 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:642` | function head with a literal id `def force_remove_prerequisite(%{id: 217_947, dataBits04: 1})` | 217_947 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:684` | function head with a literal id `defp caster_persistence_holds?(%{id: 217_944, prerequisiteIdCasterPersistence: id}, caster)` | 217_944 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/auras.ex:183` | function head with a literal id `defp preserve_rage_drain(%{effect_id: 210_337} = aura, previous)` | 210_337 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:193` | id list attribute `@round_caster_spells` | 40_599 | #837 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:3154` | id list attribute `@fields_at_caster` | 35_526 | #238 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4509` | id list attribute `@whirlwind_empower_proxy_rows` | 209_929, 209_930, 209_931, 209_932, 209_933 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4516` | function head with a literal id `defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster)` | 229_867 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4749` | function head with a literal id `defp vital_modifier_stacks(%{id: 210_352}, %{guid: guid} = caster)` | 210_352 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5386` | function head with a literal id `defp periodic_proxy_enabled?(%{effect_id: 210_304, spell4_id: blade}, holder)` | 210_304 | #550 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5391` | id list attribute `@conditional_stack_proxy_rows` | 137_160, 210_337 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4510` | id list attribute `@whirlwind_empower_proxy_rows` | 209_929, 209_930, 209_931, 209_932, 209_933 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4517` | function head with a literal id `defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster)` | 229_867 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4751` | function head with a literal id `defp vital_modifier_stacks(%{id: 210_352}, %{guid: guid} = caster)` | 210_352 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5388` | function head with a literal id `defp periodic_proxy_enabled?(%{effect_id: 210_304, spell4_id: blade}, holder)` | 210_304 | #550 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5393` | id list attribute `@conditional_stack_proxy_rows` | 137_160, 210_337 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex:147` | id list attribute `@melee_proxy_roots` | 15_997, 37_482 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:59` | id list attribute `@links` | 22522, 42148, 25951, 78061 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:65` | id list attribute `@volatility_links` | 25626, 35741, 25538, 35967 | #238 |
@@ -714,11 +715,12 @@ Every type's used columns have an entry in the registry (with the data's statist
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:167` | membership in literal ids `in [49_067, 49_076, 76_937, 76_946]` | 49_067, 49_076, 76_937, 76_946 | #708 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:120` | id list attribute `@only_spells` | 51_963, 56_992, 41_594, 41_579, 61_006, 57_786 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:131` | id list attribute `@only_triggers` | 58_450, 52_081, 69_704 | #463 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:139` | id list attribute `@glance_start_spells` | 46_707, 58_450 | #708 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:140` | id list attribute `@glance_readiness_rows` | 119_202, 178_862 | #708 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:143` | id list attribute `@multi_heal_readiness_rows` | 141_665 | #708 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:146` | id list attribute `@vital_changed_rows` | 210_339 | #550 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:151` | id list attribute `@proc_excluded_source_bases` | 210_797, 19_778, 37_163 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:138` | id list attribute `@glance_start_spells` | 46_707, 58_450 | #708 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:139` | id list attribute `@glance_start_rows` | 119_202, 178_862, 204_049 | #708 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:146` | id list attribute `@multi_heal_rows` | 141_665, 141_551 | #708 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:149` | id list attribute `@vital_changed_rows` | 210_339, 210_455, 210_642 | #550 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:154` | id list attribute `@proc_excluded_source_bases` | 210_797, 19_778, 37_163 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:286` | function head with a literal id `defp enabled?(%{spell4_id: 70_634} = aura, id)` | 70_634 | #708 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex:38` | id list attribute `@verified_stack_flats` | 91_462, 138_554, 138_560, 138_561, 145_187, 147_730, 147_783, 148_057 ... | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex:60` | id list attribute `@verified_stack_multipliers` | 137_162, 137_224, 137_226, 217_981, 221_395 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex:65` | id list attribute `@redundant_morale_melee_rows` | 126_428, 126_438, 126_448, 126_462, 126_472, 126_482 | #618 |
@@ -729,6 +731,8 @@ Every type's used columns have an entry in the registry (with the data's statist
 
 Registered outside the linted files:
 
+* `apps/bezgelor_world/lib/bezgelor_world/zone/instance.ex` (`defp proc_cooldown_met?`), value 14: Build 16042 tooltip 491709 requires a running Feedback cooldown. An idle Glance does not start or spend row 204049's one-second window. (#708)
+* `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex` (`@decimate_deflect_proc`), value 14: Evaluate Decimate's caster-apply prerequisite on each deflect so changes to the action set do not lose the listener or its cooldown window. (#708)
 * `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex` (`231_591..231_617`), value 151: Build 16042 caster and target tooltips identify Analyze Weakness as the marking Stalker's damage bonus. Each rank has three rows with the same multiplier and duration, so a hit uses the bonus once. Other rows remain unhandled. (#237)
 
 ### Client differential

@@ -7,12 +7,16 @@ defmodule BezgelorWorld.Combat.MultiHealDualShockTest do
   alias BezgelorProtocol.PacketReader
   alias BezgelorProtocol.Packets.World.ClientRequestActionSetChanges
   alias BezgelorWorld.Ability.Persistence
-  alias BezgelorWorld.Spell.{Caster, Vital}
+  alias BezgelorWorld.Spell.{Caster, PropertyModifiers, Vital}
   alias BezgelorWorld.Zone.Instance
 
   @moduletag timeout: 180_000
 
   @emission 38_210
+  @triage 16_336
+  @armor_coating_amp 678
+  @armor_coating_listener 141_551
+  @armor_coating_buff 60_875
   @mending_probes 25_530
   @potion_heal 34_985
   @dual_shock 47_807
@@ -194,6 +198,109 @@ defmodule BezgelorWorld.Combat.MultiHealDualShockTest do
     refute readiness(zone, medic)
   end
 
+  test "Armor Coating grants and rearms the healed ally's Defense only on a qualifying Multi-Heal",
+       %{zone: {world, instance} = zone} do
+    character = 820
+    medic = medic(zone, character, [@triage])
+    ally = enter_player(zone, 821, level: 50, position: ahead({1_000.0, 10.0, 1_000.0}, 0.0, 4.0))
+    assert {:ok, %{id: triage}} = Store.get_spell4_for_tier(@triage, 1)
+    assert @direct_heal_group in Store.get_spell4_groups(triage)
+    refute @direct_heal_group in Store.get_spell4_groups(@potion_heal)
+
+    assert {:ok, %{spell4IdAugment: augment}} = Amps.get(@armor_coating_amp)
+    zone_pid = GenServer.whereis(Instance.via_tuple(world, instance))
+    send(zone_pid, {:spec_auras, medic, [], [augment]})
+
+    listener = fn ->
+      Enum.find_value(auras(zone, medic), fn
+        {key, %{effect_id: @armor_coating_listener, proc: proc}} -> {key, proc}
+        _ -> nil
+      end)
+    end
+
+    assert {listener_key, %{fired: 0, cooldown_ms: 2_000}} = eventually(listener)
+
+    injured_health = div(player(zone, ally).max_health, 2)
+
+    # Generated copies still land the real heal, without consuming Triage's two charges.
+    heal_ally = fn ->
+      set_player_health(zone, ally, injured_health)
+      flush_sent()
+
+      Instance.cast_spell(zone, medic, %{
+        spell4_id: triage,
+        target_id: ally,
+        user_initiated: false
+      })
+
+      heal_logs(character, 900)
+    end
+
+    set_multi_heal_chance(zone, medic, 0.0)
+
+    refute Enum.any?(heal_ally.(), &match?({@multi_heal_log, ^triage, ^medic, ^ally, _}, &1))
+    assert eventually(fn -> player(zone, ally).health > injured_health end)
+
+    assert {^listener_key, %{fired: 0}} = listener.()
+    assert armor_coating(zone, ally) == []
+
+    set_multi_heal_chance(zone, medic, 1.0)
+    injure(zone, medic)
+    flush_sent()
+
+    Instance.cast_spell(zone, medic, %{
+      spell4_id: @potion_heal,
+      target_id: medic,
+      user_initiated: false
+    })
+
+    assert Enum.any?(
+             heal_logs(character, 600),
+             &match?({@multi_heal_log, @potion_heal, ^medic, ^medic, n} when n > 0, &1)
+           )
+
+    assert {^listener_key, %{fired: 0}} = listener.()
+    assert armor_coating(zone, medic) == []
+
+    assert Enum.any?(
+             heal_ally.(),
+             &match?({@multi_heal_log, ^triage, ^medic, ^ally, n} when n > 0, &1)
+           )
+
+    assert {^listener_key, %{fired: 1, window_at: first_window}} = listener.()
+    assert armor_coating(zone, medic) == []
+
+    defense = armor_coating(zone, ally)
+    assert Enum.sort(Enum.map(defense, & &1.modifier.property)) == [159, 160, 161]
+    assert Enum.all?(defense, &(&1.caster_guid == medic and &1.duration == 6_000))
+
+    for {_property, value} <- PropertyModifiers.apply(%{}, defense, 50, fn _ -> 1.0 end),
+        do: assert_in_delta(value, 0.9, 0.00001)
+
+    assert Enum.any?(
+             heal_ally.(),
+             &match?({@multi_heal_log, ^triage, ^medic, ^ally, n} when n > 0, &1)
+           )
+
+    assert {^listener_key, %{fired: 1, window_at: ^first_window}} = listener.()
+
+    :sys.replace_state(zone_pid, fn state ->
+      expired = System.monotonic_time(:millisecond) - 2_000
+      put_in(state.player_info[medic].auras[listener_key].proc.window_at, expired)
+    end)
+
+    assert Enum.any?(
+             heal_ally.(),
+             &match?({@multi_heal_log, ^triage, ^medic, ^ally, n} when n > 0, &1)
+           )
+
+    assert {^listener_key, %{fired: 1, window_at: next_window}} = listener.()
+    assert next_window > first_window
+  end
+
+  defp armor_coating(zone, guid),
+    do: Enum.filter(Map.values(auras(zone, guid)), &(&1.spell4_id == @armor_coating_buff))
+
   defp medic(zone, character, actions) do
     Persistence.reset(character)
     medic = enter_player(zone, character, class: 4, level: 50, health: 1_000_000)
@@ -241,13 +348,14 @@ defmodule BezgelorWorld.Combat.MultiHealDualShockTest do
   defp player_info(zone, medic), do: zone_state(zone).player_info[medic]
 
   defp heal_logs(character, wait) do
+    # Shield restoration can share the heal log kind. Only health heals count here.
     for {:server_combat_log, packet} <- collect(wait, character),
         {:ok, type, reader} <- [PacketReader.read_bits(PacketReader.new(packet), 6)],
-        type in [@heal_log, @multi_heal_log] do
-      {:ok, amount, reader} = PacketReader.read_uint32(reader)
-      {:ok, _overheal, reader} = PacketReader.read_uint32(reader)
-      {:ok, _absorption, reader} = PacketReader.read_uint32(reader)
-      {:ok, 10, reader} = PacketReader.read_bits(reader, 8)
+        type in [@heal_log, @multi_heal_log],
+        {:ok, amount, reader} <- [PacketReader.read_uint32(reader)],
+        {:ok, _overheal, reader} <- [PacketReader.read_uint32(reader)],
+        {:ok, _absorption, reader} <- [PacketReader.read_uint32(reader)],
+        {:ok, 10, reader} <- [PacketReader.read_bits(reader, 8)] do
       {:ok, caster, reader} = PacketReader.read_uint32(reader)
       {:ok, target, reader} = PacketReader.read_uint32(reader)
       {:ok, spell, _reader} = PacketReader.read_bits(reader, 18)

@@ -127,7 +127,7 @@ defmodule BezgelorWorld.Spell.Procs do
   @targets_other [4, 12]
 
   # These always-present passives expose only selected rows (Zone.SpecHooks).
-  # The Medic's Dual Shock row is gated separately by effect in enabled?/2.
+  # The Medic's Dual Shock and Stalker's Decimate rows are gated separately by effect.
   @only_triggers %{
     58_450 => [@dealt_multi_hit, @glanced],
     52_081 => [@dealt_multi_hit],
@@ -135,19 +135,18 @@ defmodule BezgelorWorld.Spell.Procs do
   }
 
   # Only the verified On Start rows listen. Other sources use their generic Glance rows.
-  # Engineer On Start also has a separate Feedback Tier 4 modifier on 249.
   @glance_start_spells [46_707, 58_450]
-  @glance_readiness_rows [119_202, 178_862]
+  @glance_start_rows [119_202, 178_862, 204_049]
 
   # The Power! has separate critical listeners for groups 333 and 607.
   # Only its Telekinetic Storm row listens to critical periodic ticks.
   @storm_crit_proc_row 208_461
 
-  # Medic On Start: the table filters this Dual Shock listener by source group and active bar.
-  @multi_heal_readiness_rows [141_665]
+  # Dual Shock readiness and the Medic's Armor Coating AMP use the direct Multi-Heal event.
+  @multi_heal_rows [141_665, 141_551]
 
-  # Only Augmented Blade's verified automatic shutoff listens for this event.
-  @vital_changed_rows [210_339]
+  # Only verified automatic shutoffs listen for this event.
+  @vital_changed_rows [210_339, 210_455, 210_642]
 
   # Whirlwind's Empower tooltip excludes Whirlwind itself from the direct
   # hits that consume it. The cast and its ordinary damage proxy have
@@ -282,10 +281,13 @@ defmodule BezgelorWorld.Spell.Procs do
 
   defp enabled?(%{spell4_id: spell4_id, effect_id: effect_id}, @glanced)
        when spell4_id in @glance_start_spells,
-       do: effect_id in @glance_readiness_rows
+       do: effect_id in @glance_start_rows
+
+  defp enabled?(%{spell4_id: 70_634} = aura, id),
+    do: id == @avoided and Map.get(aura, :effect_id) == 179_699
 
   defp enabled?(aura, @dealt_multi_heal),
-    do: Map.get(aura, :effect_id) in @multi_heal_readiness_rows
+    do: Map.get(aura, :effect_id) in @multi_heal_rows
 
   defp enabled?(aura, @vital_changed), do: Map.get(aura, :effect_id) in @vital_changed_rows
   defp enabled?(aura, id), do: id in Map.get(@only_triggers, Map.get(aura, :spell4_id), [id])

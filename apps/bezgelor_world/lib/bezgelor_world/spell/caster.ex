@@ -3898,7 +3898,8 @@ defmodule BezgelorWorld.Spell.Caster do
       # (Spell.AuraEffects): crowd control, property modifiers, fluff, HoTs,
       # periodic proxies, procs, interrupt armor, stealth, dispels.
       AuraEffects.handles?(effect) and
-          Prerequisite.met?(Map.get(effect, :prerequisiteIdCasterApply, 0), caster_unit) ->
+          (AuraEffects.proc_caster_apply_at_event?(effect) or
+             Prerequisite.met?(Map.get(effect, :prerequisiteIdCasterApply, 0), caster_unit)) ->
         effect_id = next_effect_id(world)
 
         targets

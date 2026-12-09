@@ -5603,15 +5603,35 @@ defmodule BezgelorWorld.Zone.Instance do
             false
 
           unit ->
-            BezgelorWorld.Spell.Prerequisite.met?(
-              prerequisite,
-              unit,
-              other && proc_unit(state, other, now)
-            )
+            proc_cooldown_met?(state, guid, prerequisite, now) and
+              BezgelorWorld.Spell.Prerequisite.met?(
+                prerequisite,
+                unit,
+                other && proc_unit(state, other, now)
+              )
         end
       end
     end)
   end
+
+  # Feedback Tier 4 (row 204049, tooltip 491709) only procs while Feedback is cooling down.
+  # An idle Glance must not use up its one-second proc window.
+  defp proc_cooldown_met?(state, guid, 36_465, now) do
+    case state.player_info[guid] do
+      %{caster: caster} ->
+        Enum.any?(caster.cooldowns, fn {spell4, until} ->
+          until > now and CooldownModifier.matches?(2, 582, spell4)
+        end) or
+          Enum.any?(caster.shared_cooldowns, fn {_group, {spell4, until}} ->
+            until > now and CooldownModifier.matches?(2, 582, spell4)
+          end)
+
+      _ ->
+        false
+    end
+  end
+
+  defp proc_cooldown_met?(_state, _guid, _prerequisite, _now), do: true
 
   defp proc_unit(state, guid, now) do
     case {Map.get(state.player_info, guid), state.entities[guid]} do

@@ -82,6 +82,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   @effect_heal 0x0A
   @effect_unit_property_modifier 0x0B
   @effect_proc 0x0E
+  @decimate_deflect_proc 179_699
   @effect_fluff 0x11
   @effect_scale 0x12
   @effect_proxy 0x1A
@@ -191,6 +192,17 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       true -> false
     end
   end
+
+  @doc "Does this proc check its caster-apply prerequisite at event time?"
+  def proc_caster_apply_at_event?(%{effectType: @effect_proc, id: @decimate_deflect_proc}), do: true
+  def proc_caster_apply_at_event?(_effect), do: false
+
+  # Decimate's On Start listener must survive action-set changes without losing
+  # its throttle. Its caster-apply field checks the live bar when a deflect happens.
+  defp proc_holder_condition(%{effectType: @effect_proc, id: @decimate_deflect_proc}),
+    do: 29_902
+
+  defp proc_holder_condition(effect), do: Map.get(effect, :dataBits09, 0)
 
   @doc "Does the effect last (a duration, or until removed)?"
   def lasting?(effect),
@@ -382,7 +394,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       fired: 0,
       target_condition: Map.get(effect, :dataBits06, 0),
       filter: proc_filter(Map.get(effect, :dataBits07, 0), Map.get(effect, :dataBits08, 0)),
-      holder_condition: Map.get(effect, :dataBits09, 0)
+      holder_condition: proc_holder_condition(effect)
     }
 
     lasting(effect, effect_id, t, index, spell4, caster, acc, %{proc: proc})

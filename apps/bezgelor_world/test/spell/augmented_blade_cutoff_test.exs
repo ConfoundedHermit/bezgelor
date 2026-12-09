@@ -3,13 +3,17 @@ defmodule BezgelorWorld.Spell.AugmentedBladeCutoffTest do
 
   import BezgelorWorld.CombatCase
 
-  alias BezgelorData.Store
-  alias BezgelorWorld.Spell.{AuraEffects, Auras, Prerequisite, Procs}
+  alias BezgelorWorld.Spell.Auras
   alias BezgelorWorld.Zone.Instance
 
   @blade 30_896
   @blade_on 79_753
   @blade_off 57_357
+  @link_base_rank 53_599
+  @link_top_rank 57_722
+  @link_off 79_789
+  @link_base_rank_on 79_790
+  @link_top_rank_on 79_824
   @kinetic_energy 6
   @rage 79_757
   @overdrive 42_908
@@ -43,18 +47,7 @@ defmodule BezgelorWorld.Spell.AugmentedBladeCutoffTest do
     starting_count = count(zone, player)
 
     edit_zone(zone, fn state ->
-      effect = %{
-        effect_unique_id: @overdrive_fixture_id,
-        spell4_id: @overdrive,
-        caster_guid: player,
-        cast_id: @overdrive_fixture_id,
-        duration: 0
-      }
-
-      {auras, _} =
-        Auras.add(state.player_info[player].auras, effect, System.monotonic_time(:millisecond))
-
-      state = put_in(state.player_info[player].auras, auras)
+      state = add_overdrive(state, player)
 
       {:noreply, state} =
         Instance.handle_cast({:change_vital, player, @kinetic_energy, -1_000}, state)
@@ -77,20 +70,91 @@ defmodule BezgelorWorld.Spell.AugmentedBladeCutoffTest do
     eventually(fn -> count(zone, player) == 0 end, 5_000)
   end
 
-  test "the new event does not enable the separate Power Link cutoff" do
-    {:ok, spell} = Store.get(:spells, 79_790)
-    {:ok, effect} = Store.get(:spell4_effects, 210_455)
-    unit = %{guid: 1, auras: [], vitals: %{@kinetic_energy => 249}}
-    target = %{unit: unit, effects: []}
+  test "Power Link remains on at 250 Kinetic Energy and clears its periodic effects below 250" do
+    {zone, player} = warrior_with_link(@link_base_rank, @link_base_rank_on, 210_455)
 
-    assert {_, [{:apply_aura, 1, aura}], []} =
-             AuraEffects.apply(effect, 1, target, 0, spell, unit, {[target], [], []})
+    edit_zone(zone, fn state ->
+      state = put_in(state.player_info[player].vitals[@kinetic_energy], 251)
 
-    {auras, _} = Auras.add(%{}, aura, 0)
+      {:noreply, at_threshold} =
+        Instance.handle_cast({:change_vital, player, @kinetic_energy, -1}, state)
 
-    assert Prerequisite.met?(aura.proc.target_condition, unit)
-    refute Procs.watches_vital_changes?(auras)
-    assert {^auras, [], []} = Procs.fire(auras, :vital_changed, 1, nil, 0, random: fn -> 0.0 end)
+      assert @link_base_rank_on in Auras.spell_ids(at_threshold.player_info[player].auras)
+      refute pending_off?(at_threshold, player, @link_off)
+
+      {:noreply, below_threshold} =
+        Instance.handle_cast({:change_vital, player, @kinetic_energy, -1}, at_threshold)
+
+      below_threshold
+    end)
+
+    assert_link_off(zone, player, @link_base_rank, @link_base_rank_on)
+  end
+
+  test "upgraded Power Link stays on at zero during Overdrive and stops after Overdrive expires" do
+    {zone, player} = warrior_with_link(@link_top_rank, @link_top_rank_on, 210_642)
+
+    edit_zone(zone, fn state ->
+      {:noreply, under_overdrive} =
+        Instance.handle_cast(
+          {:change_vital, player, @kinetic_energy, -1_000},
+          add_overdrive(state, player)
+        )
+
+      assert under_overdrive.player_info[player].vitals[@kinetic_energy] == 0
+      assert @link_top_rank_on in Auras.spell_ids(under_overdrive.player_info[player].auras)
+      refute pending_off?(under_overdrive, player, @link_off)
+      under_overdrive
+    end)
+
+    assert @link_top_rank_on in spells(zone, player)
+
+    edit_zone(zone, fn state ->
+      put_in(
+        state.player_info[player].auras[@overdrive_fixture_id].expires_at,
+        System.monotonic_time(:millisecond)
+      )
+    end)
+
+    assert_link_off(zone, player, @link_top_rank, @link_top_rank_on)
+  end
+
+  defp warrior_with_link(spell, on, listener) do
+    {zone, _} = start_zone()
+    player = enter_player(zone, 13_302, class: 1, level: 50)
+    Instance.change_vital(zone, player, @kinetic_energy, 1_000)
+    cast(zone, player, {:spell4, spell})
+
+    assert eventually(fn ->
+             auras = Map.values(auras(zone, player))
+
+             Enum.any?(auras, &match?(%{spell4_id: ^on, effect_id: ^listener}, &1)) and
+               Enum.any?(auras, &match?(%{spell4_id: ^spell, periodic: %{kind: :proxy}}, &1))
+           end)
+
+    {zone, player}
+  end
+
+  defp assert_link_off(zone, player, spell, on) do
+    assert eventually(fn ->
+             active = spells(zone, player)
+             on not in active and spell not in active
+           end)
+  end
+
+  defp add_overdrive(state, player) do
+    aura = %{
+      effect_unique_id: @overdrive_fixture_id,
+      spell4_id: @overdrive,
+      caster_guid: player,
+      cast_id: @overdrive_fixture_id,
+      duration: 0
+    }
+
+    {auras, _} =
+      Auras.add(state.player_info[player].auras, aura, System.monotonic_time(:millisecond))
+
+    put_in(state.player_info[player].auras, auras)
   end
 
   defp warrior_with_rage do
@@ -102,9 +166,9 @@ defmodule BezgelorWorld.Spell.AugmentedBladeCutoffTest do
     {zone, player}
   end
 
-  defp pending_off?(state, player) do
+  defp pending_off?(state, player, off_spell \\ @blade_off) do
     Enum.any?(state.player_info[player].caster.pending, fn
-      {_id, %{spell4: %{id: @blade_off}}} -> true
+      {_id, %{spell4: %{id: ^off_spell}}} -> true
       _ -> false
     end)
   end

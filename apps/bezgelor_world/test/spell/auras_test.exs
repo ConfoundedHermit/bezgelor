@@ -279,14 +279,24 @@ defmodule BezgelorWorld.Spell.AurasTest do
       aura(38784, id: 1, duration: 0, extra: %{proc: proc})
     end
 
-    test "Glance keeps other sources eligible without enabling the Feedback tier modifier" do
+    test "Glance keeps other sources eligible and honors the scoped Feedback tier condition" do
       generic = proc_aura(249)
-      feedback_tier = generic |> Map.merge(%{spell4_id: 58_450, effect_id: 204_049})
+      feedback_tier = proc_aura(249, spell: 77_943, holder_condition: 36_465)
+      feedback_tier = Map.merge(feedback_tier, %{spell4_id: 58_450, effect_id: 204_049})
+      unverified = %{feedback_tier | effect_id: 1}
       {auras, _} = add(%{}, generic)
-      {filtered, _} = add(%{}, feedback_tier)
+      {conditional, _} = add(%{}, feedback_tier)
+      {filtered, _} = add(%{}, unverified)
 
       assert {_, [], [{@me, %{spell4_id: 72_838}}]} = Procs.fire(auras, :glanced, @me, @mob, 0)
       assert {_, [], []} = Procs.fire(filtered, :glanced, @me, @mob, 0)
+
+      refutes = fn 36_465, @me, @mob -> false end
+      qualifies = fn 36_465, @me, @mob -> true end
+      assert {_, [], []} = Procs.fire(conditional, :glanced, @me, @mob, 0, met?: refutes)
+
+      assert {_, [], [{@me, %{spell4_id: 77_943}}]} =
+               Procs.fire(conditional, :glanced, @me, @mob, 0, met?: qualifies)
     end
 
     test "a proc fires up to dataBits05 times in each dataBits04 window, and is never used up" do
