@@ -12,7 +12,7 @@ Statuses: **established** (the client's code or several independent sources agre
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Quest objective types | 40 | 8 | 18 | 10 | 4 | 7769 of 10031 (77%) | 11 |
 | Prerequisites | 273 | 35 | 21 | 172 | 45 | 36738 of 49184 (75%) | 2 |
-| Spell effects | 151 | 15 | 42 | 17 | 77 | 121590 of 131218 (93%) | 37 |
+| Spell effects | 151 | 15 | 42 | 17 | 77 | 121599 of 131218 (93%) | 37 |
 | Public event objectives | 33 | 11 | 16 | 6 | 0 | 1248 of 3703 (34%) | 158 |
 | Creature default properties (max health) | 2 | 2 | 0 | 0 | 0 | 8616 of 8734 (99%) | 0 |
 
@@ -453,7 +453,7 @@ Registry: [`apps/bezgelor_data/priv/semantics/spell_effects.json`](../../apps/be
 
 Coverage (data rows our implementation handles generically, from the generalisation test):
 
-* all rows: **121590 of 131218** (93%);
+* all rows: **121599 of 131218** (93%);
 * rows of established or probable values: **110433 of 112718** (98%);
 * special cases: **42** registered; the lint finds 37 per-id code paths in the implementation (0 unlisted).
 
@@ -505,7 +505,7 @@ Handled means our code has a generic route that could complete the row; whether 
 | 43 | GiveItemToPlayer | probable | 38 | 100% |  |
 | 44 | GiveLootTableToPlayer | unknown | 29 | 0% |  |
 | 45 | NpcLootTableModify | unknown | 2 | 0% |  |
-| 46 | ThreatModification | hypothesis | 152 | 25% | `BezgelorWorld.Spell.AuraEffects` |
+| 46 | ThreatModification | hypothesis | 152 | 31% | `BezgelorWorld.Spell.AuraEffects` |
 | 47 | ThreatTransfer | probable | 32 | 53% |  |
 | 48 | WarplotTeleport | unknown | 2 | 0% |  |
 | 49 | CraftItem | unknown | 1 | 0% |  |
@@ -598,7 +598,7 @@ Handled means our code has a generic route that could complete the row; whether 
 
 Types in the client's SpellEffectType enum that no Spell4Effects row uses (17) are in the registry but not in this table.
 
-`EffectCoverage.outcome/1` (the classification telemetry and the portal use) calls 120833 of the 131218 rows handled or visual; the dispatch handles 121590. Where they differ the row's conditions stop it (self-targeted crowd control, damage to oneself, unmodelled ForcedMove kinds) or the classification is broader than the handler.
+`EffectCoverage.outcome/1` (the classification telemetry and the portal use) calls 120833 of the 131218 rows handled or visual; the dispatch handles 121599. Where they differ the row's conditions stop it (self-targeted crowd control, damage to oneself, unmodelled ForcedMove kinds) or the classification is broader than the handler.
 
 ### Per-type data columns: established or probable
 
@@ -702,8 +702,8 @@ Every type's used columns have an entry in the registry (with the data's statist
 |---|---|---|---|
 | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:182` | function head with a literal id `def handles?(%{effectType: @effect_modify_spell, id: 188_986, dataBits00: 23_531} = effect)` | 188_986, 23_531 | #237 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:187` | membership in literal ids `in [147_229, 176_991, 179_393]` | 147_229, 176_991, 179_393 | #237 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:688` | function head with a literal id `def force_remove_prerequisite(%{id: 217_947, dataBits04: 1})` | 217_947 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:730` | function head with a literal id `defp caster_persistence_holds?(%{id: 217_944, prerequisiteIdCasterPersistence: id}, caster)` | 217_944 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:703` | function head with a literal id `def force_remove_prerequisite(%{id: 217_947, dataBits04: 1})` | 217_947 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:745` | function head with a literal id `defp caster_persistence_holds?(%{id: 217_944, prerequisiteIdCasterPersistence: id}, caster)` | 217_944 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:195` | id list attribute `@round_caster_spells` | 40_599 | #837 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:3169` | id list attribute `@fields_at_caster` | 35_526 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4562` | id list attribute `@landed_stack_proxy_rows` | 209_929, 209_930, 209_931, 209_932, 209_933 | #618 |

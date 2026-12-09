@@ -8498,7 +8498,7 @@
     },
     "46": {
       "name": "ThreatModification",
-      "meaning": "Changes threat; dataBits00 2 drops the caster from the target's threat list (the only value we handle: 20 of 152 rows).",
+      "meaning": "Changes existing threat. Mode 2 drops the caster from the target's threat list. Mode-0 telegraph rows with a fractional dataBits01 multiplier scale the caster's existing threat (Calm).",
       "status": "hypothesis",
       "hypotheses": [],
       "evidence": [
@@ -8523,10 +8523,11 @@
         "BezgelorWorld.Spell.AuraEffects"
       ],
       "tests": [
-        "apps/bezgelor_world/test/spell/aura_effects_test.exs"
+        "apps/bezgelor_world/test/spell/aura_effects_test.exs",
+        "apps/bezgelor_world/test/combat/calm_threat_test.exs"
       ],
       "special_cases": [],
-      "next_experiment": "Other dataBits00 values (132 rows) are unread; a tooltip or a retail capture of a threat-boost ability would settle them.",
+      "next_experiment": "Other forms are unread. Compare their field values with a tooltip or retail threat capture.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
@@ -8559,7 +8560,7 @@
             {
               "kind": "client-table",
               "source": "en-US ability tooltips (texts.json) referencing this column with $(eff=N.dataNN<suffix>), evaluated by the client's token evaluator FUN_1404de8d0",
-              "note": "10 tooltip references (pctsub 10). pctsub = a float multiplier printed as (1 - x) x 100%. text 364232 (effect 204695): \"Break free from all CC's, restore $(eff=94865.input0pct) shield, and Pacify $(spell=41603.aoeTc) foes for $(eff=94862.durationMS)s. Reduces your Threa\""
+              "note": "10 tooltip references (pctsub 10). pctsub prints a multiplier x as (1 - x) x 100%. Calm text 364232 uses $(eff=204695.data01pctSub) for threat reduction against affected foes. Rows 204695 and 204698–204705 each encode 0.75 with mode 0 and targetFlags 4."
             }
           ],
           "consumers": [],

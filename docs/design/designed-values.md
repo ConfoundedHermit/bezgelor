@@ -1205,8 +1205,11 @@ Within each area the most gameplay-relevant entries come first.
   `@absorb_factor`; events `combat.heal_threat` (rollup), `combat.heal_aggro`.
   Status: designed, to tune with group play (client check C12).
 - **ThreatModification dataBits00 2 drops the caster** from the target's
-  threat list (Tactical Retreat); other modes do nothing. Where:
-  `spell/aura_effects.ex`. Status: designed.
+  threat list (Tactical Retreat). Calm's mode-0 telegraph rows multiply
+  only existing caster threat by dataBits01, 0.75 at every rank. The
+  full-drop rule is designed. Calm's factor comes from the client table
+  and tooltip. Other forms remain unsupported. Where:
+  `spell/aura_effects.ex`, `zone/instance.ex`.
 - **Absorb shields show as buffs:** the Absorption effect is listed in
   ServerSpellGo with its duration and kept as an aura that goes when the
   shield is used up. Where: `spell/support_effects.ex`, `zone/instance.ex`

@@ -66,8 +66,8 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     * SpellCounter (2): the target's cast stops (`{:interrupt_cast, guid}`).
     * RemoveStealth (84): stealth auras.
 
-  **Other**: ThreatModification (46, dataBits00 2 drops the caster from the
-  target's threat list: `{:threat, guid, caster, :drop}`), SummonPet (98,
+  **Other**: ThreatModification (46) drops (mode 2) or scales (Calm's
+  mode-0 telegraph rows) the caster's threat on the creature, SummonPet (98,
   `{:summon_pet, caster, effect}`).
   """
 
@@ -600,11 +600,26 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     |> add_action({:remove_auras, t.unit.guid, :stealth, :removed, []})
   end
 
-  # dataBits00 2: drop all threat on the target toward the caster (Stalker
-  # "Drop Threat for Tactical Retreat"). Other modes aren't in the starting kits.
+  # Calm's mode-0 telegraph rows scale current threat by dataBits01 (0.75
+  # on all ranks). Other mode-0 forms are not verified. Mode 2 is a full drop.
   defp run(@effect_threat_modification, effect, effect_id, t, index, _spell4, caster, acc) do
-    if Map.get(t.unit, :type) == :creature and Map.get(effect, :dataBits00, 0) == 2 do
-      acc |> listed(t, index, effect, effect_id) |> add_action({:threat, t.unit.guid, caster.guid, :drop})
+    change =
+      case {Map.get(effect, :dataBits00, 0), effect} do
+        {2, _} ->
+          :drop
+
+        {0, %{targetFlags: 0x04, dataBits01: bits}} ->
+          factor = float(bits, 1.0)
+          if factor > 0.0 and factor < 1.0, do: {:scale, factor}
+
+        _ ->
+          nil
+      end
+
+    if Map.get(t.unit, :type) == :creature and change != nil do
+      acc
+      |> listed(t, index, effect, effect_id)
+      |> add_action({:threat, t.unit.guid, caster.guid, change})
     else
       acc
     end

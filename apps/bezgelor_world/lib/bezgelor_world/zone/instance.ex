@@ -5917,6 +5917,20 @@ defmodule BezgelorWorld.Zone.Instance do
     }
   end
 
+  # Scale current threat without creating an entry or changing combat participation.
+  defp aura_action(state, _guid, {:threat, creature, caster, {:scale, factor}}) do
+    %{
+      state
+      | zone_creatures:
+          Creatures.update(state.zone_creatures, creature, fn c ->
+            update_in(
+              c.ai.threat_table,
+              &Map.replace_lazy(&1, caster, fn current -> round(current * factor) end)
+            )
+          end)
+    }
+  end
+
   # Extra (or less) threat from a damage effect's threat multipliers; never
   # below 1 for a unit already on the list.
   defp aura_action(state, _guid, {:threat, creature, attacker, {:add, amount}}) do
