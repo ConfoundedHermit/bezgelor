@@ -13,11 +13,16 @@ defmodule BezgelorWorld.DeathZoneTest do
   alias BezgelorProtocol.Packets.World.{ClientRequestActionSetChanges, ServerEntityStatUpdateFloat}
   alias BezgelorWorld.Ability.Wallet
   alias BezgelorWorld.Death
+  alias BezgelorWorld.Instances.Rules
   alias BezgelorWorld.Spell.Vital
-  alias BezgelorWorld.Zone.Pets
+  alias BezgelorWorld.Zone.{Pets, PvpHooks}
 
   @northern_wilds 426
   @protogames_academy 3173
+  # Expedition without a Holo-Crypt or a defined start.
+  @instance_test_world 37
+  @walatiki 797
+  @warplots_map 1610
   @level 3
 
   setup do
@@ -624,6 +629,23 @@ defmodule BezgelorWorld.DeathZoneTest do
   end
 
   describe "instances" do
+    test "a Holo-Crypt wake with no destination restores Focus in place" do
+      rules(:gentle, %{countdown_ms: 0})
+      zone = start_zone(world_id: @instance_test_world)
+      position = {20.0, 10.0, 30.0}
+      guid = enter(zone, connection(), position: position, character: [class: 4])
+      collect_packets(200)
+      set_focus(zone, guid, 100.0)
+
+      assert Rules.kind(@instance_test_world) == :expedition
+      assert die(zone, guid).flags == Death.flag(:holocrypt) + Death.flag(:exit_instance)
+      Instance.resurrect(zone, guid, Death.flag(:holocrypt))
+
+      assert_revived_focus(zone, guid, 100.0, 420.0)
+      assert {:ok, %{position: ^position}} = Instance.get_entity(zone, guid)
+      refute_receive {:teleport_to, _}
+    end
+
     test "Holo-Crypt (the start) and Exit Instance, no Wake Here" do
       rules(:gentle, %{countdown_ms: 0})
 
@@ -648,7 +670,7 @@ defmodule BezgelorWorld.DeathZoneTest do
       assert_receive {:teleport_to, %{source: :holocrypt, world_id: @protogames_academy}}, 2_000
     end
 
-    test "the Holo-Crypt is refused while a member of the group fights in the instance, also to the auto-release" do
+    test "the Holo-Crypt restores Focus only after the same-instance group fight ends" do
       alias BezgelorWorld.Group.Manager
 
       rules(:gentle, %{countdown_ms: 0, force_rez_ms: 300})
@@ -662,7 +684,10 @@ defmodule BezgelorWorld.DeathZoneTest do
         )
 
       [dead_id, fighter_id] = [9_450_001, 9_450_002]
-      dead = enter(zone, connection(), id: dead_id, position: start, character: [level: 10])
+
+      dead =
+        enter(zone, connection(), id: dead_id, position: start, character: [level: 10, class: 4])
+
       fighter = enter(zone, connection(), id: fighter_id, position: start, character: [level: 10])
       Manager.sync()
       {:ok, group} = Manager.form_group([dead_id, fighter_id], dead_id)
@@ -681,18 +706,42 @@ defmodule BezgelorWorld.DeathZoneTest do
       damage(zone, creature, fighter, 1)
       collect_packets(300)
 
-      die(zone, dead)
+      set_focus(zone, dead, 100.0)
+      assert die(zone, dead).force_ms == 300
       Instance.resurrect(zone, dead, Death.flag(:holocrypt))
       assert await_dead_show().flags == Death.flag(:holocrypt) + Death.flag(:exit_instance)
-      # The auto-release (300 ms) waits for the fight too.
+
+      # The initial auto-release also passes without waking or restoring Focus.
       refute_receive {:teleport_to, _}, 600
       assert health(zone, dead) == 0
 
-      # The fight over, the Holo-Crypt opens.
+      info = :sys.get_state(zone_server(zone)).player_info[dead]
+      assert Vital.value(info, Vital.focus()) == 100.0
+
+      # Do not reselect Holo-Crypt. The timer retries after five seconds.
       damage(zone, creature, fighter, 10_000_000)
-      collect_packets(300)
-      Instance.resurrect(zone, dead, Death.flag(:holocrypt))
-      assert_receive {:teleport_to, %{source: :holocrypt, world_id: @protogames_academy}}, 2_000
+      assert_receive {:teleport_to, %{source: :holocrypt, world_id: @protogames_academy}}, 7_000
+      assert_revived_focus(zone, dead, 100.0, 420.0)
+    end
+  end
+
+  describe "revival by world kind without a PvP match" do
+    for {kind, world} <- [{:pvp, @walatiki}, {:warplot, @warplots_map}] do
+      test "Wake Here fills Focus and sends the update in a #{kind} world" do
+        {kind, world} = unquote({kind, world})
+        rules(:gentle, %{countdown_ms: 0, cost: 0, force_rez_ms: 0})
+        zone = start_zone(world_id: world)
+        guid = enter(zone, connection(), character: [class: 4])
+        collect_packets(200)
+        set_focus(zone, guid, 100.0)
+
+        assert Rules.kind(world) == kind
+        refute PvpHooks.pvp?(:sys.get_state(zone_server(zone)))
+        assert Bitwise.band(die(zone, guid).flags, Death.flag(:wake_here)) != 0
+        Instance.resurrect(zone, guid, Death.flag(:wake_here))
+
+        assert_revived_focus(zone, guid, 100.0, 840.0)
+      end
     end
   end
 
