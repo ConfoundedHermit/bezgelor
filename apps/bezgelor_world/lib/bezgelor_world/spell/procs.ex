@@ -107,6 +107,7 @@ defmodule BezgelorWorld.Spell.Procs do
   @dealt_crit 145
   @dealt_multi_hit 251
   @glanced 249
+  @dealt_multi_heal 253
   @entered_stealth 217
   @left_stealth 218
   @spell_landed 27
@@ -120,8 +121,8 @@ defmodule BezgelorWorld.Spell.Procs do
 
   @targets_other [4, 12]
 
-  # Selected "On Start" rows only (designed, `Zone.SpecHooks`): Engineer Multi-Hit and Glance, Medic
-  # Multi-Hit, and Spellslinger Flame Burst. Their rows on other triggers do not fire.
+  # These always-present passives expose only selected rows (Zone.SpecHooks).
+  # The Medic's Dual Shock row is gated separately by effect in enabled?/2.
   @only_triggers %{
     58_450 => [@dealt_multi_hit, @glanced],
     52_081 => [@dealt_multi_hit],
@@ -133,6 +134,9 @@ defmodule BezgelorWorld.Spell.Procs do
   # separate Feedback Tier 4 spell modifier on 249, which is not a readiness listener.
   @glance_start_spells [46_707, 58_450]
   @glance_readiness_rows [119_202, 178_862]
+
+  # Medic On Start: the table filters this Dual Shock listener by source group and active bar.
+  @multi_heal_readiness_rows [141_665]
 
   # Only Augmented Blade's verified automatic shutoff listens for this event.
   @vital_changed_rows [210_339]
@@ -155,6 +159,7 @@ defmodule BezgelorWorld.Spell.Procs do
       dealt_crit: @dealt_crit,
       dealt_multi_hit: @dealt_multi_hit,
       glanced: @glanced,
+      dealt_multi_heal: @dealt_multi_heal,
       entered_stealth: @entered_stealth,
       left_stealth: @left_stealth,
       spell_landed: @spell_landed,
@@ -251,10 +256,6 @@ defmodule BezgelorWorld.Spell.Procs do
     end
   end
 
-  defp enabled?(%{spell4_id: spell4_id, effect_id: effect_id}, @glanced)
-       when spell4_id in @glance_start_spells,
-       do: effect_id in @glance_readiness_rows
-
   defp source_excluded?(aura, source) do
     case Map.get(@proc_excluded_source_bases, Map.get(aura, :effect_id)) do
       nil ->
@@ -266,6 +267,13 @@ defmodule BezgelorWorld.Spell.Procs do
         end)
     end
   end
+
+  defp enabled?(%{spell4_id: spell4_id, effect_id: effect_id}, @glanced)
+       when spell4_id in @glance_start_spells,
+       do: effect_id in @glance_readiness_rows
+
+  defp enabled?(aura, @dealt_multi_heal),
+    do: Map.get(aura, :effect_id) in @multi_heal_readiness_rows
 
   defp enabled?(aura, @vital_changed), do: Map.get(aura, :effect_id) in @vital_changed_rows
   defp enabled?(aura, id), do: id in Map.get(@only_triggers, Map.get(aura, :spell4_id), [id])

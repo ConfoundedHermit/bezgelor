@@ -3747,6 +3747,7 @@ defmodule BezgelorWorld.Zone.Instance do
   defp state_action?({:damage, _, _, _}), do: true
   defp state_action?({:node_refused, _, _, _}), do: true
   defp state_action?({:dealt_multi_hit, _, _, _}), do: true
+  defp state_action?({:dealt_multi_heal, _, _, _}), do: true
   defp state_action?({:sap_vital, _, _, _}), do: true
   defp state_action?({:apply_aura, _, _}), do: true
   defp state_action?({:spell_success, _, _}), do: true
@@ -4171,6 +4172,9 @@ defmodule BezgelorWorld.Zone.Instance do
   # A Multi-Hit: the attacker's procs on a Multi-Hit (Spell.Procs).
   defp apply_state_action(state, _guid, {:dealt_multi_hit, attacker, victim, source}),
     do: attacker_procs(state, attacker, :dealt_multi_hit, victim, source)
+
+  defp apply_state_action(state, _guid, {:dealt_multi_heal, healer, target, source}),
+    do: attacker_procs(state, healer, :dealt_multi_heal, target, source)
 
   defp apply_state_action(state, _guid, {:forced_move, target, position}),
     do: forced_move(state, target, position)
@@ -4625,7 +4629,7 @@ defmodule BezgelorWorld.Zone.Instance do
   end
 
   defp impact_in_sight(state, _caster, _target, landed, nil),
-    do: resolve_impact_hits(state, landed)
+    do: resolve_impact_actions(state, landed)
 
   defp impact_in_sight(state, caster, target, landed, blocked) do
     with {_, _, _} = from <- unit_position(state, caster),
@@ -4637,11 +4641,11 @@ defmodule BezgelorWorld.Zone.Instance do
 
       blocked
     else
-      _ -> resolve_impact_hits(state, landed)
+      _ -> resolve_impact_actions(state, landed)
     end
   end
 
-  defp resolve_impact_hits(state, landed) do
+  defp resolve_impact_actions(state, landed) do
     Enum.flat_map(landed, fn
       {:resolve_hit, target, hit} ->
         at = now()
@@ -4659,6 +4663,12 @@ defmodule BezgelorWorld.Zone.Instance do
               {:consume_absorb, guid, damage} -> {:consume_absorb, guid, {:at, at, damage}}
               action -> action
             end)
+        end
+
+      {:resolve_health_heal, target, heal} ->
+        case unit_of(state, target, now()) do
+          %{type: :player} = unit -> Caster.resolve_health_heal(unit, heal)
+          _ -> []
         end
 
       action ->

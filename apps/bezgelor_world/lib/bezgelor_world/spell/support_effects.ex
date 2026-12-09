@@ -91,6 +91,8 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   ServerSpellGo effect info and the actions (CombatLogHeal, `{:heal, guid,
   amount}`, and `{:dealt_heal, caster, target, source}` for the caster's procs on a
   heal landed, `Spell.Procs` trigger 20, even when the target was at full health).
+  Direct player health heals can also report a separate Multi-Heal and proc event.
+  A timed heal keeps its rolls but settles both amounts against the target on impact.
   """
   @spec heal_target(map(), non_neg_integer(), map(), map(), map(), keyword()) :: {map(), list()}
   def heal_target(effect, effect_id, target, spell4, caster_unit, opts) do
@@ -102,36 +104,89 @@ defmodule BezgelorWorld.Spell.SupportEffects do
         factor -> %{d | adjusted_damage: round(d.adjusted_damage * factor)}
       end
 
+    heal = %{
+      effect: effect,
+      spell4: spell4,
+      caster: caster_unit,
+      roll: d,
+      announce_cast_id: opts[:announce_cast_id],
+      multi_heal: multi_heal_amount(caster_unit, target, d.adjusted_damage, opts),
+      source: %{spell4_id: spell4.id, root_spell4_id: Keyword.get(opts, :root_spell4_id, 0)}
+    }
+
+    info = %{entry: effect, effect_unique_id: effect_id}
+
+    if opts[:defer_health_heal] do
+      {Map.put(info, :hit_result, d.combat_result), [{:resolve_health_heal, target.guid, heal}]}
+    else
+      {result, actions} = land_health_heal(target, heal)
+      {Map.put(info, :damage, result), actions}
+    end
+  end
+
+  @doc false
+  @spec resolve_health_heal(map(), map()) :: {map(), [tuple()]}
+  def resolve_health_heal(target, heal), do: land_health_heal(target, heal)
+
+  defp land_health_heal(target, heal) do
+    %{effect: effect, spell4: spell4, caster: caster_unit, roll: d, source: source} = heal
     missing = max(Map.get(target, :max_health, 0) - Map.get(target, :health, 0), 0)
     healed = min(d.adjusted_damage, missing)
     overheal = d.adjusted_damage - healed
+    result = Map.merge(d, %{adjusted_damage: healed, overkill_amount: overheal})
 
-    info = %{
-      entry: effect,
-      effect_unique_id: effect_id,
-      damage: Map.merge(d, %{adjusted_damage: healed, overkill_amount: overheal})
-    }
+    primary = cast_data(caster_unit, target, spell4, d.combat_result)
+    actions = health_heal_actions(:heal, effect, caster_unit, target, primary, healed, overheal)
+    landed = [{:dealt_heal, caster_unit.guid, target.guid, source}]
 
+    {extra_actions, extra_procs} =
+      case heal.multi_heal do
+        0 ->
+          {[], []}
+
+        amount ->
+          restored = min(amount, missing - healed)
+          extra = cast_data(caster_unit, target, spell4, @combat_result_hit)
+
+          extra_actions =
+            health_heal_actions(
+              :multi_heal,
+              effect,
+              caster_unit,
+              target,
+              extra,
+              restored,
+              amount - restored
+            )
+
+          # Like the primary heal, a positive extra heal lands even if it all overheals.
+          {extra_actions, [{:dealt_multi_heal, caster_unit.guid, target.guid, source}]}
+      end
+
+    {result,
+     actions ++
+       extra_actions ++ crit_procs(d, caster_unit, target, source) ++ landed ++ extra_procs}
+  end
+
+  defp multi_heal_amount(%{type: :player} = caster, %{type: :player}, amount, opts) do
+    if Keyword.get(opts, :multi_heal, false),
+      do: DamageCalculator.multi_heal_amount(caster, amount, opts),
+      else: 0
+  end
+
+  defp multi_heal_amount(_caster, _target, _amount, _opts), do: 0
+
+  defp health_heal_actions(kind, effect, caster, target, cast, healed, overheal) do
     log =
       encode(%ServerCombatLog{
         entry:
-          {:heal,
-           %{
-             amount: healed,
-             overheal: overheal,
-             effect_type: @effect_heal,
-             cast_data: cast_data(caster_unit, target, spell4, d.combat_result)
-           }}
+          {kind,
+           %{amount: healed, overheal: overheal, effect_type: @effect_heal, cast_data: cast}}
       })
 
     heal = if healed > 0, do: [{:heal, target.guid, healed}], else: []
-    threat = HealThreat.action(caster_unit, target, effect, healed, :heal)
-    source = %{spell4_id: spell4.id, root_spell4_id: Keyword.get(opts, :root_spell4_id, 0)}
-    landed = [{:dealt_heal, caster_unit.guid, target.guid, source}]
-
-    {info,
-     [{:to_all, :server_combat_log, log} | heal] ++
-       threat ++ crit_procs(d, caster_unit, target, source) ++ landed}
+    [{:to_all, :server_combat_log, log} | heal] ++
+      HealThreat.action(caster, target, effect, healed, :heal)
   end
 
   @doc """
@@ -183,12 +238,18 @@ defmodule BezgelorWorld.Spell.SupportEffects do
 
   def apply(@effect_heal, effect, effect_id, t, index, spell4, caster_unit, opts, acc) do
     {targets, actions, proxies} = acc
-    target = t.unit
+    target =
+      case t.unit do
+        %{health_after: health} = unit -> %{unit | health: health}
+        unit -> unit
+      end
+
     # Heals over time (tickTime: Mending Probes) belong to the aura framework.
     periodic? = (Map.get(effect, :tickTime, 0) || 0) > 0
 
     if not periodic? and healable?(target, caster_unit) do
-      {info, new_actions} = heal_target(effect, effect_id, target, spell4, caster_unit, opts)
+      heal_opts = Keyword.put(opts, :multi_heal, not Keyword.get(opts, :periodic_origin, false))
+      {info, new_actions} = heal_target(effect, effect_id, target, spell4, caster_unit, heal_opts)
 
       {List.replace_at(targets, index, %{t | effects: t.effects ++ [info]}), actions ++ new_actions,
        proxies}

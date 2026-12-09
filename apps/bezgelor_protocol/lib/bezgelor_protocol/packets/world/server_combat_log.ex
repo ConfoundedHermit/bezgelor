@@ -23,6 +23,8 @@ defmodule BezgelorProtocol.Packets.World.ServerCombatLog do
     * `{:heal, %{amount, overheal, absorption, effect_type, cast_data}}` -
       CombatLogHeal (type 12): heal and overheal amounts, absorption (unused
       by the client, NexusForever), effect type (8 bits), cast data.
+    * `{:multi_heal, %{...}}` - CombatLogMultiHeal (type 13): the heal entry's
+      fields for the extra heal. The client uses the same reader for types 12 and 13.
     * `{:absorption, %{amount, cast_data}}` - CombatLogAbsorption (type 0).
     * `{:life_steal, %{unit_id, amount, absorption}}` - CombatLogLifeSteal (type 9):
       the unit healed, the health it stole and an absorption (uint32 each; the
@@ -54,6 +56,7 @@ defmodule BezgelorProtocol.Packets.World.ServerCombatLog do
   @type_multi_hit 6
   @type_life_steal 9
   @type_heal 12
+  @type_multi_heal 13
   @type_deflect 17
   @type_immune 18
   @type_mount 25
@@ -110,16 +113,10 @@ defmodule BezgelorProtocol.Packets.World.ServerCombatLog do
      |> PacketWriter.write_uint32(Map.get(l, :absorption, 0))}
   end
 
-  def write(%__MODULE__{entry: {:heal, h}}, writer) do
-    {:ok,
-     writer
-     |> PacketWriter.write_bits(@type_heal, 6)
-     |> PacketWriter.write_uint32(Map.get(h, :amount, 0))
-     |> PacketWriter.write_uint32(Map.get(h, :overheal, 0))
-     |> PacketWriter.write_uint32(Map.get(h, :absorption, 0))
-     |> PacketWriter.write_bits(Map.get(h, :effect_type, 0), 8)
-     |> write_cast_data(h.cast_data)}
-  end
+  def write(%__MODULE__{entry: {:heal, h}}, writer), do: write_heal(writer, @type_heal, h)
+
+  def write(%__MODULE__{entry: {:multi_heal, h}}, writer),
+    do: write_heal(writer, @type_multi_heal, h)
 
   def write(%__MODULE__{entry: {:durability_loss, d}}, writer) do
     {:ok,
@@ -153,6 +150,17 @@ defmodule BezgelorProtocol.Packets.World.ServerCombatLog do
   # DelayDeath aura's spell).
   def write(%__MODULE__{entry: {:delay_death, d}}, writer) do
     {:ok, writer |> PacketWriter.write_bits(@type_delay_death, 6) |> write_cast_data(d.cast_data)}
+  end
+
+  defp write_heal(writer, type, h) do
+    {:ok,
+     writer
+     |> PacketWriter.write_bits(type, 6)
+     |> PacketWriter.write_uint32(Map.get(h, :amount, 0))
+     |> PacketWriter.write_uint32(Map.get(h, :overheal, 0))
+     |> PacketWriter.write_uint32(Map.get(h, :absorption, 0))
+     |> PacketWriter.write_bits(Map.get(h, :effect_type, 0), 8)
+     |> write_cast_data(h.cast_data)}
   end
 
   defp write_damage(writer, type, d) do

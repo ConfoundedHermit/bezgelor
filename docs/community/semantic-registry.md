@@ -699,25 +699,25 @@ Every type's used columns have an entry in the registry (with the data's statist
 | `apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex:663` | function head with a literal id `defp caster_persistence_holds?(%{id: 217_944, prerequisiteIdCasterPersistence: id}, caster)` | 217_944 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/auras.ex:183` | function head with a literal id `defp preserve_rage_drain(%{effect_id: 210_337} = aura, previous)` | 210_337 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:193` | id list attribute `@round_caster_spells` | 40_599 | #837 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:2598` | id list attribute `@unavailable_readiness_prerequisites` | 36_529 | #708 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:3135` | id list attribute `@fields_at_caster` | 35_526 | #238 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4448` | id list attribute `@whirlwind_empower_proxy_rows` | 209_929, 209_930, 209_931, 209_932, 209_933 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4455` | function head with a literal id `defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster)` | 229_867 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4692` | function head with a literal id `defp vital_modifier_stacks(%{id: 210_352}, %{guid: guid} = caster)` | 210_352 | #618 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5305` | function head with a literal id `defp periodic_proxy_enabled?(%{effect_id: 210_304, spell4_id: blade}, holder)` | 210_304 | #550 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5310` | id list attribute `@conditional_stack_proxy_rows` | 137_160, 210_337 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:3137` | id list attribute `@fields_at_caster` | 35_526 | #238 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4492` | id list attribute `@whirlwind_empower_proxy_rows` | 209_929, 209_930, 209_931, 209_932, 209_933 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4499` | function head with a literal id `defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster)` | 229_867 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:4736` | function head with a literal id `defp vital_modifier_stacks(%{id: 210_352}, %{guid: guid} = caster)` | 210_352 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5366` | function head with a literal id `defp periodic_proxy_enabled?(%{effect_id: 210_304, spell4_id: blade}, holder)` | 210_304 | #550 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:5371` | id list attribute `@conditional_stack_proxy_rows` | 137_160, 210_337 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex:147` | id list attribute `@melee_proxy_roots` | 15_997, 37_482 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:59` | id list attribute `@links` | 22522, 42148, 25951, 78061 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:65` | id list attribute `@volatility_links` | 25626, 35741, 25538, 35967 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:83` | id list attribute `@marker_returns` | 23_592 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:84` | id list attribute `@markers` | 35_444 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:132` | id list attribute `@unaimed` | 26_865, 26_867 | #238 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:119` | id list attribute `@only_spells` | 51_963, 56_992, 41_594, 41_579, 61_006, 57_786 | #238 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:125` | id list attribute `@only_triggers` | 58_450, 52_081, 69_704 | #463 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:134` | id list attribute `@glance_start_spells` | 46_707, 58_450 | #708 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:135` | id list attribute `@glance_readiness_rows` | 119_202, 178_862 | #708 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:138` | id list attribute `@vital_changed_rows` | 210_339 | #550 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:143` | id list attribute `@proc_excluded_source_bases` | 210_797, 19_778, 37_163 | #618 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:120` | id list attribute `@only_spells` | 51_963, 56_992, 41_594, 41_579, 61_006, 57_786 | #238 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:126` | id list attribute `@only_triggers` | 58_450, 52_081, 69_704 | #463 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:135` | id list attribute `@glance_start_spells` | 46_707, 58_450 | #708 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:136` | id list attribute `@glance_readiness_rows` | 119_202, 178_862 | #708 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:139` | id list attribute `@multi_heal_readiness_rows` | 141_665 | #708 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:142` | id list attribute `@vital_changed_rows` | 210_339 | #550 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex:147` | id list attribute `@proc_excluded_source_bases` | 210_797, 19_778, 37_163 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex:38` | id list attribute `@verified_stack_flats` | 91_462, 138_554, 138_560, 138_561, 145_187, 147_730, 147_783, 148_057 ... | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex:60` | id list attribute `@verified_stack_multipliers` | 137_162, 137_224, 137_226, 217_981, 221_395 | #618 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex:65` | id list attribute `@redundant_morale_melee_rows` | 126_428, 126_438, 126_448, 126_462, 126_472, 126_482 | #618 |

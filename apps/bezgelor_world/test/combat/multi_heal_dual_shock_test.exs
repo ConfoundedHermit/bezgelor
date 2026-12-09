@@ -1,0 +1,295 @@
+defmodule BezgelorWorld.Combat.MultiHealDualShockTest do
+  use BezgelorDb.DataCase
+
+  import BezgelorWorld.CombatCase
+
+  alias BezgelorData.{Amps, Store}
+  alias BezgelorProtocol.PacketReader
+  alias BezgelorProtocol.Packets.World.ClientRequestActionSetChanges
+  alias BezgelorWorld.Ability.Persistence
+  alias BezgelorWorld.Spell.{Caster, Vital}
+  alias BezgelorWorld.Zone.Instance
+
+  @moduletag timeout: 180_000
+
+  @emission 38_210
+  @mending_probes 25_530
+  @potion_heal 34_985
+  @dual_shock 47_807
+  @readiness 59_037
+  @listener 141_665
+  @direct_heal_group 248
+  @regeneration_amp 860
+  @regeneration_heal 60_970
+  @item_talent_proxy 8_076
+  @item_talent_heal 16_085
+  @heal_log 12
+  @multi_heal_log 13
+
+  setup do
+    old_passives = Application.get_env(:bezgelor_world, :innate_passives, false)
+    Application.put_env(:bezgelor_world, :innate_passives, true)
+    on_exit(fn -> Application.put_env(:bezgelor_world, :innate_passives, old_passives) end)
+    packet_log()
+    {zone, _world} = start_zone()
+    {:ok, zone: zone}
+  end
+
+  test "Dual Shock requires live readiness from Emission's Multi-Heal and consumes it", %{
+    zone: zone
+  } do
+    character = 815
+    medic = medic(zone, character, [@emission, @dual_shock])
+    assert {:ok, %{id: dual_shock}} = Store.get_spell4_for_tier(@dual_shock, 1)
+    assert {:ok, %{id: emission}} = Store.get_spell4_for_tier(@emission, 1)
+    assert @direct_heal_group in Store.get_spell4_groups(emission)
+
+    set_multi_heal_chance(zone, medic, 0.0)
+    heal(zone, medic, @emission, 1)
+    logs = heal_logs(character, 1_700)
+    assert Enum.any?(logs, &match?({@heal_log, ^emission, ^medic, ^medic, n} when n > 0, &1))
+    refute Enum.any?(logs, &match?({@multi_heal_log, _, _, _, _}, &1))
+    refute readiness(zone, medic)
+    assert_unchanged_on_refusal(zone, character, medic, dual_shock, 2)
+
+    set_multi_heal_chance(zone, medic, 1.0)
+    heal(zone, medic, @emission, 3)
+    logs = heal_logs(character, 1_700)
+
+    assert Enum.any?(
+             logs,
+             &match?({@multi_heal_log, ^emission, ^medic, ^medic, n} when n > 0, &1)
+           )
+
+    assert %{caster_guid: ^medic, duration: 5_000} = readiness(zone, medic)
+
+    # Dual Shock's delayed heal can roll on its own. Disable further rolls to isolate
+    # consumption of the existing readiness aura from a newly granted one.
+    set_multi_heal_chance(zone, medic, 0.0)
+    assert_unchanged_on_refusal(zone, character, medic, dual_shock, 4, age_aura: true)
+
+    flush_sent()
+    cast(zone, medic, @dual_shock, medic, 5)
+    assert_receive {:sent, ^character, :server_spell_start, payload}, 1_000
+    assert {:ok, _id, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+    assert {:ok, ^dual_shock, _reader} = PacketReader.read_bits(reader, 18)
+
+    assert eventually(fn -> is_nil(readiness(zone, medic)) end, 1_000)
+    assert Map.has_key?(player_info(zone, medic).caster.cooldowns, dual_shock)
+  end
+
+  test "an actual Multi-Heal still does not ready Dual Shock when it is off the bar", %{
+    zone: zone
+  } do
+    character = 816
+    medic = medic(zone, character, [@emission])
+    set_multi_heal_chance(zone, medic, 1.0)
+
+    heal(zone, medic, @emission, 1)
+    logs = heal_logs(character, 1_700)
+    assert Enum.any?(logs, &match?({@multi_heal_log, _, ^medic, ^medic, n} when n > 0, &1))
+    refute readiness(zone, medic)
+  end
+
+  test "Stalker Regeneration ticks do not Multi-Heal even though their child is instant", %{
+    zone: {world, instance} = zone
+  } do
+    character = 818
+    stalker = enter_player(zone, character, class: 5, level: 50)
+    set_multi_heal_chance(zone, stalker, 1.0)
+    injure(zone, stalker)
+    flush_sent()
+
+    # The identical instant child can Multi-Heal outside the periodic proxy chain.
+    Instance.cast_spell(zone, stalker, %{
+      spell4_id: @regeneration_heal,
+      target_id: stalker,
+      user_initiated: false
+    })
+
+    assert Enum.any?(
+             heal_logs(character, 1_000),
+             &match?({@multi_heal_log, @regeneration_heal, ^stalker, ^stalker, n} when n > 0, &1)
+           )
+
+    assert {:ok, %{spell4IdAugment: augment}} = Amps.get(@regeneration_amp)
+    injure(zone, stalker)
+    flush_sent()
+
+    send(
+      GenServer.whereis(Instance.via_tuple(world, instance)),
+      {:spec_auras, stalker, [], [augment]}
+    )
+
+    logs = heal_logs(character, 3_000)
+
+    assert Enum.any?(
+             logs,
+             &match?({@heal_log, @regeneration_heal, ^stalker, ^stalker, n} when n > 0, &1)
+           )
+
+    refute Enum.any?(
+             logs,
+             &match?({@multi_heal_log, @regeneration_heal, ^stalker, ^stalker, _}, &1)
+           )
+  end
+
+  test "the periodic origin survives another instant proxy before the heal", %{zone: zone} do
+    character = 819
+    warrior = enter_player(zone, character, class: 1, level: 50)
+    set_multi_heal_chance(zone, warrior, 1.0)
+    injure(zone, warrior)
+    flush_sent()
+
+    # Use the real Item Talent 6 proxy as the intermediate cast of a fixture tick.
+    aura = %{caster_guid: warrior, periodic: %{kind: :proxy, spell4_id: @item_talent_proxy}}
+    assert [{:proxy_tick, ^warrior, request}] = Caster.periodic_tick(aura, %{guid: warrior})
+    Instance.cast_spell(zone, warrior, request)
+
+    logs = heal_logs(character, 1_000)
+
+    assert Enum.any?(
+             logs,
+             &match?({@heal_log, @item_talent_heal, ^warrior, ^warrior, n} when n > 0, &1)
+           )
+
+    refute Enum.any?(
+             logs,
+             &match?({@multi_heal_log, @item_talent_heal, ^warrior, ^warrior, _}, &1)
+           )
+  end
+
+  test "ordinary healing ticks and Multi-Heals outside the direct-heal group do not ready Dual Shock",
+       %{
+         zone: zone
+       } do
+    character = 817
+    medic = medic(zone, character, [@mending_probes, @dual_shock])
+    set_multi_heal_chance(zone, medic, 1.0)
+    Instance.change_vital(zone, medic, Vital.resource1(), 1)
+
+    heal(zone, medic, @mending_probes, 1)
+    logs = heal_logs(character, 5_200)
+    assert Enum.any?(logs, &match?({@heal_log, _, ^medic, ^medic, n} when n > 0, &1))
+    refute Enum.any?(logs, &match?({@multi_heal_log, _, _, _, _}, &1))
+    refute readiness(zone, medic)
+
+    refute @direct_heal_group in Store.get_spell4_groups(@potion_heal)
+    injure(zone, medic)
+    flush_sent()
+
+    Instance.cast_spell(zone, medic, %{
+      spell4_id: @potion_heal,
+      target_id: medic,
+      user_initiated: false
+    })
+
+    logs = heal_logs(character, 1_000)
+
+    assert Enum.any?(
+             logs,
+             &match?({@multi_heal_log, @potion_heal, ^medic, ^medic, n} when n > 0, &1)
+           )
+
+    refute readiness(zone, medic)
+  end
+
+  defp medic(zone, character, actions) do
+    Persistence.reset(character)
+    medic = enter_player(zone, character, class: 4, level: 50, health: 1_000_000)
+
+    assert eventually(fn ->
+             Enum.any?(Map.values(auras(zone, medic)), &(&1.effect_id == @listener))
+           end)
+
+    Instance.spec_request(
+      zone,
+      medic,
+      {:changes,
+       %ClientRequestActionSetChanges{
+         actions: actions,
+         action_set_index: 0,
+         action_tiers: [],
+         amps: []
+       }}
+    )
+
+    assert Enum.all?(actions, &(&1 in player_info(zone, medic).spells.action_set))
+    medic
+  end
+
+  defp set_multi_heal_chance(zone, medic, chance) do
+    :ok =
+      Instance.update_entity(zone, medic, &Map.put(&1, :properties, %{29 => 0.0, 154 => chance}))
+  end
+
+  defp injure(zone, medic),
+    do: set_player_health(zone, medic, div(player(zone, medic).max_health, 2))
+
+  defp heal(zone, medic, spell, id) do
+    injure(zone, medic)
+    flush_sent()
+    cast(zone, medic, spell, medic, id)
+  end
+
+  defp readiness(zone, medic) do
+    Enum.find(Map.values(auras(zone, medic)), &(&1.spell4_id == @readiness))
+  end
+
+  defp auras(zone, medic), do: Map.get(player_info(zone, medic), :auras, %{})
+
+  defp player_info(zone, medic), do: zone_state(zone).player_info[medic]
+
+  defp heal_logs(character, wait) do
+    for {:server_combat_log, packet} <- collect(wait, character),
+        {:ok, type, reader} <- [PacketReader.read_bits(PacketReader.new(packet), 6)],
+        type in [@heal_log, @multi_heal_log] do
+      {:ok, amount, reader} = PacketReader.read_uint32(reader)
+      {:ok, _overheal, reader} = PacketReader.read_uint32(reader)
+      {:ok, _absorption, reader} = PacketReader.read_uint32(reader)
+      {:ok, 10, reader} = PacketReader.read_bits(reader, 8)
+      {:ok, caster, reader} = PacketReader.read_uint32(reader)
+      {:ok, target, reader} = PacketReader.read_uint32(reader)
+      {:ok, spell, _reader} = PacketReader.read_bits(reader, 18)
+      {type, spell, caster, target, amount}
+    end
+  end
+
+  defp assert_unchanged_on_refusal(
+         {world, instance},
+         character,
+         medic,
+         spell,
+         cast_id,
+         opts \\ []
+       ) do
+    :sys.replace_state(Instance.via_tuple(world, instance), fn state ->
+      before_press =
+        if opts[:age_aura] do
+          {key, _aura} =
+            Enum.find(state.player_info[medic].auras, fn {_key, aura} ->
+              aura.spell4_id == @readiness
+            end)
+
+          put_in(
+            state.player_info[medic].auras[key].expires_at,
+            System.monotonic_time(:millisecond) - 1
+          )
+        else
+          state
+        end
+
+      request = %{spell4_base_id: @dual_shock, target_id: medic, client_cast_id: cast_id}
+      {:noreply, after_press} = Instance.handle_cast({:cast_spell, medic, request}, before_press)
+      assert after_press.player_info[medic].caster == before_press.player_info[medic].caster
+      assert after_press.player_info[medic].vitals == before_press.player_info[medic].vitals
+      assert after_press.player_info[medic].auras == before_press.player_info[medic].auras
+      state
+    end)
+
+    assert_receive {:sent, ^character, :server_spell_cast_result, payload}, 1_000
+    assert {:ok, ^cast_id, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+    assert {:ok, ^spell, reader} = PacketReader.read_bits(reader, 18)
+    assert {:ok, 0x97, _reader} = PacketReader.read_bits(reader, 9)
+  end
+end

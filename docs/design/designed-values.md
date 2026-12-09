@@ -464,6 +464,23 @@ Within each area the most gameplay-relevant entries come first.
   `Spell.DamageCalculator`, `Spell.Caster`, `ServerCombatLog`. Status: designed (the rules, and that the entry is
   sent for every Multi-Hit), client (the formulas and the entry's layout).
 
+- **Multi-Heal**. A direct player-to-player health heal, including a
+  self-heal, can roll an extra heal using the existing Multi-Hit chance and
+  amount stats. It applies after the main heal, shares the target's health
+  cap, and reports healing and overheal in a separate CombatLogMultiHeal
+  entry (type 13). Later immediate heal rows use the health left by earlier
+  rows of the same cast, including their bonus heals. Timed health heals
+  retain their rolls but settle healing, overheal and threat against current
+  health on impact. A tracked cast announces its primary heal at impact so
+  the client shows the settled amount and generates the primary log itself.
+  Periodic heals, including instant descendants of periodic proxies, do not
+  roll Multi-Heal. Shield heals and life drains are also excluded. The separate
+  proc trigger 253 is scoped to Dual Shock's readiness row.
+  Basis: Spell4Effects 141665 and the client's CombatLogMultiHeal layout.
+  Where: `Spell.DamageCalculator`, `Spell.SupportEffects`, `Spell.Procs` and
+  `ServerCombatLog`. Status: designed (the heal calculation and dispatch
+  scope), client (the event entry layout and readiness row).
+
 - **Crowd control lasts the holder's CC duration factor, and none at 0.** A
   crowd control's duration on a unit is multiplied by its factor: property 165
   (CC Duration Modifier, 1.0 by default) less its CC resilience (GameFormula
@@ -820,12 +837,16 @@ Within each area the most gameplay-relevant entries come first.
   the ability's cast prerequisite 22726 asks for. The Medic's trigger-251 row
   (130893) gives Atomize's Fluff 54913 (prerequisite 22952) while Atomize is
   on the action set; the Engineer's (139875) casts 58451 on its own
-  condition. Nothing else grants these Fluffs. Glanced direct attacks trigger Warrior row 119202
+  condition. The Medic's trigger-253 row (141665) gives Dual Shock's
+  five-second readiness aura 59037 on a qualifying Multi-Heal from spell
+  group 248 when Dual Shock is on the action set (holder prerequisite
+  23994). With refreshed casting data, all nine ranks require that aura
+  (caster prerequisite 36529).
+  Glanced direct attacks trigger Warrior row 119202
   and Engineer row 178862 to ready slotted Atomic Spear and Feedback.
   The separate Feedback tier modifier remains disabled. Other Glance sources,
-  such as Plasma Wall, remain eligible. The non-Glance rows on the Engineer
-  and Medic passives are limited to trigger 251 (Gamma Rays' tier-8 actuator
-  names only its spells and no condition on the holder). Esper 75261 and
+  such as Plasma Wall, remain eligible. The other Engineer and Medic rows do not fire
+  (Gamma Rays' tier-8 actuator names only its spells and no holder condition). Esper 75261 and
   Stalker 70634 have no trigger-251 row and are not cast. The Spellslinger's
   69704 is cast for its trigger-145 row (175756) only (2026-12-08, reports
   1354, 1469, 1588, 1635: "Flame Burst never becomes usable after a crit"): it
@@ -840,7 +861,7 @@ Within each area the most gameplay-relevant entries come first.
   cast them on entry is not shown by any table or capture (first proposed in
   #460, "retail packet data", not supplied). Where: `zone/spec_hooks.ex`
   `@class_start`, `spell/procs.ex` `@only_triggers` and
-  `@glance_readiness_rows`. Status: designed.
+  `@glance_readiness_rows` and `@multi_heal_readiness_rows`. Status: designed.
 - **ForcedMove kinds (dataBits00):** 0, 1, 3 along the caster's facing; 4, 12
   away (the caster backwards, others away from the caster); 9, 10 to the
   primary target (the caster) or pulled to the caster (others); 8, 13 pulled;
