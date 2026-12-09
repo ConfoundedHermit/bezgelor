@@ -315,6 +315,86 @@ defmodule BezgelorWorld.Travel.TeleportTest do
     assert Characters.get_character(character.id).world_id == @world_b
   end
 
+  for {class, resource, grant} <- [{2, "Volatility", 37.0}, {3, "Psi", 3.0}] do
+    @tag class: class
+    test "a full world transfer discards #{resource} and its decay clock",
+         %{character: character, state: state} do
+      state = log_in(state, character)
+      guid = EntityId.player(character.id)
+      source = {@world_a, 1}
+      source_zone = Instance.via_tuple(@world_a, 1)
+      destination_zone = Instance.via_tuple(@world_b, 1)
+
+      # Exercise transfer with both timestamps present. The combat tests cover how the
+      # exit timestamp is recorded; this fixture does not need a combat encounter.
+      exited_at = System.monotonic_time(:millisecond) - 1_000
+
+      :sys.replace_state(source_zone, fn zone ->
+        put_in(zone.player_info[guid][:left_combat_at], exited_at)
+      end)
+
+      assert resource_updates(take_stat_packets(), guid) == []
+      Instance.change_vital(source, guid, 6, unquote(grant))
+
+      grant = unquote(grant)
+
+      assert %{vitals: %{6 => ^grant}, resource_gained_at: gained_at, left_combat_at: ^exited_at} =
+               GenServer.call(source_zone, :get_state).player_info[guid]
+
+      assert gained_at > exited_at
+      assert resource_updates(take_stat_packets(), guid) == [grant]
+
+      assert {:ok, transfer, state} =
+               Teleport.teleport_to(state, %{world_id: @world_b, position: {-5.0, 1.0, 7.0}})
+
+      assert %{world_id: @world_b} = change_world(transfer)
+      assert :error = Instance.get_entity(source, guid)
+      refute Map.has_key?(GenServer.call(source_zone, :get_state).player_info, guid)
+
+      assert {:reply_multi_world_encrypted, entry, state} = WorldEntryHandler.handle(<<>>, state)
+      assert {:server_player_entered_world, _} = List.last(entry)
+      assert state.session_data.world_id == @world_b
+      destination = GenServer.call(destination_zone, :get_state)
+      assert_fresh_builder_state(destination, guid)
+      assert resource_updates(transfer ++ entry ++ take_stat_packets(), guid) == []
+
+      # Move only the entry time past the grace period and run an actual one-second
+      # resource tick. With no subsequent gain, there must be no old pool to drain.
+      # Tick the snapshot so the live destination's existing timer stays alone.
+      entered_at = System.monotonic_time(:millisecond) - 4_000
+      destination = put_in(destination.player_info[guid].entered_at, entered_at)
+      {:noreply, after_tick} = Instance.handle_info({:creature_tick, 4}, destination)
+
+      assert_fresh_builder_state(after_tick, guid)
+      assert resource_updates(take_stat_packets(), guid) == []
+      assert :error = Instance.get_entity(source, guid)
+    end
+  end
+
+  defp assert_fresh_builder_state(zone, guid) do
+    info = zone.player_info[guid]
+    assert Map.get(info.vitals, 6, 0.0) == 0.0
+    assert info[:resource_gained_at] == nil
+    assert info[:left_combat_at] == nil
+  end
+
+  defp take_stat_packets do
+    receive do
+      {:"$gen_cast", {:send_packet, :server_entity_stat_update_float, payload}} ->
+        [{:server_entity_stat_update_float, payload} | take_stat_packets()]
+    after
+      0 -> []
+    end
+  end
+
+  defp resource_updates(packets, guid) do
+    for {:server_entity_stat_update_float, payload} <- packets,
+        {:ok, ^guid, reader} <- [PacketReader.read_uint32(PacketReader.new(payload))],
+        {:ok, 3, reader} <- [PacketReader.read_bits(reader, 5)],
+        {:ok, value, _reader} <- [PacketReader.read_float32(reader)],
+        do: value
+  end
+
   @tag class: 3
   test "spent charges and shared cooldowns travel to the next map",
        %{character: character, state: state} do
