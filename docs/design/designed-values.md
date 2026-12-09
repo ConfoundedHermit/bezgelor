@@ -785,7 +785,8 @@ Within each area the most gameplay-relevant entries come first.
 - **Proc triggers** (Spell4Effects 14 dataBits00): 0 holder died, 12 dealt
   damage, 16 took damage, 20 landed a heal (on itself or another, a heal over
   time's ticks too, even at full health: designed), 44 left combat, 51 avoided an attack, 145 landed a
-  critical hit or heal (direct ones: periodic ticks do not fire it), 217 / 218
+  critical hit or heal (direct ones, plus The Power!'s explicit periodic row
+  208461 for critical Telekinetic Storm ticks in group 607), 217 / 218
   entered / left stealth; other triggers never fire. Target dataBits03 4 and
   12 are the event's other unit, else the holder; dataBits02 chance. Basis:
   proc and target spell names (see `spell/procs.ex`; for 12 the AMP tooltips,

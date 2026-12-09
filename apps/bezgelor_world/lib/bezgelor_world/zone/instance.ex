@@ -5064,6 +5064,9 @@ defmodule BezgelorWorld.Zone.Instance do
             threat_control: threat_control_auras(state, aura.caster_guid)
           ]
 
+          # An evading creature rejects damage even if the tick rolled a result.
+          evading? = Map.get(victim, :evading?, false)
+
           Enum.reduce(Caster.periodic_tick(aura, victim, opts), state, fn
             {:to_all, opcode, data}, state ->
               send_to_players(state, opcode, data, nil)
@@ -5071,6 +5074,21 @@ defmodule BezgelorWorld.Zone.Instance do
 
             {:damage, _target, _amount, _source} = damage, state ->
               apply_state_action(state, attacker, damage)
+
+            # The untagged periodic snapshot deals damage. HoTs do not fire critical-hit procs.
+            {:dealt_crit, caster, target, source}, state
+            when not evading? and not is_map_key(aura.periodic, :kind) ->
+              attacker_procs(
+                state,
+                caster,
+                :dealt_periodic_crit,
+                target,
+                periodic_proc_source(aura, source)
+              )
+
+            # A deflected tick can fire defender procs without opening creature combat.
+            {:avoided, defender, caster, source}, state when not evading? ->
+              avoidance_procs(state, defender, caster, periodic_proc_source(aura, source))
 
             # A player or a friendly creature (a HoT on M.A.C. of the Combat Training Room).
             {:heal, _target, _amount} = heal, state ->
@@ -5111,6 +5129,10 @@ defmodule BezgelorWorld.Zone.Instance do
       end
     end)
   end
+
+  # Retain proc ancestry for these tick events without changing ordinary damage procs.
+  defp periodic_proc_source(%{periodic: periodic}, source),
+    do: %{source | root_spell4_id: Map.get(periodic, :root_spell4_id, source.root_spell4_id)}
 
   # Against a player, a lingering pet aura still uses the owner's damage rules after despawn.
   defp periodic_attacker(state, %{type: :player}, aura) do
@@ -5621,8 +5643,7 @@ defmodule BezgelorWorld.Zone.Instance do
     end
   end
 
-  # The attacker's procs on a hit it landed (`trigger` :dealt_damage or :dealt_crit) unless one of
-  # its procs cast the hit's spell.
+  # The attacker's procs on a hit it landed, unless one of its procs cast the hit's spell.
   defp attacker_procs(state, attacker, trigger, victim, source) do
     if hit_from_proc?(state, attacker, source),
       do: state,
@@ -5630,6 +5651,12 @@ defmodule BezgelorWorld.Zone.Instance do
         state
         |> fire_unit_procs(attacker, trigger, victim, source: source)
         |> esper_hit_procs(attacker, trigger, victim, source)
+  end
+
+  defp avoidance_procs(state, victim, attacker, source) do
+    if hit_from_proc?(state, attacker, source),
+      do: state,
+      else: fire_unit_procs(state, victim, :avoided, attacker, source: source)
   end
 
   defp hit_from_proc?(state, attacker, source) do
@@ -6028,9 +6055,7 @@ defmodule BezgelorWorld.Zone.Instance do
         _ -> state
       end
 
-    if hit_from_proc?(state, attacker, source),
-      do: state,
-      else: fire_unit_procs(state, victim, :avoided, attacker, source: source)
+    avoidance_procs(state, victim, attacker, source)
   end
 
   # An attack glanced: the victim's glance procs (trigger 249).

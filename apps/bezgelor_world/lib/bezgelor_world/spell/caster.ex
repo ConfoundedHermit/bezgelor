@@ -4635,7 +4635,7 @@ defmodule BezgelorWorld.Spell.Caster do
   # Damage over time (a tickTime and a duration): an aura on the target that
   # deals the effect's damage every tick for the duration (`periodic_tick/3`,
   # driven by the zone). The SpellGo entry shows it as a debuff.
-  defp apply_effect(@effect_damage, effect, effect_id, t, index, spell4, caster_unit, _opts, acc)
+  defp apply_effect(@effect_damage, effect, effect_id, t, index, spell4, caster_unit, opts, acc)
        when is_map_key(effect, :tickTime) and
               :erlang.map_get(:tickTime, effect) > 0 and
               is_map_key(effect, :durationTime) and
@@ -4658,7 +4658,8 @@ defmodule BezgelorWorld.Spell.Caster do
           effect: effect,
           spell4: spell4,
           caster: attacker(caster_unit),
-          tick_ms: effect.tickTime
+          tick_ms: effect.tickTime,
+          root_spell4_id: Keyword.get(opts, :root_spell4_id, 0)
         }
       }
 

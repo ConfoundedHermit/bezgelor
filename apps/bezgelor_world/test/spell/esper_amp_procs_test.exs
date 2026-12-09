@@ -13,6 +13,7 @@ defmodule BezgelorWorld.Spell.EsperAmpProcsTest do
 
   import BezgelorWorld.CombatCase
 
+  alias BezgelorCore.AI
   alias BezgelorProtocol.PacketReader
   alias BezgelorWorld.Zone.Instance
 
@@ -24,6 +25,11 @@ defmodule BezgelorWorld.Spell.EsperAmpProcsTest do
   @follow_through 56_992
   @follow_through_empower 56_994
   @telekinetic_strike 32_893
+  @telekinetic_storm {32_814, [32_828, 32_831, 32_832, 32_833, 32_834]}
+  @pyrokinetic_flame {36_821, [43_973]}
+  @crush 32_812
+  @the_power 57_005
+  @the_power_empower 57_006
   @mind_burst 32_809
   @psi_points 6
 
@@ -140,6 +146,181 @@ defmodule BezgelorWorld.Spell.EsperAmpProcsTest do
     take_amp(ctx, 57_005)
     always_crit(ctx)
     assert casts?(ctx, @telekinetic_strike, 57_006, 6)
+  end
+
+  test "The Power!: only its Storm listener fires on a Telekinetic Storm critical tick", ctx do
+    take_amp(ctx, @the_power)
+    id = start_damage_field(ctx, @telekinetic_storm)
+
+    ordinary = damage_tick(ctx, id, 0.0)
+    assert proc_fires(ordinary, ctx.player, @the_power) == %{135_885 => 0, 208_461 => 0}
+
+    critical = damage_tick(ctx, id, 1.0)
+    assert proc_fires(critical, ctx.player, @the_power) == %{135_885 => 0, 208_461 => 1}
+    eventually(fn -> @the_power_empower in starts() end)
+
+    eventually(fn ->
+      zone_state(ctx.zone).player_info[ctx.player].auras
+      |> Map.values()
+      |> Enum.any?(&(&1.spell4_id == @the_power_empower and &1.caster_guid == ctx.player))
+    end)
+  end
+
+  test "Quick Response: a critical Telekinetic Storm tick shortens a running cooldown", ctx do
+    take_amp(ctx, @quick_response)
+    id = start_damage_field(ctx, @telekinetic_storm)
+
+    # Seed a running group-179 timer without imposing Crush's global cooldown.
+    {world, instance} = ctx.zone
+    deadline = now_ms() + 35_000
+
+    :sys.replace_state(Instance.via_tuple(world, instance), fn state ->
+      put_in(state.player_info[ctx.player].caster.cooldowns[@crush], deadline)
+    end)
+
+    ordinary = damage_tick(ctx, id, 0.0)
+    assert proc_fires(ordinary, ctx.player, @quick_response) == %{148_158 => 0}
+    assert ordinary.player_info[ctx.player].caster.cooldowns[@crush] == deadline
+
+    before_crit = now_ms()
+    critical = damage_tick(ctx, id, 1.0)
+    assert proc_fires(critical, ctx.player, @quick_response) == %{148_158 => 1}
+
+    reduced =
+      eventually(fn ->
+        earlier = zone_state(ctx.zone).player_info[ctx.player].caster.cooldowns[@crush]
+        if is_integer(earlier) and earlier < deadline, do: earlier
+      end)
+
+    # Allow for the time spent scheduling the proc cast and observing its result.
+    expected = before_crit + round((deadline - before_crit) * 0.55)
+    assert_in_delta reduced, expected, now_ms() - before_crit + 1
+  end
+
+  test "B-I-N-G-O: a critical Pyrokinetic Flame tick adds one Psi Point", ctx do
+    take_amp(ctx, @bingo)
+    id = start_damage_field(ctx, @pyrokinetic_flame, ground?: true)
+
+    # The root cast gives one Psi independently of the field's ticks.
+    eventually(fn -> psi_points(zone_state(ctx.zone), ctx.player) == 2 end)
+
+    ordinary = damage_tick(ctx, id, 0.0)
+    assert proc_fires(ordinary, ctx.player, @bingo) == %{93_646 => 0}
+    assert psi_points(ordinary, ctx.player) == 2
+
+    critical = damage_tick(ctx, id, 1.0)
+    assert proc_fires(critical, ctx.player, @bingo) == %{93_646 => 1}
+    eventually(fn -> psi_points(zone_state(ctx.zone), ctx.player) == 3 end)
+  end
+
+  test "B-I-N-G-O: a Flame tick cannot proc on a leashing target", ctx do
+    take_amp(ctx, @bingo)
+    id = start_damage_field(ctx, @pyrokinetic_flame, ground?: true)
+    eventually(fn -> psi_points(zone_state(ctx.zone), ctx.player) == 2 end)
+    damage_tick(ctx, id, 0.0)
+
+    # Keep the return journey active through the creature tick before the aura sweep.
+    :ok =
+      Instance.update_creature(ctx.zone, ctx.mob, fn creature ->
+        spot = creature.entity.position
+        home = ahead(spot, 0.0, 200.0)
+        now = now_ms()
+
+        %{creature | ai: AI.start_evade(creature.ai)}
+        |> Map.put(:leash_position, home)
+        |> Map.put(:move, %{from: spot, to: home, started_at: now, arrives_at: now + 60_000})
+      end)
+
+    blocked = damage_tick(ctx, id, 1.0, :evading)
+    assert proc_fires(blocked, ctx.player, @bingo) == %{93_646 => 0}
+    assert psi_points(blocked, ctx.player) == 2
+  end
+
+  defp start_damage_field(ctx, {spell4, fields}, opts \\ []) do
+    # Start with no crit, even if the zone gets to the first tick before we do.
+    {world, instance} = ctx.zone
+
+    :sys.replace_state(Instance.via_tuple(world, instance), fn state ->
+      update_in(
+        state.player_info[ctx.player].properties,
+        &Map.merge(&1, %{34 => 0.0, 102 => 0.0})
+      )
+    end)
+
+    :ok =
+      Instance.update_creature(ctx.zone, ctx.mob, fn creature ->
+        update_in(creature.entity, fn entity ->
+          Map.update(
+            entity,
+            :properties,
+            %{43 => 0.0, 105 => 0.0},
+            &Map.merge(&1, %{43 => 0.0, 105 => 0.0})
+          )
+        end)
+      end)
+
+    Instance.change_vital(ctx.zone, ctx.player, @psi_points, 1)
+    request = %{spell4_id: spell4, target_id: ctx.mob, client_cast_id: 1}
+
+    request =
+      if opts[:ground?],
+        do: Map.put(request, :ground_position, ahead(@pos, 0.0, 4.0)),
+        else: request
+
+    Instance.cast_spell(ctx.zone, ctx.player, request)
+
+    %{effect_unique_id: id} =
+      eventually(fn ->
+        ctx.zone
+        |> creature(ctx.mob)
+        |> Map.get(:auras, %{})
+        |> Map.values()
+        |> Enum.find(fn aura ->
+          aura.spell4_id in fields and match?(%{periodic: %{effect: %{effectType: 8}}}, aura)
+        end)
+      end)
+
+    id
+  end
+
+  defp damage_tick(%{zone: {world, instance}, mob: mob}, id, crit, expected \\ :landed) do
+    :sys.replace_state(Instance.via_tuple(world, instance), fn state ->
+      before = state.zone_creatures.creatures[mob].entity.health
+      at = now_ms()
+
+      prepared =
+        update_in(state.zone_creatures.creatures[mob].auras[id], fn aura ->
+          aura
+          |> put_in([:periodic, :caster, :properties, 34], 0.0)
+          |> put_in([:periodic, :caster, :properties, 102], crit)
+          |> Map.put(:next_tick_at, at)
+        end)
+
+      {:noreply, after_tick} = Instance.handle_info({:creature_tick, 1}, prepared)
+      victim = after_tick.zone_creatures.creatures[mob]
+
+      case expected do
+        :landed ->
+          assert victim.entity.health < before
+
+        :evading ->
+          assert victim.ai.state == :evade
+          assert victim.entity.health == before
+          assert victim.auras[id].next_tick_at > at
+      end
+
+      after_tick
+    end)
+  end
+
+  defp psi_points(state, player), do: state.player_info[player].vitals[@psi_points]
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
+  defp proc_fires(state, player, amp) do
+    for %{spell4_id: ^amp, effect_id: id, proc: proc} <-
+          Map.values(state.player_info[player].auras),
+        into: %{},
+        do: {id, Map.get(proc, :fired, 0)}
   end
 
   # True Sight (57786, report 583), text 533085: "While at or above 3 Psi Points gain an
