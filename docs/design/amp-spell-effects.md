@@ -23,7 +23,7 @@ spell (781). An AMP in the active set has its augment spell on the player as a l
 | ModifySpell (55) | 8 (211 to 213, 277, 612, 852 to 854) | a number of another spell, through `Spell4Modification` | not run | not run (needs a decision) |
 | ModifySpellEffect (56) | 13 (104, 401 to 403, 568 to 570, 574 to 576, 609 to 611) | a number of another spell's effect, through `Spell4EffectModification` | not run | not run (needs a decision) |
 | ModifySpellCooldown (73), lasting | 1 (881, Stalker) | cooldowns, while the AMP is active | runs once on running cooldowns at the cast of the aura, then nothing | **applied** when matching personal and shared cooldowns start, for as long as the aura is active |
-| DelayDeath (121) | 6 (71, 409, 489, 822, 925, 926) | the holder survives a killing blow for a time | not run | not run (needs a decision) |
+| DelayDeath (121) | 6 (71, 409, 489, 822, 925, 926) | delays death or saves the holder, depending on the mode | not run | dispatched by mode; individual follow-ups need separate verification |
 
 The first four property kinds are the "AMP effect that changes other spells" that the data defines without a guess: the
 property's name, its default (1.0) and the sign of the AMP's value (a negative amount on a multiplier that defaults to 1.0)
@@ -78,8 +78,15 @@ casts Atomic Surge and is told 17000; without them 20000).
    * Extract both tables, find the evaluator in the client and implement the 21 AMP rows (and the roughly 250 + 90 rows of ability
      tiers that use the same tables, which would then change spells for everyone).
    * Leave them: the sentence on the roadmap stays true for these 16 AMPs.
-2. **DelayDeath (121).** Six AMPs; each row names a spell (`dataBits01`) and a time (`dataBits02`, 6000 or 3000 or 2000 ms).
-   Nothing says the holder is kept at 1 health (or what the named spell does); the semantics need the client or a capture.
+
+   One tier row is supported without interpreting the modification table. Build 16042 tooltip 515178 and row 188986
+   identify Nano Field's two-second free second press. The server skips only that press's Suit Power cost while its
+   self aura is active, and the existing second-press effect removes the aura. The named type-56 targets do not establish
+   their missing values or the evaluation mode.
+2. **DelayDeath (121).** The shared handler holds a lethally hit player at one health and handles the follow-up by mode.
+   Last Stand (AMP 822) is covered separately through purchase and set selection. Its mode-0 row holds the Stalker for
+   three seconds, starts the periodic heal, and applies a two-minute marker that blocks another save. The zone tests
+   verify that the save rearms after the marker expires. This does not verify the other AMPs' follow-ups.
 3. **CCDurationModifier (165).** Settled (1.1.3, #450): it scales the crowd control the holder suffers. The client's own
    routine (0x140466000, behind `Unit:GetCCDurationModifier` and the Character window) takes CC resilience (GameFormula
    1274 on property 64, at most 40 %) from property 165 and clamps the result to 0..2.0; `Spell.CCResilience` does the same.

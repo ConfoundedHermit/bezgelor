@@ -571,6 +571,19 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
 
     properties = for %{modifier: %{property: p}} <- touched, uniq: true, do: p
 
+    # Updating a conversion's source changes its destination while the conversion is active.
+    properties =
+      if properties == [] do
+        []
+      else
+        dependent =
+          for {_, %{modifier: %{property: destination, conversion: {source, _}}}} <- after_auras,
+              source in properties,
+              do: destination
+
+        Enum.uniq(properties ++ dependent)
+      end
+
     stealth =
       case {Auras.stealthed?(before), Auras.stealthed?(after_auras)} do
         {false, true} -> :entered

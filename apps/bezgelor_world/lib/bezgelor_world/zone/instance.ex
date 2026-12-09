@@ -4700,10 +4700,10 @@ defmodule BezgelorWorld.Zone.Instance do
             []
 
           victim ->
-            controls = threat_control_auras(state, hit.caster.guid)
+            opts = [now: at] ++ live_damage_auras(state, hit.caster.guid)
 
             victim
-            |> Caster.resolve_hit(hit, now: at, threat_control: controls)
+            |> Caster.resolve_hit(hit, opts)
             |> Enum.map(fn
               {:consume_absorb, guid, damage} -> {:consume_absorb, guid, {:at, at, damage}}
               action -> action
@@ -4711,8 +4711,10 @@ defmodule BezgelorWorld.Zone.Instance do
         end
 
       {:resolve_health_heal, target, heal} ->
-        case unit_of(state, target, now()) do
-          %{type: :player} = unit -> Caster.resolve_health_heal(unit, heal)
+        at = now()
+
+        case unit_of(state, target, at) do
+          %{type: :player} = unit -> Caster.resolve_health_heal(unit, heal, at)
           _ -> []
         end
 
@@ -5057,12 +5059,9 @@ defmodule BezgelorWorld.Zone.Instance do
             victim.type != :player or
               DuelHooks.health_after_hit(state, guid, attacker, victim.health) != :drop
 
-          opts = [
-            caster_present: present?,
-            damage_allowed?: damage_allowed?,
-            now: now,
-            threat_control: threat_control_auras(state, aura.caster_guid)
-          ]
+          opts =
+            [caster_present: present?, damage_allowed?: damage_allowed?, now: now] ++
+              live_damage_auras(state, aura.caster_guid)
 
           # An evading creature rejects damage even if the tick rolled a result.
           evading? = Map.get(victim, :evading?, false)
@@ -5146,14 +5145,17 @@ defmodule BezgelorWorld.Zone.Instance do
 
   # Already-launched hits and periodic damage keep their original roll or stats
   # but use the source's current control auras, including any removals.
-  defp threat_control_auras(state, guid) do
+  defp live_damage_auras(state, guid) do
     auras =
       case state.player_info[guid] do
         nil -> Creatures.auras(state.zone_creatures, guid)
         info -> Map.get(info, :auras, %{})
       end
 
-    ThreatControl.damage_auras(auras)
+    [
+      threat_control: ThreatControl.damage_auras(auras),
+      attacker_personal_modifiers: Auras.personal_damage_modifiers(auras)
+    ]
   end
 
   # A unit (player or creature) as spells see it, or nil.
@@ -6085,10 +6087,10 @@ defmodule BezgelorWorld.Zone.Instance do
       else: fire_unit_procs(state, victim, :glanced, attacker, source: source)
   end
 
-  # A player started a cast: stealth breaks unless the spell keeps it
+  # For an eligible attack start, stealth breaks unless the spell keeps it
   # (Spell4.spellCastStealthChange 2; designed reading: 0 and 1 break it).
-  defp aura_action(state, guid, {:cast_started, caster, spell4_id, user_initiated}) do
-    with true <- user_initiated and caster == guid,
+  defp aura_action(state, guid, {:cast_started, caster, spell4_id, check_stealth}) do
+    with true <- check_stealth and caster == guid,
          %{} = info <- state.player_info[caster],
          true <- PlayerAuras.stealthed?(info),
          stealth_change when stealth_change != 2 <-
@@ -6836,6 +6838,7 @@ defmodule BezgelorWorld.Zone.Instance do
     |> Map.put(:cc_states, Auras.cc_states(Map.get(info, :auras, %{}), at))
     |> Map.put(:threat_control, ThreatControl.damage_auras(Map.get(info, :auras, %{})))
     |> Map.put(:personal_damage_modifiers, Auras.personal_damage_modifiers(own_auras))
+    |> Map.put(:forced_actions, BezgelorWorld.Spell.ForcedAction.auras(own_auras))
     |> Map.put(
       :threat_transfers,
       BezgelorWorld.Spell.Auras.threat_transfers(Map.get(info, :auras, %{}))
@@ -6852,6 +6855,7 @@ defmodule BezgelorWorld.Zone.Instance do
     |> Map.merge(PvpHooks.unit_fields_of(info))
     |> Map.put(:interrupt_armor, PlayerAuras.interrupt_armor(info))
     |> Map.merge(%{shield: shield, max_shield: max_shield})
+    |> Map.put(:shield_overloaded?, Enum.any?(active_auras, &match?(%{type: 0x40}, &1)))
     |> Map.put(:stealthed?, PlayerAuras.stealthed?(info))
   end
 

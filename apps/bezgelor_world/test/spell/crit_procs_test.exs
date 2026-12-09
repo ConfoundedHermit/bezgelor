@@ -8,7 +8,7 @@ defmodule BezgelorWorld.Spell.CritProcsTest do
 
   alias BezgelorCore.Telegraph
   alias BezgelorData.Store
-  alias BezgelorWorld.Spell.{Auras, Caster, PlayerProperties, Prerequisite, Procs}
+  alias BezgelorWorld.Spell.{Auras, Caster, ForcedAction, PlayerProperties, Prerequisite, Procs}
   alias BezgelorWorld.Zone.SpecHooks
 
   @pos {100.0, 0.0, 100.0}
@@ -121,6 +121,86 @@ defmodule BezgelorWorld.Spell.CritProcsTest do
     {_c, actions} = cast_and_execute(warrior([], 0.0), request, foe, 10_000)
     assert Enum.any?(landed(actions), &match?({:damage, _, _, _}, &1))
     assert crits(actions) == []
+  end
+
+  test "Lethal's first stealth attack crits through Shred's damage proxy after stealth breaks" do
+    foe = enemy()
+
+    me =
+      warrior([45_057], 0.0)
+      |> Map.merge(%{
+        class: 5,
+        stealthed?: true,
+        properties: PlayerProperties.base(5, 10) |> Map.put(34, 0.0)
+      })
+
+    {_c, passive} = cast_and_execute(me, %{spell4_id: 45_057, user_initiated: false}, foe, 9_999)
+
+    assert [listener] =
+             for(
+               {:apply_aura, guid, %{effect_id: 147_119} = aura} <- passive,
+               guid == me.guid,
+               do: aura
+             )
+
+    {stance_auras, _events} = Auras.add(%{}, listener, 0)
+    assert {^stance_auras, [], []} = Procs.fire(stance_auras, :left_stealth, me.guid, nil, 0)
+
+    assert {_auras, _events, [{holder, %{spell4_id: 60_724} = proc_request}]} =
+             Procs.fire(stance_auras, :entered_stealth, me.guid, nil, 0, random: fn -> 0.0 end)
+
+    assert holder == me.guid
+    {_c, buff} = cast_and_execute(me, proc_request, foe, 9_999)
+
+    assert [aura] =
+             for(
+               {:apply_aura, guid, %{effect_id: 146_910} = aura} <- buff,
+               guid == me.guid,
+               do: aura
+             )
+
+    {auras, _events} = Auras.add(%{}, aura, 0)
+    me = Map.put(me, :forced_actions, ForcedAction.auras(auras))
+
+    # Shred's parent 38765 is not in direct-attack group 333. Its damage child 38767 is.
+    refute 333 in Store.get_spell4_groups(38_765)
+    assert 333 in Store.get_spell4_groups(38_767)
+    request = %{spell4_id: 38_765, target_id: foe.guid}
+
+    {caster, start} = Caster.cast(Caster.new(), request, me, 0)
+    assert {:cast_started, me.guid, 38_765, true} in start
+
+    visible = %{me | stealthed?: false}
+    after_break = %{visible | forced_actions: %{}}
+    {_caster, actions} = run(caster, start, after_break, world([foe], 9_999), start)
+
+    # The child has one damage row, 83788, enabled in all three of its SpellPhase rows.
+    target = foe.guid
+    source = %{spell4_id: 38_767, root_spell4_id: 38_765}
+
+    damage = fn actions ->
+      for {:damage, ^target, amount, ^source} <- landed(actions), do: amount
+    end
+
+    assert crits(actions) == List.duplicate({:dealt_crit, me.guid, target, source}, 3)
+    forced_damage = damage.(actions)
+    assert length(forced_damage) == 3
+
+    for {unit, press} <- [
+          {visible, request},
+          {%{me | forced_actions: %{}}, request},
+          {me, Map.put(request, :periodic_origin, true)}
+        ] do
+      {caster, start} = Caster.cast(Caster.new(), press, unit, 0)
+      {_caster, actions} = run(caster, start, after_break, world([foe], 9_999), start)
+      assert crits(actions) == []
+      ordinary_damage = damage.(actions)
+      assert length(ordinary_damage) == 3
+
+      assert Enum.all?(Enum.zip(forced_damage, ordinary_damage), fn {forced, ordinary} ->
+               ordinary > 0 and forced > ordinary
+             end)
+    end
   end
 
   # The client checks Breaching Strikes' cast prerequisite 22726 (type 15, under spell 54378)

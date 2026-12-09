@@ -504,8 +504,11 @@ defmodule BezgelorWorld.Spell.Auras do
     do: for(%{threat_transfer: share, caster_guid: to} <- Map.values(auras), share > 0, do: {to, share})
 
   @doc "Personal damage modifiers on the target, with their owner and expiry."
-  def personal_damage_modifiers(auras),
-    do: for({_id, %{personal_damage_factor: _} = aura} <- auras, do: aura)
+  def personal_damage_modifiers(auras) do
+    for {_id, aura} <- auras,
+        is_map_key(aura, :personal_damage_factor) or is_map_key(aura, :personal_modifier),
+        do: aura
+  end
 
   @doc "The auras whose DelayDeath (`delay_death`) is held."
   def delay_deaths(auras), do: for(%{delay_death: %{}} = aura <- Map.values(auras), do: aura)

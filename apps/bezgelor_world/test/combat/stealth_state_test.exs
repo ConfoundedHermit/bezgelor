@@ -9,6 +9,8 @@ defmodule BezgelorWorld.Combat.StealthStateTest do
 
   import BezgelorWorld.CombatCase
 
+  alias BezgelorCore.{Entity, EntityId}
+  alias BezgelorProtocol.PacketReader
   alias BezgelorWorld.Zone.{Instance, PlayerAuras}
 
   @moduletag timeout: 120_000
@@ -56,6 +58,133 @@ defmodule BezgelorWorld.Combat.StealthStateTest do
     )
 
     assert {player, false} in stealth_messages()
+  end
+
+  test "equipped default attack leaves Lethal stealth after its opening attack only" do
+    packet_log(false)
+    old_passives = Application.get_env(:bezgelor_world, :innate_passives, false)
+    Application.put_env(:bezgelor_world, :innate_passives, true)
+    on_exit(fn -> Application.put_env(:bezgelor_world, :innate_passives, old_passives) end)
+
+    {zone, world} = start_zone()
+    id = System.unique_integer([:positive])
+    guid = EntityId.player(id)
+    # Death's Light Claws in the primary weapon slot select the armed default (55198).
+    character = %{
+      id: id,
+      class: 5,
+      level: 15,
+      faction_id: 166,
+      equipped: [%{item_id: 16_404, slot: 16}]
+    }
+
+    player = %Entity{guid: guid, type: :player, name: "Stalker", level: 15, position: @pos}
+    conn = connection(id)
+    :ok = Instance.enter(zone, player, character, conn)
+
+    assert %{default_attack: 55_198, spells: %{action_set: slots}} =
+             zone_state(zone).player_info[guid]
+
+    assert 23_148 in slots
+
+    # Enter schedules the stance passive asynchronously. Wait for its actual listener before
+    # triggering it and keep the hostile unit out of the fixture until stealth is established.
+    assert eventually(
+             fn -> player_has_effect?(zone, guid, 147_119) end,
+             5_000,
+             "Lethal passive did not land"
+           )
+
+    cast(zone, guid, {:spell4, @stealth})
+
+    assert eventually(
+             fn -> PlayerAuras.stealthed?(zone_state(zone).player_info[guid]) end,
+             5_000,
+             "Stalker did not enter stealth"
+           )
+
+    assert eventually(
+             fn -> player_has_effect?(zone, guid, 146_910) end,
+             5_000,
+             "Lethal stealth proc did not land"
+           )
+
+    target = spawn_creature(world, ahead(@pos, 0.0, 2.0), level: 15, health: 100_000)
+
+    :ok =
+      Instance.update_creature(zone, target, fn creature ->
+        # 100% Crit Avoidance prevents natural crits, even with the exit-stealth Empower.
+        entity = %{creature.entity | properties: Map.put(creature.entity.properties, 105, 1.0)}
+        creature |> Map.put(:entity, entity) |> Map.put(:auto_attack, false)
+      end)
+
+    view(target, conn)
+    Instance.set_target(zone, guid, target)
+
+    # Analyze Weakness is a normal player press with keep-stealth mode, not an attack.
+    cast(zone, guid, {:spell4, 38_803}, target)
+
+    assert eventually(fn ->
+             Enum.any?(Map.get(creature(zone, target), :auras, %{}), fn {_, aura} ->
+               aura.spell4_id == 60_738
+             end)
+           end)
+
+    assert PlayerAuras.stealthed?(zone_state(zone).player_info[guid])
+    flush_sent()
+
+    Instance.default_attack(zone, guid)
+    first = collect(2_500, id)
+    assert started_spell?(first, 55_198)
+    assert started_spell?(first, 38_765)
+    assert default_damage_results(first, guid, target) == [{38_767, 1}, {38_767, 1}, {38_767, 1}]
+    assert {:server_unit_stealth, <<guid::little-32, 0::8>>} in first
+    refute PlayerAuras.stealthed?(zone_state(zone).player_info[guid])
+
+    Instance.default_attack(zone, guid)
+    second = collect(2_500, id)
+    assert started_spell?(second, 55_198)
+    # The repeat may advance the normal rapid-tap chain or restart it after its deadline.
+    assert [{spell, 2}, {spell, 2}, {spell, 2}] = default_damage_results(second, guid, target)
+    assert spell in [38_767, 39_467]
+  end
+
+  defp player_has_effect?(zone, guid, effect_id) do
+    Enum.any?(Map.get(zone_state(zone).player_info[guid], :auras, %{}), fn {_, aura} ->
+      aura.effect_id == effect_id
+    end)
+  end
+
+  defp started_spell?(packets, spell4_id) do
+    Enum.any?(packets, fn
+      {:server_spell_start, data} ->
+        {:ok, _, reader} = PacketReader.read_uint32(PacketReader.new(data))
+        {:ok, id, _reader} = PacketReader.read_bits(reader, 18)
+        id == spell4_id
+
+      _ ->
+        false
+    end)
+  end
+
+  defp default_damage_results(packets, guid, target) do
+    for {:server_combat_log, data} <- packets,
+        result = shred_damage_result(data, guid, target),
+        result != nil,
+        do: result
+  end
+
+  defp shred_damage_result(data, guid, target) do
+    with {:ok, 3, reader} <- PacketReader.read_bits(PacketReader.new(data), 6),
+         {:ok, _, reader} <- PacketReader.read_bits(reader, 6 * 32 + 3 + 3 + 8),
+         {:ok, ^guid, reader} <- PacketReader.read_uint32(reader),
+         {:ok, ^target, reader} <- PacketReader.read_uint32(reader),
+         {:ok, spell, reader} when spell in [38_767, 39_467] <- PacketReader.read_bits(reader, 18),
+         {:ok, result, _reader} <- PacketReader.read_bits(reader, 4) do
+      {spell, result}
+    else
+      _ -> nil
+    end
   end
 
   test "a player who arrives later is told of the stealthed one" do

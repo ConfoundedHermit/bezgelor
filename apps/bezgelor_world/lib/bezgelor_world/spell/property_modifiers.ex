@@ -23,7 +23,9 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
       budget or Support Power amount is set, else a percentage when
       dataBits02 is; level scaling applies alongside either.
 
-  Unlike NexusForever (whose removal is a TODO), modifiers end with their aura.
+  The class rating conversions (type 145) add a fraction of one effective
+  rating to another without reducing the source. Like type 11 modifiers, they
+  end with their aura.
   """
 
   alias BezgelorData.Store
@@ -32,6 +34,7 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
   # SpellEffectParameterType ItemBudget
   @item_budget 18
   @support_power 13
+  @unit_property_conversion 0x91
 
   # Build 16042 class tooltips with explicit per-stack amounts. The stack
   # group sets the cap, not the modifier rule (docs/design/designed-values.md).
@@ -80,6 +83,36 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
     }
   end
 
+  @doc "A supported type 145 rating conversion, or nil for an unverified row."
+  @spec conversion_from_effect(map()) :: map() | nil
+  def conversion_from_effect(%{
+        id: id,
+        effectType: @unit_property_conversion,
+        dataBits00: 47,
+        dataBits01: 60,
+        dataBits02: bits
+      })
+      when id in [157_947, 229_304] do
+    # Power Converter (tooltip 533141) and Eradicate (450095).
+    case float(bits) do
+      fraction when fraction > 0.0 ->
+        %{
+          property: 60,
+          priority: 0,
+          percentage: 0.0,
+          flat: 0.0,
+          per_level: 0.0,
+          budget: 0.0,
+          conversion: {47, fraction}
+        }
+
+      _ ->
+        nil
+    end
+  end
+
+  def conversion_from_effect(_effect), do: nil
+
   defp percentage(%{id: id}) when id in @redundant_morale_melee_rows, do: 0.0
   defp percentage(effect), do: float(Map.get(effect, :dataBits02, 0))
 
@@ -124,9 +157,13 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
   """
   @spec apply(map(), [map()], pos_integer(), (non_neg_integer() -> number())) :: map()
   def apply(properties, auras, level, default \\ fn _ -> 0.0 end) do
-    auras
-    |> Enum.filter(&match?(%{modifier: %{}}, &1))
-    |> Enum.map(&stacked_modifier/1)
+    {conversions, ordinary} =
+      auras
+      |> Enum.filter(&match?(%{modifier: %{}}, &1))
+      |> Enum.map(&stacked_modifier/1)
+      |> Enum.split_with(&Map.has_key?(&1, :conversion))
+
+    ordinary
     |> Enum.sort_by(& &1.priority, :desc)
     |> Enum.reduce(properties, fn m, props ->
       value = Map.get_lazy(props, m.property, fn -> default.(m.property) end) / 1
@@ -141,6 +178,16 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
 
       value = if m.per_level != 0.0, do: value + m.per_level * level, else: value
       Map.put(props, m.property, value)
+    end)
+    |> then(fn effective ->
+      Enum.reduce(conversions, effective, fn %{
+                                               property: destination,
+                                               conversion: {source, fraction}
+                                             },
+                                             props ->
+        amount = Map.get_lazy(effective, source, fn -> default.(source) end) * fraction
+        Map.update(props, destination, default.(destination) + amount, &(&1 + amount))
+      end)
     end)
   end
 

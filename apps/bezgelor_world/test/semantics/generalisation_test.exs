@@ -236,17 +236,17 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
     Map.get(effect, :prerequisiteIdCasterApply, 0) != 0 or Map.get(effect, :prerequisiteIdTargetApply, 0) != 0 or
       (Map.get(effect, :effectType) == 0x1A and Map.get(effect, :dataBits06, 0) != 0) or
       AuraEffects.force_remove_prerequisite(effect) != nil or
-      cooldown_persistence_gate?(effect)
+      handled_persistence_gate?(effect)
   end
 
-  # A lasting ModifySpellCooldown follows the aura path, which checks persistence on application.
-  defp cooldown_persistence_gate?(
-         %{effectType: 0x49, prerequisiteIdCasterPersistence: id} = effect
+  # These supported lasting effects check their caster persistence on application.
+  defp handled_persistence_gate?(
+         %{effectType: type, prerequisiteIdCasterPersistence: id} = effect
        )
-       when is_integer(id) and id > 0,
+       when type in [0x18, 0x49] and is_integer(id) and id > 0,
        do: AuraEffects.handles?(effect)
 
-  defp cooldown_persistence_gate?(_effect), do: false
+  defp handled_persistence_gate?(_effect), do: false
 
   test "lasting cooldown modifier coverage accounts for the caster persistence gate" do
     # This self-targeted modifier requires the caster to be in combat.

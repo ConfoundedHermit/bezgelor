@@ -5737,8 +5737,8 @@
     },
     "24": {
       "name": "ForcedAction",
-      "meaning": "Forces the target to act; dataBits03 a chance ('Attacks from Stealth have a $(eff=146910.data03pct) chance to land a Critical Hit'). Not implemented.",
-      "status": "hypothesis",
+      "meaning": "A temporary forced combat outcome. The verified Lethal stance row gives its direct attack from stealth a critical hit.",
+      "status": "probable",
       "hypotheses": [],
       "evidence": [
         {
@@ -5756,14 +5756,31 @@
           "kind": "data-correlation",
           "source": "Spell4Effects.tbl (Spell4Effects.json)",
           "note": "95 rows in 83 spells; 87 with a duration, 0 with a tickTime, 0 with parameters"
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects rows 147119 and 146910 and en-US tooltips 436111 / 562203",
+          "note": "Lethal's enter-stealth proc applies row 146910 for direct attacks in group 333. The aura requires the Lethal passive and stealth. Armed default attack 55198 preserves stealth on its launcher; the selected attack proxy breaks stealth by its own Spell4Aura rule."
         }
       ],
-      "consumers": [],
+      "consumers": [
+        "apps/bezgelor_world/lib/bezgelor_world/spell/forced_action.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex"
+      ],
       "tests": [
+        "apps/bezgelor_world/test/spell/crit_procs_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
-      "special_cases": [],
-      "next_experiment": "Read the 75 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/forced_action.ex",
+          "match": "146_910",
+          "ids": [146910],
+          "issue": "#237",
+          "reason": "Build 16042 Lethal tooltip and stealth proc identify the first eligible direct attack. Other ForcedAction rows do not use this rule."
+        }
+      ],
+      "next_experiment": "Resolve when Sentinel spends a deflect across travel, multieffect attacks and ordinary deflection. Identify Rive's trigger 6 event before enabling its follow-up.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
@@ -9454,8 +9471,8 @@
     },
     "55": {
       "name": "ModifySpell",
-      "meaning": "Named ModifySpell by the client's SpellEffectType enum; what it does and how its data columns are read is not established.",
-      "status": "unknown",
+      "meaning": "A modification to another spell. Nano Field row 188986 makes the second press cost no Suit Power for two seconds.",
+      "status": "probable",
       "hypotheses": [],
       "evidence": [
         {
@@ -9473,14 +9490,38 @@
           "kind": "data-correlation",
           "source": "Spell4Effects.tbl (Spell4Effects.json)",
           "note": "255 rows in 236 spells; 206 with a duration, 0 with a tickTime, 0 with parameters"
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
+          "note": "Tooltip 515178 names the free second press. The self aura on 73025 names second-press base 23531 and its 2000 ms duration. Ranked second-press casts force-remove that aura."
         }
       ],
-      "consumers": [],
-      "tests": [
-        "apps/bezgelor_world/test/semantics/generalisation_test.exs"
+      "consumers": [
+        "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/vital.ex"
       ],
-      "special_cases": [],
-      "next_experiment": "No tooltip names its columns: find the client code that reads the type, or a retail capture of one of its 236 spells.",
+      "tests": [
+        "apps/bezgelor_world/test/semantics/generalisation_test.exs",
+        "apps/bezgelor_world/test/spell/nano_field_cost_zone_test.exs"
+      ],
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+          "match": "188_986",
+          "ids": [188986],
+          "issue": "#237",
+          "reason": "Only the Nano Field cost exemption is verified."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/vital.ex",
+          "match": "base == 23_531",
+          "ids": [23531, 73025],
+          "issue": "#237",
+          "reason": "Only Nano Field's second press uses this self aura to waive Suit Power."
+        }
+      ],
+      "next_experiment": "Decode Spell4Modification selectors, parameters, and evaluation types before enabling other rows.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
@@ -10216,8 +10257,8 @@
     },
     "64": {
       "name": "ShieldOverload",
-      "meaning": "Named ShieldOverload by the client's SpellEffectType enum; what it does and how its data columns are read is not established.",
-      "status": "unknown",
+      "meaning": "Verified class rows temporarily disable ordinary shield absorption without spending the stored shield.",
+      "status": "probable",
       "hypotheses": [],
       "evidence": [
         {
@@ -10235,14 +10276,32 @@
           "kind": "data-correlation",
           "source": "Spell4Effects.tbl (Spell4Effects.json)",
           "note": "55 rows in 47 spells; 53 with a duration, 0 with a tickTime, 0 with parameters"
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
+          "note": "Unstable Anomaly 491679, Dematerialize 512953 and 630752, Meltdown 533208, and Phlebotomize 514827 identify a timed shield deactivation."
         }
       ],
-      "consumers": [],
-      "tests": [
-        "apps/bezgelor_world/test/semantics/generalisation_test.exs"
+      "consumers": [
+        "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/zone/instance.ex"
       ],
-      "special_cases": [],
-      "next_experiment": "No tooltip names its columns: find the client code that reads the type, or a retail capture of one of its 47 spells.",
+      "tests": [
+        "apps/bezgelor_world/test/semantics/generalisation_test.exs",
+        "apps/bezgelor_world/test/spell/shield_overload_test.exs"
+      ],
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+          "match": "[147_229, 176_991, 179_393]",
+          "ids": [147229, 176991, 179393, 193409, 193410, 193411, 193412, 193413],
+          "issue": "#237",
+          "reason": "Tooltip-backed class applications. Other rows and their payloads stay unhandled."
+        }
+      ],
+      "next_experiment": "Establish what happens to regeneration and restoration, and decode nonzero payload columns before enabling other rows.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
@@ -17555,8 +17614,8 @@
     },
     "145": {
       "name": "UnitPropertyConversion",
-      "meaning": "Named UnitPropertyConversion by the client's SpellEffectType enum; what it does and how its data columns are read is not established.",
-      "status": "unknown",
+      "meaning": "The verified class rows add a share of one rating to another, without reducing the source rating.",
+      "status": "probable",
       "hypotheses": [],
       "evidence": [
         {
@@ -17574,14 +17633,32 @@
           "kind": "data-correlation",
           "source": "Spell4Effects.tbl (Spell4Effects.json)",
           "note": "6 rows in 5 spells; 1 with a duration, 0 with a tickTime, 0 with parameters"
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
+          "note": "Eradicate tooltip 450095 and Power Converter tooltip 533141 identify Critical Hit Severity Rating (47) as the source and Multi-Hit Severity Rating (60) as the destination. The row coefficients are 25% and 50%."
         }
       ],
-      "consumers": [],
-      "tests": [
-        "apps/bezgelor_world/test/semantics/generalisation_test.exs"
+      "consumers": [
+        "apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex"
       ],
-      "special_cases": [],
-      "next_experiment": "Read the 8 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
+      "tests": [
+        "apps/bezgelor_world/test/semantics/generalisation_test.exs",
+        "apps/bezgelor_world/test/spell/property_modifiers_test.exs",
+        "apps/bezgelor_world/test/bezgelor_world/zone/spec_hooks_test.exs"
+      ],
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex",
+          "match": "[157_947, 229_304]",
+          "ids": [157947, 229304],
+          "issue": "#237",
+          "reason": "These two class rows are additive rating conversions, without rune stacking or circular inputs."
+        }
+      ],
+      "next_experiment": "Establish the ordering, source property semantics and stacking for non-class conversions before enabling them.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
@@ -17802,7 +17879,7 @@
     },
     "151": {
       "name": "PersonalDmgHealMod",
-      "meaning": "A personal damage or heal multiplier while it lasts. Only Analyze Weakness is implemented: dataBits02 is the damage multiplier against the marked target for the Stalker who marked it.",
+      "meaning": "Scoped damage or health-healing modifiers between an aura holder and its caster. Class tooltip-backed rows are implemented, not general decoding of the type.",
       "status": "probable",
       "hypotheses": [],
       "evidence": [
@@ -17831,15 +17908,22 @@
           "kind": "client-table",
           "source": "Build 16042 Spell4Effects rows 231591–231617 and Analyze Weakness target tooltips 768757–768765",
           "note": "Every rank applies the same 1.2 multiplier for all three rows and specifies that the increase is to damage from the Stalker who marked the target. The rank determines duration."
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
+          "note": "Ruin 510894 and Unsteady Miasma 491687 name specific abilities. Nano Spike 768001 identifies both directions. Sigil 767922 specifies owner-only healing. The referenced class Spell4Aura rows confirm that filtered effects name spell groups, not Spell4GroupList row IDs."
         }
       ],
       "consumers": [
         "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
-        "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex"
+        "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/personal_spell_modifiers.ex"
       ],
       "tests": [
         "apps/bezgelor_world/test/combat/analyze_weakness_test.exs",
-        "apps/bezgelor_world/test/semantics/generalisation_test.exs"
+        "apps/bezgelor_world/test/semantics/generalisation_test.exs",
+        "apps/bezgelor_world/test/combat/personal_spell_modifiers_test.exs"
       ],
       "special_cases": [
         {
@@ -17847,10 +17931,10 @@
           "match": "231_591..231_617",
           "ids": [231591, 231592, 231593, 231594, 231595, 231596, 231597, 231598, 231599, 231600, 231601, 231602, 231603, 231604, 231605, 231606, 231607, 231608, 231609, 231610, 231611, 231612, 231613, 231614, 231615, 231616, 231617],
           "issue": "#237",
-          "reason": "Build 16042 caster and target tooltips identify Analyze Weakness as the marking Stalker's damage bonus. Each rank has three rows with the same multiplier and duration, so a hit uses the bonus once. Other rows remain unhandled."
+          "reason": "Build 16042 caster and target tooltips identify Analyze Weakness as the marking Stalker's damage bonus. Each rank has three rows with the same multiplier and duration, so a hit uses the bonus once. Other type-151 rows use separate rules or remain unhandled."
         }
       ],
-      "next_experiment": "Verify how dataBits00 selects damage and healing and how dataBits01 changes the direction for other spells.",
+      "next_experiment": "Track live Nerve Induction field membership and Tier 8 stacks, verify Fusion Probe removal, and decode the remaining selectors before enabling further rows.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",

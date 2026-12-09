@@ -25,6 +25,26 @@ defmodule BezgelorWorld.Spell.PropertyModifiersTest do
     assert %{7 => 110.0} = PropertyModifiers.apply(%{}, [m], 1, fn 7 -> 100.0 end)
   end
 
+  test "rating conversion adds the modified source without subtracting it" do
+    row = %{id: 157_947, effectType: 145, dataBits00: 47, dataBits01: 60, dataBits02: bits(0.5)}
+    conversion = %{modifier: PropertyModifiers.conversion_from_effect(row)}
+    source_buff = aura(%{dataBits00: 47, dataBits03: bits(50.0)})
+    base = %{47 => 100.0, 60 => 20.0}
+
+    assert PropertyModifiers.apply(base, [conversion, source_buff], 50) == %{
+             47 => 150.0,
+             60 => 95.0
+           }
+
+    assert PropertyModifiers.apply(base, [source_buff, conversion], 50) == %{
+             47 => 150.0,
+             60 => 95.0
+           }
+
+    assert PropertyModifiers.apply(base, [source_buff], 50) == %{47 => 150.0, 60 => 20.0}
+    assert PropertyModifiers.conversion_from_effect(%{row | id: 228_153}) == nil
+  end
+
   test "tank Strikethrough adds unrounded Support Power at the row's priority" do
     effect = %{
       id: 220_114,

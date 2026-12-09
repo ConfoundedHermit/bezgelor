@@ -863,6 +863,78 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
     end
   end
 
+  describe "class rating conversion auras (effect 145)" do
+    @power_converter 727
+    @power_converter_spell 58_994
+    @eradicate 45_000
+    @crit_severity 47
+    @multihit_severity 60
+
+    defp set_source_ratings(pid, crit_severity) do
+      :sys.replace_state(pid, fn state ->
+        update_in(
+          state.player_info[@guid].properties,
+          &Map.merge(&1, %{@crit_severity => crit_severity, @multihit_severity => 40.0})
+        )
+      end)
+    end
+
+    defp rating_with_conversion(pid) do
+      properties = PlayerResources.effective_properties(info(pid))
+      {properties[@crit_severity], properties[@multihit_severity]}
+    end
+
+    test "purchasing Power Converter adds half the source rating only in its active set", %{
+      zone: zone,
+      pid: pid
+    } do
+      enter(zone, 50, 4)
+      set_source_ratings(pid, 200.0)
+      assert rating_with_conversion(pid) == {200.0, 40.0}
+
+      # Critical Hit III supplies the required three first-ring points via its rank chain.
+      amps = AmpWire.cheapest_set(4, [628, @power_converter])
+      assert @power_converter in amps
+      Instance.spec_request(zone, @guid, {:commit_amps, %ClientCommitAmpSpec{amps: amps}})
+      TestHelpers.wait_until(fn -> @power_converter_spell in aura_spells(pid) end)
+      assert @power_converter in info(pid).spec.sets[0].amps
+      assert rating_with_conversion(pid) == {200.0, 140.0}
+
+      # A conversion follows a changed source rating without recasting the AMP.
+      set_source_ratings(pid, 300.0)
+      assert rating_with_conversion(pid) == {300.0, 190.0}
+
+      Instance.spec_request(zone, @guid, {:set_spec, 1})
+      TestHelpers.wait_until(fn -> @power_converter_spell not in aura_spells(pid) end)
+      assert info(pid).spec.active == 1
+      assert rating_with_conversion(pid) == {300.0, 40.0}
+
+      clear_switch_cooldown(pid)
+      Instance.spec_request(zone, @guid, {:set_spec, 0})
+      TestHelpers.wait_until(fn -> @power_converter_spell in aura_spells(pid) end)
+      assert info(pid).spec.active == 0
+      assert rating_with_conversion(pid) == {300.0, 190.0}
+    end
+
+    test "Eradicate adds a quarter of the source rating until switching out", %{
+      zone: zone,
+      pid: pid
+    } do
+      enter(zone, 15, 2)
+      set_source_ratings(pid, 200.0)
+      TestHelpers.wait_until(fn -> rating_with_conversion(pid) == {200.0, 90.0} end)
+      assert @eradicate in aura_spells(pid)
+
+      Instance.spec_request(zone, @guid, {:set_stance, 1})
+      TestHelpers.wait_until(fn -> @eradicate not in aura_spells(pid) end)
+      assert rating_with_conversion(pid) == {200.0, 40.0}
+
+      Instance.spec_request(zone, @guid, {:set_stance, 0})
+      TestHelpers.wait_until(fn -> rating_with_conversion(pid) == {200.0, 90.0} end)
+      assert @eradicate in aura_spells(pid)
+    end
+  end
+
   describe "stance" do
     for {class, stance} <- [{1, "Juggernaut"}, {2, "Provoke"}, {5, "Evasive"}] do
       test "#{stance} grants Strikethrough from Support Power until switching out", %{

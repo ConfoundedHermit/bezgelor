@@ -46,7 +46,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   alias BezgelorProtocol.PacketWriter
   alias BezgelorProtocol.Packets.World.ServerCombatLog
   alias BezgelorWorld.Faction
-  alias BezgelorWorld.Spell.{CooldownModifier, DamageCalculator}
+  alias BezgelorWorld.Spell.{CooldownModifier, DamageCalculator, PersonalSpellModifiers}
   alias BezgelorWorld.Zone.HealThreat
 
   @effect_forced_move 0x03
@@ -92,7 +92,8 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   amount}`, and `{:dealt_heal, caster, target, source}` for the caster's procs on a
   heal landed, `Spell.Procs` trigger 20, even when the target was at full health).
   Direct player health heals can also report a separate Multi-Heal and proc event.
-  A timed heal keeps its rolls but settles both amounts against the target on impact.
+  A timed heal keeps its rolls but settles both amounts against the target on impact,
+  including the owner-specific healing modifiers active then.
   """
   @spec heal_target(map(), non_neg_integer(), map(), map(), map(), keyword()) :: {map(), list()}
   def heal_target(effect, effect_id, target, spell4, caster_unit, opts) do
@@ -110,7 +111,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
       caster: caster_unit,
       roll: d,
       announce_cast_id: opts[:announce_cast_id],
-      multi_heal: multi_heal_amount(caster_unit, target, d.adjusted_damage, opts),
+      multi_heal_severity: roll_multi_heal_severity(caster_unit, target, d.adjusted_damage, opts),
       source: %{spell4_id: spell4.id, root_spell4_id: Keyword.get(opts, :root_spell4_id, 0)}
     }
 
@@ -119,20 +120,23 @@ defmodule BezgelorWorld.Spell.SupportEffects do
     if opts[:defer_health_heal] do
       {Map.put(info, :hit_result, d.combat_result), [{:resolve_health_heal, target.guid, heal}]}
     else
-      {result, actions} = land_health_heal(target, heal)
+      at = opts[:now] || System.monotonic_time(:millisecond)
+      {result, actions} = land_health_heal(target, heal, at)
       {Map.put(info, :damage, result), actions}
     end
   end
 
   @doc false
-  @spec resolve_health_heal(map(), map()) :: {map(), [tuple()]}
-  def resolve_health_heal(target, heal), do: land_health_heal(target, heal)
+  @spec resolve_health_heal(map(), map(), integer()) :: {map(), [tuple()]}
+  def resolve_health_heal(target, heal, at), do: land_health_heal(target, heal, at)
 
-  defp land_health_heal(target, heal) do
+  defp land_health_heal(target, heal, at) do
     %{effect: effect, spell4: spell4, caster: caster_unit, roll: d, source: source} = heal
     missing = max(Map.get(target, :max_health, 0) - Map.get(target, :health, 0), 0)
-    healed = min(d.adjusted_damage, missing)
-    overheal = d.adjusted_damage - healed
+    factor = PersonalSpellModifiers.heal_factor(caster_unit, target, at)
+    amount = if factor == 1.0, do: d.adjusted_damage, else: trunc(d.adjusted_damage * factor)
+    healed = min(amount, missing)
+    overheal = amount - healed
     result = Map.merge(d, %{adjusted_damage: healed, overkill_amount: overheal})
 
     primary = cast_data(caster_unit, target, spell4, d.combat_result)
@@ -140,7 +144,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
     landed = [{:dealt_heal, caster_unit.guid, target.guid, source}]
 
     {extra_actions, extra_procs} =
-      case heal.multi_heal do
+      case max(round(amount * (heal.multi_heal_severity || 0.0)), 0) do
         0 ->
           {[], []}
 
@@ -168,13 +172,12 @@ defmodule BezgelorWorld.Spell.SupportEffects do
        extra_actions ++ crit_procs(d, caster_unit, target, source) ++ landed ++ extra_procs}
   end
 
-  defp multi_heal_amount(%{type: :player} = caster, %{type: :player}, amount, opts) do
+  defp roll_multi_heal_severity(%{type: :player} = caster, %{type: :player}, amount, opts) do
     if Keyword.get(opts, :multi_heal, false),
-      do: DamageCalculator.multi_heal_amount(caster, amount, opts),
-      else: 0
+      do: DamageCalculator.roll_multi_heal_severity(caster, amount, opts)
   end
 
-  defp multi_heal_amount(_caster, _target, _amount, _opts), do: 0
+  defp roll_multi_heal_severity(_caster, _target, _amount, _opts), do: nil
 
   defp health_heal_actions(kind, effect, caster, target, cast, healed, overheal) do
     log =

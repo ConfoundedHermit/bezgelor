@@ -118,7 +118,17 @@ defmodule BezgelorWorld.Combat.AnalyzeWeaknessTest do
       end)
 
     assert proc.duration == duration
-    {Unit.from_creature(state), proc.expires_at}
+    marked = Unit.from_creature(state)
+
+    # The death proc and the three damage rows receive their own insertion
+    # timestamps. Use the actual mark deadline, not the proc's timestamp.
+    deadline =
+      marked.personal_damage_modifiers
+      |> Enum.filter(&(&1.caster_guid == owner and &1.spell4_id == child))
+      |> Enum.map(& &1.expires_at)
+      |> Enum.max(fn -> proc.expires_at end)
+
+    {marked, deadline}
   end
 
   defp hit(attacker, victim, effect, now) do

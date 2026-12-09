@@ -73,7 +73,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
 
   alias BezgelorWorld.Faction
   alias BezgelorWorld.Spell.{CCResilience, InterruptArmor, Prerequisite, PropertyModifiers, SupportEffects, Tether}
-  alias BezgelorWorld.Spell.CooldownModifier
+  alias BezgelorWorld.Spell.{CooldownModifier, ForcedAction, PersonalSpellModifiers}
   alias BezgelorWorld.Spell.ThreatControl
 
   @effect_vital_modifier 0x01
@@ -91,15 +91,19 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   @effect_modify_interrupt_armor 0x34
   @effect_spell_effect_immunity 0x4F
   @effect_spell_dispel 0x35
+  @effect_modify_spell 0x37
+  @effect_shield_overload 0x40
   @effect_facility_modification 0x47
   @effect_modify_spell_cooldown 0x49
   @effect_spell_force_remove 0x50
   @effect_spell_force_remove_channeled 0x33
   @effect_stealth 0x53
   @effect_action_bar_set 0x17
+  @effect_forced_action 0x18
   @effect_threat_transfer 0x2F
   @effect_aggro_immune 0x4D
   @effect_delay_death 0x79
+  @effect_unit_property_conversion 0x91
   @effect_personal_damage_heal_modifier 0x97
   @effect_disguise 0x1F
   @effect_full_screen_effect 0x5F
@@ -168,17 +172,26 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   def handles?(%{effectType: @effect_modify_spell_cooldown} = effect),
     do: lasting?(effect) and not CooldownModifier.timed_shared_reset?(effect)
 
-  # Only Analyze Weakness is decoded here. Its three rows per rank together
-  # increase damage from the marking Stalker, as stated by the client tooltip.
-  def handles?(%{effectType: @effect_personal_damage_heal_modifier} = effect) do
-    case effect do
-      %{id: id, dataBits00: selector, dataBits01: 1} when id in 231_591..231_617 and selector in [6, 7, 8] ->
-        lasting?(effect)
+  # Analyze Weakness is already decoded as one bonus per rank regardless of school.
+  def handles?(%{effectType: @effect_personal_damage_heal_modifier} = effect),
+    do:
+      lasting?(effect) and
+        (analyze_weakness?(effect) or PersonalSpellModifiers.rule(effect) != nil)
 
-      _ ->
-        false
-    end
-  end
+  # Nano Field's second-press cost exemption, verified by Build 16042 tooltip 515178.
+  def handles?(%{effectType: @effect_modify_spell, id: 188_986, dataBits00: 23_531} = effect),
+    do: lasting?(effect)
+
+  # The verified class rows apply a timed shield disable, not a shield drain.
+  def handles?(%{effectType: @effect_shield_overload, id: id, durationTime: duration})
+      when (id in [147_229, 176_991, 179_393] or id in 193_409..193_413) and is_integer(duration),
+      do: duration > 0 and duration < @endless_duration
+
+  def handles?(%{effectType: @effect_forced_action} = effect),
+    do: lasting?(effect) and match?({:lethal_stealth_crit, _}, ForcedAction.rule(effect))
+
+  def handles?(%{effectType: @effect_unit_property_conversion} = effect),
+    do: lasting?(effect) and is_map(PropertyModifiers.conversion_from_effect(effect))
 
   def handles?(effect) do
     type = Map.get(effect, :effectType, 0)
@@ -203,6 +216,11 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     do: 29_902
 
   defp proc_holder_condition(effect), do: Map.get(effect, :dataBits09, 0)
+
+  defp analyze_weakness?(%{id: id, dataBits00: selector, dataBits01: 1}),
+    do: id in 231_591..231_617 and selector in [6, 7, 8]
+
+  defp analyze_weakness?(_effect), do: false
 
   @doc "Does the effect last (a duration, or until removed)?"
   def lasting?(effect),
@@ -401,8 +419,36 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   end
 
   defp run(@effect_personal_damage_heal_modifier, effect, effect_id, t, i, spell4, caster, acc) do
-    factor = float(Map.get(effect, :dataBits02), 1.0)
-    lasting(effect, effect_id, t, i, spell4, caster, acc, %{personal_damage_factor: factor})
+    extra =
+      if analyze_weakness?(effect),
+        do: %{personal_damage_factor: float(Map.get(effect, :dataBits02), 1.0)},
+        else: %{personal_modifier: PersonalSpellModifiers.rule(effect)}
+
+    lasting(effect, effect_id, t, i, spell4, caster, acc, extra)
+  end
+
+  defp run(@effect_modify_spell, effect, effect_id, t, i, spell4, caster, acc) do
+    if t.unit.guid == caster.guid,
+      do: lasting(effect, effect_id, t, i, spell4, caster, acc, %{}),
+      else: acc
+  end
+
+  defp run(@effect_shield_overload, effect, effect_id, t, i, spell4, caster, acc),
+    do: lasting(effect, effect_id, t, i, spell4, caster, acc, %{})
+
+  defp run(@effect_forced_action, effect, effect_id, t, i, spell4, caster, acc),
+    do:
+      lasting(effect, effect_id, t, i, spell4, caster, acc, %{
+        forced_action: ForcedAction.rule(effect)
+      })
+
+  defp run(@effect_unit_property_conversion, effect, effect_id, t, i, spell4, caster, acc) do
+    if t.unit.guid == caster.guid do
+      modifier = PropertyModifiers.conversion_from_effect(effect)
+      lasting(effect, effect_id, t, i, spell4, caster, acc, %{modifier: modifier})
+    else
+      acc
+    end
   end
 
   # ThreatTransfer (47) mode 0 (dataBits00): while it lasts, dataBits01 (a float) of the threat
