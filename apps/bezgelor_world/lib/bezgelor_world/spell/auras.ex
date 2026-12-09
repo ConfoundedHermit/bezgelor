@@ -57,6 +57,7 @@ defmodule BezgelorWorld.Spell.Auras do
   @default_group 2
   # Ranked Bolster's type-60 cast prerequisite limits only this caster's stacks.
   @bolster_stack_group 2_410
+  @rage_drain_effect 210_337
 
   @doc "An empty container."
   @spec new() :: t()
@@ -84,14 +85,29 @@ defmodule BezgelorWorld.Spell.Auras do
         {auras, events} = remove(auras, {:spell4, aura.spell4_id}, :removed)
         {auras, events ++ [{:removed, aura, :removed}]}
 
-      part_of_application?(auras, aura) ->
-        stacks = auras |> application(aura) |> Enum.map(& &1.stacks) |> Enum.max(fn -> 1 end)
-        aura = %{aura | stacks: stacks}
-        {Map.put(auras, aura.effect_unique_id, aura), [{:added, aura}]}
-
       true ->
-        add_application(auras, aura, stack_count)
+        case application(auras, aura) do
+          [] -> add_application(auras, aura, stack_count)
+          rows -> add_to_application(auras, aura, rows)
+        end
     end
+  end
+
+  defp add_to_application(auras, aura, rows) do
+    stacks = rows |> Enum.map(& &1.stacks) |> Enum.max()
+    aura = %{aura | stacks: stacks}
+
+    {auras, aura} =
+      case Enum.find(rows, &Map.has_key?(&1, :renewal_ticks)) do
+        nil ->
+          {auras, aura}
+
+        lead ->
+          {aura, waiting} = take_waiting_tick(aura, lead.renewal_ticks)
+          {Map.put(auras, lead.effect_unique_id, put_waiting_ticks(lead, waiting)), aura}
+      end
+
+    {Map.put(auras, aura.effect_unique_id, aura), [{:added, aura}]}
   end
 
   defp add_application(auras, aura, stack_count) do
@@ -129,10 +145,9 @@ defmodule BezgelorWorld.Spell.Auras do
               else: 1
 
         {auras, removed} = drop(auras, same, :replaced)
-        aura =
-          %{aura | stacks: stacks}
-          |> keep_waiting_tick(same)
-          |> preserve_rage_drain(same)
+        waiting = waiting_ticks(same, aura.caster_guid)
+        {aura, waiting} = take_waiting_tick(%{aura | stacks: stacks}, waiting)
+        aura = put_waiting_ticks(aura, waiting)
 
         events = removed ++ [{:added, aura}] ++ stack_event(aura, stacks)
         {Map.put(auras, aura.effect_unique_id, aura), events}
@@ -155,39 +170,52 @@ defmodule BezgelorWorld.Spell.Auras do
     end
   end
 
-  # A renewal keeps the tick that is already waiting, so a periodic aura renewed as often as
-  # it ticks still ticks (Nullifier's Affliction: applied every second, damaging every second,
-  # tooltip text 574032). Only the same effect row at the same rate; never a later tick than a
-  # fresh one. `config :bezgelor_world, :refresh_keeps_tick, false` starts the tick over.
-  defp keep_waiting_tick(%{periodic: %{tick_ms: tick}, next_tick_at: fresh} = aura, replaced) do
-    waiting =
-      for %{effect_id: effect, periodic: %{tick_ms: ^tick}, next_tick_at: at} <- replaced,
-          effect == aura.effect_id,
-          do: at
+  # Keep only ticks the old caster could still deliver. A shared stack group
+  # may replace another caster's application, but that is not a renewal.
+  defp waiting_ticks(replaced, caster_guid) do
+    keep? = Application.get_env(:bezgelor_world, :refresh_keeps_tick, true)
 
-    if waiting != [] and Application.get_env(:bezgelor_world, :refresh_keeps_tick, true),
-      do: %{aura | next_tick_at: min(fresh, Enum.min(waiting))},
-      else: aura
+    Enum.reduce(replaced, %{}, fn
+      %{
+        caster_guid: ^caster_guid,
+        effect_id: effect,
+        periodic: %{tick_ms: tick},
+        next_tick_at: at,
+        expires_at: expires_at
+      },
+      waiting
+      when is_integer(at) and (is_nil(expires_at) or at <= expires_at) ->
+        # Rage's 250 ms stack drain keeps its cadence even with the general switch off.
+        if keep? or effect == @rage_drain_effect,
+          do: Map.update(waiting, {effect, tick}, at, &min(&1, at)),
+          else: waiting
+
+      _, waiting ->
+        waiting
+    end)
   end
 
-  defp keep_waiting_tick(aura, _replaced), do: aura
+  defp take_waiting_tick(%{periodic: %{tick_ms: tick}, next_tick_at: fresh} = aura, waiting) do
+    case Map.pop(waiting, {aura.effect_id, tick}) do
+      {nil, waiting} -> {aura, waiting}
+      {at, waiting} -> {%{aura | next_tick_at: min(fresh, at)}, waiting}
+    end
+  end
+
+  defp take_waiting_tick(aura, waiting), do: {aura, waiting}
+
+  # The first row replaces the whole application. Carry unused deadlines on
+  # that row so subsequent rows of this cast can renew their own matching ticks.
+  defp put_waiting_ticks(aura, waiting) when map_size(waiting) == 0,
+    do: Map.delete(aura, :renewal_ticks)
+
+  defp put_waiting_ticks(aura, waiting), do: Map.put(aura, :renewal_ticks, waiting)
 
   defp pending_tick?(%{periodic: %{tick_ms: _}, next_tick_at: next, expires_at: deadline})
        when is_integer(next) and is_integer(deadline) and next <= deadline,
        do: true
 
   defp pending_tick?(_aura), do: false
-
-  # Rage's drain is the first effect of the application. Growing the stack
-  # does not postpone the pending 250 ms tick.
-  defp preserve_rage_drain(%{effect_id: 210_337} = aura, previous) do
-    case Enum.find(previous, &(&1.effect_id == aura.effect_id)) do
-      %{next_tick_at: at} when is_integer(at) -> %{aura | next_tick_at: at}
-      _ -> aura
-    end
-  end
-
-  defp preserve_rage_drain(aura, _previous), do: aura
 
   defp stack_event(aura, stacks) when is_integer(stacks) and stacks > 1,
     do: [{:stacks, aura, stacks}]
@@ -250,9 +278,6 @@ defmodule BezgelorWorld.Spell.Auras do
 
   defp priority(aura), do: rule(aura.spell4_id).priority
   defp oldest(app), do: app |> Enum.map(&(&1[:applied_at] || 0)) |> Enum.min()
-
-  defp part_of_application?(auras, aura),
-    do: Enum.any?(Map.values(auras), &(&1.cast_key == aura.cast_key and &1.spell4_id == aura.spell4_id))
 
   defp application(auras, aura),
     do: Enum.filter(Map.values(auras), &(&1.cast_key == aura.cast_key and &1.spell4_id == aura.spell4_id))

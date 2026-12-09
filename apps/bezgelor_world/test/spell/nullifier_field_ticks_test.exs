@@ -32,6 +32,17 @@ defmodule BezgelorWorld.Spell.NullifierFieldTicksTest do
     }
   end
 
+  defp rage(cast_id, unique_id) do
+    %{
+      affliction(cast_id, unique_id)
+      | effect_id: 210_337,
+        spell4_id: 79_757,
+        type: 26,
+        duration: 0,
+        periodic: %{tick_ms: 250}
+    }
+  end
+
   test "a renewal does not put off the damage tick that is waiting" do
     {auras, _} = Auras.add(Auras.new(), affliction(1, 10), 0)
     {auras, _} = Auras.add(auras, affliction(2, 11), 990)
@@ -48,6 +59,69 @@ defmodule BezgelorWorld.Spell.NullifierFieldTicksTest do
     {auras, _} = Auras.add(auras, affliction(2, 11), 990)
 
     assert {_, []} = Auras.advance_ticks(auras, 1_000)
+  end
+
+  test "Rage keeps its matching drain cadence with general renewal turned off" do
+    Application.put_env(:bezgelor_world, :refresh_keeps_tick, false)
+    on_exit(fn -> Application.delete_env(:bezgelor_world, :refresh_keeps_tick) end)
+
+    previous = rage(1, 10)
+    {auras, _} = Auras.add(Auras.new(), previous, 0)
+    {auras, _} = Auras.add(auras, %{previous | effect_unique_id: 11, cast_id: 2}, 200)
+
+    assert {_, [%{effect_unique_id: 11}]} = Auras.advance_ticks(auras, 250)
+  end
+
+  test "a different effect row or interval starts a fresh tick" do
+    previous = affliction(1, 10)
+    replacement = affliction(2, 11)
+
+    for {aura, expected} <- [
+          {%{replacement | effect_id: previous.effect_id + 1}, 1_990},
+          {%{replacement | periodic: %{tick_ms: 1_500}}, 2_490}
+        ] do
+      {auras, _} = Auras.add(Auras.new(), previous, 0)
+      {auras, _} = Auras.add(auras, aura, 990)
+
+      assert [%{effect_unique_id: 11, next_tick_at: ^expected}] = Map.values(auras)
+      assert {_, []} = Auras.advance_ticks(auras, 1_000)
+    end
+  end
+
+  test "Rage does not inherit a tick from a different interval" do
+    previous = rage(1, 10)
+    replacement = %{previous | effect_unique_id: 11, cast_id: 2, periodic: %{tick_ms: 500}}
+    {auras, _} = Auras.add(Auras.new(), previous, 0)
+    {auras, _} = Auras.add(auras, replacement, 200)
+
+    assert [%{effect_unique_id: 11, next_tick_at: 700}] = Map.values(auras)
+    assert {_, []} = Auras.advance_ticks(auras, 250)
+  end
+
+  test "another Medic replacing a shared Affliction starts a fresh tick" do
+    {auras, _} = Auras.add(Auras.new(), affliction(1, 10), 0)
+    {auras, _} = Auras.add(auras, %{affliction(2, 11) | caster_guid: 2}, 990)
+
+    assert [%{effect_unique_id: 11, caster_guid: 2, next_tick_at: 1_990}] = Map.values(auras)
+    assert {_, []} = Auras.advance_ticks(auras, 1_000)
+  end
+
+  test "Ignite does not inherit a tick that fell after the old expiry" do
+    # Build 16042: Spell4 34754, row 77498, a 1 s tick and a 7.25 s duration.
+    ignite = %{affliction(1, 10) | effect_id: 77_498, spell4_id: 34_754, duration: 7_250}
+    {auras, _} = Auras.add(Auras.new(), ignite, 0)
+
+    auras =
+      Enum.reduce(1..7, auras, fn tick, auras ->
+        {auras, [%{effect_unique_id: 10}]} = Auras.advance_ticks(auras, tick * 1_000)
+        auras
+      end)
+
+    assert [%{next_tick_at: 8_000, expires_at: 7_250}] = Map.values(auras)
+    {auras, _} = Auras.add(auras, %{ignite | cast_id: 2, effect_unique_id: 11}, 7_251)
+
+    assert [%{effect_unique_id: 11, next_tick_at: 8_251}] = Map.values(auras)
+    assert {_, []} = Auras.advance_ticks(auras, 8_000)
   end
 
   test "a first application still waits one tick" do

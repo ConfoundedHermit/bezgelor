@@ -20,6 +20,7 @@ defmodule BezgelorWorld.Spell.PowerHitterStackTest do
         assert [%{stacks: ^count, expires_at: expires_at}] = Map.values(info.auras)
         assert expires_at == now + 10_000
         assert_in_delta severity(info), 1.5 + count * 0.05, 0.000001
+        assert landed_damage(info, 1.0) == {1, 1_500 + 50 * count}
         info
       end)
 
@@ -30,6 +31,7 @@ defmodule BezgelorWorld.Spell.PowerHitterStackTest do
 
     assert remaining == %{}
     assert severity(expired) == 1.5
+    assert landed_damage(expired, 1.0) == {1, 1_500}
   end
 
   test "reducing Empower's count reduces the bonus without starting another timer" do
@@ -46,8 +48,12 @@ defmodule BezgelorWorld.Spell.PowerHitterStackTest do
     {info, _, _} = apply_buff(@player, @cornered, 148_109, 1, 0)
     assert_in_delta PlayerResources.effective_properties(info)[141], 1.095, 0.000001
 
+    assert landed_damage(@player, 0.0) == {2, 1_000}
+    assert landed_damage(info, 0.0) == {2, 1_094}
+
     {info, _, _} = apply_buff(info, @cornered, 148_109, 2, 1_000)
     assert [%{stacks: 1, expires_at: 11_000}] = Map.values(info.auras)
+    assert landed_damage(info, 0.0) == {2, 1_094}
     assert_in_delta PlayerResources.effective_properties(info)[141], 1.095, 0.000001
   end
 
@@ -60,6 +66,32 @@ defmodule BezgelorWorld.Spell.PowerHitterStackTest do
     assert [{:removed, %{cast_id: 2, stacks: 2}, :expired}, {:added, %{cast_id: 3}}] = changes.events
     assert [{:to_all, :server_spell_buff_remove, _}] = packets
     assert_in_delta severity(fresh), 1.55, 0.000001
+  end
+
+  defp landed_damage(info, crit_chance) do
+    properties =
+      info
+      |> PlayerResources.effective_properties()
+      |> Map.merge(%{102 => crit_chance, 154 => 0.0})
+
+    attacker = %{type: :player, level: 50, properties: properties}
+
+    victim = %{
+      level: 50,
+      health: 10_000,
+      properties: %{101 => 0.0, 105 => 0.0, 157 => 0.0, 164 => 0.0}
+    }
+
+    effect = %{effectType: 8, damageType: 1, dataBits00: 0x3F80_0000, dataBits01: 1_000}
+
+    random = fn
+      95, 103 -> 100
+      _low, high -> high - 1
+    end
+
+    assert {:hit, hit} = DamageCalculator.calculate(attacker, victim, effect, random: random)
+    {hit, damage} = DamageCalculator.land(victim, hit)
+    {hit.combat_result, damage}
   end
 
   defp severity(info) do

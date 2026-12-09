@@ -4556,11 +4556,19 @@ defmodule BezgelorWorld.Spell.Caster do
   defp proxy_target_holds?(id, target, caster),
     do: id in [0, nil] or not Prerequisite.handled?(id) or Prerequisite.met?(id, target, caster)
 
-  # Tier 4–8 Whirlwind's Empower proxy follows the instant damage row on the same target.
-  # A landed hit has a damage result even when absorption prevents all health loss.
-  @whirlwind_empower_proxy_rows [209_929, 209_930, 209_931, 209_932, 209_933]
+  # Whirlwind's Empower and Tier 8 Unstable Anomaly's High Voltage follow the
+  # damage row on the same target. A fully absorbed hit still has a damage result.
+  @unstable_anomaly_high_voltage_proxy 228_832
+  @landed_stack_proxy_rows [
+    209_929,
+    209_930,
+    209_931,
+    209_932,
+    209_933,
+    @unstable_anomaly_high_voltage_proxy
+  ]
   defp proxy_target_eligible?(%{id: id}, %{effects: effects}, _caster)
-       when id in @whirlwind_empower_proxy_rows,
+       when id in @landed_stack_proxy_rows,
     do: Enum.any?(effects, &match?(%{entry: %{effectType: @effect_damage}, damage: %{}}, &1))
 
   # Ruin's bonus proxy runs between the normal and stealth DoT rows. Either DoT needs a
@@ -4848,6 +4856,7 @@ defmodule BezgelorWorld.Spell.Caster do
     else
       for effect <- Store.get_spell4_effects(spell4.id),
           Map.get(effect, :effectType) == @effect_proxy,
+          Map.get(effect, :id) != @unstable_anomaly_high_voltage_proxy,
           CastMethod.in_phase?(effect, Map.get(params, :phase, -1)),
           Vital.emm_applies?(effect, Map.get(params, :emm)),
           flags = Map.get(effect, :targetFlags, 0) || 0,

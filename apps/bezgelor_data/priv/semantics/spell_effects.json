@@ -6157,7 +6157,7 @@
         },
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/auras.ex",
-          "match": "effect_id: 210_337",
+          "match": "@rage_drain_effect",
           "ids": [210337],
           "issue": "#618",
           "reason": "Build 16042 tooltip 679906 specifies a 250 ms drain cadence. A new stack preserves the pending tick."
@@ -6171,10 +6171,10 @@
         },
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
-          "match": "@whirlwind_empower_proxy_rows",
-          "ids": [209929, 209930, 209931, 209932, 209933],
+          "match": "@landed_stack_proxy_rows",
+          "ids": [209929, 209930, 209931, 209932, 209933, 228832],
           "issue": "#618",
-          "reason": "Tooltip 516890 awards Empower for each hit. Only a landed hit from the preceding damage row on the same target qualifies."
+          "reason": "Tooltips 516890 and 491229 award Whirlwind Empower and the Tier 8 Unstable Anomaly High Voltage stack for each hit. Both require a landed hit on that target, so an empty ground cast cannot award High Voltage."
         },
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
