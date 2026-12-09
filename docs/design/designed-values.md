@@ -246,6 +246,20 @@ Within each area the most gameplay-relevant entries come first.
   pierce cuts mitigation as `1 - resist x (1 - pierce)`.** Basis: Reloaded
   "Deep Dive: Combat Stat Revamp" (reference) and a 2017 player damage model
   (greenyneko, reference, medium). Where: `calculate/4`. Status: reference.
+- **Verified spell rows add their armor pierce to the attacker's total.**
+  Build 16042's Damage rows carry the share as a float in `dataBits04`.
+  Breaching Strikes (tooltip 235617) pierces 20% on both base hits.
+  Surged Charged Shot (269506), True Shot (289995), surged Wild Barrage
+  (308188), Telekinetic Storm (553616), Blade Dance (507897), Shred (510470),
+  Impale (510597), Savage Strikes (517754), Flak Cannon (491265) and the
+  Warrior gadget Bellow (473258) establish specific fractional rows.
+  The eligible Risen Murder Rune DoT (228151,
+  tooltip 759933) pierces 100%. Unassigned fractions and 1.0 values, including
+  retired effects, retain their previous behavior. For the verified rows,
+  add the share to rating-based pierce and excess Strikethrough and cap
+  at 100%. This composition has not been verified against retail damage.
+  Where: `spell/damage_calculator.ex`. Status: client (identified rows),
+  designed (composition).
 - **Vigor scales rolled damage by `1 + health_fraction × vigor_bonus`.**
   Build 16042's `GetVigor` (`0x14064b820`) gets a multiplier from GameFormula
   1244, RatingVigor (57) and BaseVigor (196), then displays its difference
@@ -653,23 +667,26 @@ Within each area the most gameplay-relevant entries come first.
   the normal damage-over-time row but before the stealth row. Check the
   same damage eligibility as both rows so immune or evading targets give
   no stack. The separate Suit Power refund is unchanged.
-- **Melee Damage (138) is separate from Physical Damage (141).** For player
-  damage, look up the owning Spell4 and its Spell4Base's `school`. Apply
-  property 138 to school 1 before truncating the base value, outside the
-  client's EffectValue formula. Build 16042 Relentless Strikes effect 177056
-  and Quick Draw effect 99526 both deal Physical damage, but only the former
-  has a school 1 base. The nine Smackdown ranks (base 37482) deliver the
-  main hit through spell base 15997, whose school is 0. Only that verified
-  pair inherits school 1 from its cast root. The same child cast on its own,
-  or from another family, does not gain the modifier. The classification is
-  derived from those rows and the related melee category survey. The
-  calculator order is designed.
-  Creature damage and other attack category multipliers are unchanged.
-  Tempest Refuge's six morale auras specify one penalty with identical rows
-  for attack categories and damage types. Ignore the six duplicate melee
-  property rows and keep the damage-type and healing rows. Exhausted thus
-  keeps 85% of damage on Normal or 70% on Veteran before rounding.
-  Separate modifiers such as Kinetic Rage still apply.
+- **Player attack category and damage type have separate multipliers.**
+  Look up the effect owner's Spell4Base `school` before truncating the base
+  value. Build 16042's `Spell.CodeEnumSchool` registration (0x1405e8afd)
+  assigns 0 to Spell, 1 to Melee, 2 to Ranged and 3 to Unarmed. Apply property
+  140 to Spell, 138 to Melee and 139 to Ranged. Leave Unarmed and creature
+  attack categories unchanged. Apply the category outside the client's
+  EffectValue formula, which already reads property 140 for a damage type
+  of 0. Do not apply property 140 a second time for those effects.
+  Relentless Strikes effect 177056 and Quick Draw effect 99526 both deal
+  Physical damage, but only Relentless Strikes is Melee. Charged Shot's
+  effect 83529 is Ranged and deals Magic damage. Smackdown's nine ranks
+  (base 37482) deliver their main hit through the Spell-category base 15997.
+  Only that verified root-child pair inherits Melee. A separate cast of the
+  same child does not inherit it. The category mapping is from the client
+  and the calculator order is designed.
+  Tempest Refuge's six morale auras write identical penalties to attack
+  categories and damage types. Ignore each aura's Melee, Ranged and Spell
+  rows and keep the damage-type and healing rows. Exhausted thus keeps
+  85% of damage on Normal or 70% on Veteran before rounding. Separate
+  modifiers such as Kinetic Rage still apply.
 - **Augmented Blade and Power Link stop below 250 Kinetic Energy outside
   Overdrive.** Their On-state procs (210339, 210455 and 210642) use the same
   strict energy and Overdrive prerequisite (37374) before casting their

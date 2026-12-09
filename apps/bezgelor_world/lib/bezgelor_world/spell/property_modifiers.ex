@@ -63,9 +63,28 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
   @verified_stack_multipliers [137_162, 137_224, 137_226, 217_981, 221_395]
 
   # Siege Morale's six auras write their one outgoing damage penalty to both
-  # attack categories and damage types. The matching type row always lands
-  # with this melee row, so keep the aura but count the type penalty once.
-  @redundant_morale_melee_rows [126_428, 126_438, 126_448, 126_462, 126_472, 126_482]
+  # attack categories and damage types. Keep the category auras but count
+  # only the matching damage-type penalty.
+  @redundant_morale_category_rows [
+    126_428,
+    126_429,
+    126_430,
+    126_438,
+    126_439,
+    126_440,
+    126_448,
+    126_449,
+    126_450,
+    126_462,
+    126_463,
+    126_464,
+    126_472,
+    126_473,
+    126_474,
+    126_482,
+    126_483,
+    126_484
+  ]
 
   @doc "The modifier fields an aura needs, from its Spell4Effects row and the caster's current properties."
   @spec from_effect(map()) :: map()
@@ -113,7 +132,7 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
 
   def conversion_from_effect(_effect), do: nil
 
-  defp percentage(%{id: id}) when id in @redundant_morale_melee_rows, do: 0.0
+  defp percentage(%{id: id}) when id in @redundant_morale_category_rows, do: 0.0
   defp percentage(effect), do: float(Map.get(effect, :dataBits02, 0))
 
   # Build 16042 tooltip 733241 and row 220114 agree on Support Power, not raw rating.

@@ -2924,9 +2924,23 @@
          "reason": "Blade-Wind's Shock 40599 (Static Field 40598's proxy on him, no Spell4Telegraph row, AoE constraints 360 degrees, 50 m, 5 targets) takes its telegraph-flag targets round the casting creature. The same rule for every creature self-cast with no telegraph and no point (6,780 Spell4 rows, 629 in our creature data) is held back to 1.1.6 for a survey (PR 837 split); widening the list or a table rule would remove the entry."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex", "match": "@melee_proxy_roots",
          "ids": [15997, 37482], "issue": "#618",
-         "reason": "All nine build 16042 Smackdown ranks with melee base 37482 proxy their main hit through school-zero base 15997. Only this verified root-child pair inherits Melee Damage."}
+         "reason": "All nine build 16042 Smackdown ranks with melee base 37482 proxy their main hit through school-zero base 15997. Only this verified root-child pair inherits Melee Damage."},
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex",
+          "match": "@armor_pierce_bases",
+          "ids": [20727, 20728, 20729, 21650, 21651, 21652, 21653, 21677, 21681, 20744, 47155, 26562, 19038, 19041, 19042, 19043, 19044, 19166, 23150, 23759, 36861, 47512, 34512],
+          "issue": "#237",
+          "reason": "These class Damage owners have fractional armor pierce from their Build 16042 tooltip and row evidence, including the Warrior gadget Bellow (tooltip 473258). Other nonzero rows, including unverified Mind Burst data, are not classified as pierce."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex",
+          "match": "@full_armor_pierce_effects",
+          "ids": [228151],
+          "issue": "#237",
+          "reason": "The equippable Risen Murder Rune set's tooltip 759933 identifies this one periodic Damage row as full armor pierce. This does not settle the numerous other rows with a value of 1.0."
+        }
       ],
-      "next_experiment": "Settle the per-row armor pierce (dataBits04) and the server's final rounding in a client session: a Warrior ability with 'Pierces 20% Armor' against an armored creature.",
+      "next_experiment": "Compare per-row armor pierce (dataBits04) and its interaction with rating-based pierce against verified retail damage. Check final rounding separately.",
       "columns": {
         "dataBits00": {
           "name": "multiplier",
@@ -3042,7 +3056,7 @@
         },
         "dataBits04": {
           "name": "armor pierce",
-          "meaning": "Hypothesis: the share of the target's armor the hit ignores (a float).",
+          "meaning": "A float share of armor ignored for tooltip-confirmed Damage rows. The field's other uses and the retail stacking rule are not established.",
           "status": "hypothesis",
           "hypotheses": [
             {
@@ -3052,7 +3066,7 @@
                 "58 tooltips call it armor pierce"
               ],
               "counter_evidence": [
-                "1,404 of 2,194 rows hold 1.0, which would ignore all armor"
+                "1,404 of 2,194 nonzero rows hold 1.0. The tooltip confirms full pierce for some, but there is no safe generic interpretation of those rows."
               ]
             }
           ],
@@ -3071,12 +3085,21 @@
               "kind": "client-table",
               "source": "en-US ability tooltips (texts.json)",
               "note": "58 tooltips print it as a percentage of armor pierced: \"Pierces $(eff=96242.data04pct) Armor\" (0.2 -> 20%); \"pierce $(eff=80556.data04pct) armor\" (0.35)"
+            },
+            {
+              "kind": "client-table",
+              "source": "Build 16042 Spell4Effects, Spell4, Spell4Base and en-US texts",
+              "note": "Tooltip 235617 covers both 20% Breaching Strikes rows 177393 and 96242. Tooltip 269506 describes armor pierce from surged Charged Shot charge two onward. Tooltip 759933 confirms that the Risen Murder Rune's periodic row 228151 pierces 100%."
             }
           ],
-          "consumers": [],
-          "tests": [],
+          "consumers": [
+            "BezgelorWorld.Spell.DamageCalculator.calculate/4"
+          ],
+          "tests": [
+            "apps/bezgelor_world/test/spell/damage_calculator_test.exs"
+          ],
           "special_cases": [],
-          "next_experiment": "Compare a 1.0 row's spell (its tooltip, its class) with a 0.2 row's; then in a client session hit an armored target with a 0.2 ability. Not implemented (#237)."
+          "next_experiment": "Verify the additive stacking choice against retail damage with and without rating-based pierce, then identify the meanings of the remaining fractional and 1.0 rows."
         },
         "dataBits05": {
           "name": "dataBits05",
@@ -3605,10 +3628,10 @@
         },
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex",
-          "match": "@redundant_morale_melee_rows",
-          "ids": [126428, 126438, 126448, 126462, 126472, 126482],
+          "match": "@redundant_morale_category_rows",
+          "ids": [126428, 126429, 126430, 126438, 126439, 126440, 126448, 126449, 126450, 126462, 126463, 126464, 126472, 126473, 126474, 126482, 126483, 126484],
           "issue": "#618",
-          "reason": "The six Siege of Tempest Refuge morale auras write identical penalties to damage-category and damage-type properties on the same target for the same lifetime. Keep the damage-type penalties and do not apply the redundant Melee Damage rows again."
+          "reason": "The six Siege of Tempest Refuge morale auras write identical penalties to damage-category and damage-type properties on the same target for the same lifetime. Keep the damage-type penalties and do not apply the redundant Melee, Ranged or Spell Damage rows again."
         }
       ],
       "next_experiment": "Read the 7065 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",

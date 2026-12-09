@@ -10,6 +10,7 @@ defmodule BezgelorWorld.Spell.SiegeMoraleDamageTest do
   @victim %{level: 10, health: 1_000, max_health: 1_000, shield: 0, properties: %{}}
   @relentless_strikes 177_056
   @quick_draw 99_526
+  @gamma_rays 69_127
   @kinetic_rage 79_757
   @morale [
     {53_269, 0.95},
@@ -31,7 +32,7 @@ defmodule BezgelorWorld.Spell.SiegeMoraleDamageTest do
         assert_in_delta affected.properties[property], factor, 0.000_001
       end
 
-      for id <- [@relentless_strikes, @quick_draw] do
+      for id <- [@relentless_strikes, @quick_draw, @gamma_rays] do
         {:ok, effect} = Store.get(:spell4_effects, id)
         expected = trunc(DamageCalculator.base_value(plain, @victim, effect) * factor)
         assert hit(affected, effect) == expected

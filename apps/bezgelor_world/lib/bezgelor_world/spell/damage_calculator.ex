@@ -125,6 +125,9 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @critical_hit_severity_multiplier 127
   @base_lifesteal 137
   @melee_damage_dealt 138
+  @ranged_damage_dealt 139
+  @spell_damage_dealt 140
+  @attack_category_properties [@melee_damage_dealt, @ranged_damage_dealt, @spell_damage_dealt]
   @base_critical_mitigation 157
   @base_intensity 158
   @damage_mitigation_physical 144
@@ -141,10 +144,51 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @magic_damage 3
 
   # Spell4Base.school identifies the attack category, not the damage type.
+  @school_spell 0
   @school_melee 1
+  @school_ranged 2
   # Smackdown's nine ranks proxy their main hit to the same school-zero base.
   # That child also has other callers, so only inherit from Smackdown's root.
   @melee_proxy_roots %{15_997 => 37_482}
+
+  # Build 16042 damage owners with tooltip-backed dataBits04 armor penetration.
+  @armor_pierce_bases [
+    # surged Charged Shot C2-C4
+    20_727,
+    20_728,
+    20_729,
+    # True Shot
+    21_650,
+    21_651,
+    21_652,
+    21_653,
+    21_677,
+    21_681,
+    # surged Wild Barrage
+    20_744,
+    # Breaching Strikes
+    47_155,
+    26_562,
+    # Telekinetic Storm
+    19_038,
+    19_041,
+    19_042,
+    19_043,
+    19_044,
+    # Blade Dance
+    19_166,
+    # Shred, Impale
+    23_150,
+    23_759,
+    # Savage Strikes, Flak Cannon
+    36_861,
+    47_512,
+    # Bellow (Warrior class gadget)
+    34_512
+  ]
+  # Most 1.0 rows are unverified. The Stalker Risen Murder rune explicitly pierces 100%.
+  @full_armor_pierce_effects [228_151]
+  @full_pierce_bits 0x3F80_0000
 
   # CombatResult
   @critical 1
@@ -219,14 +263,19 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
     else
       base =
         attacker
-        |> base_damage(victim, effect, melee_multiplier(attacker, effect, opts))
+        |> base_damage(victim, effect, attack_category_multiplier(attacker, effect, opts))
         # A DistributedDamage row's share for this unit (`opts[:share]`, Spell.Caster).
         |> then(&round(&1 * Keyword.get(opts, :share, 1.0)))
         |> creature_scaled(attacker, victim)
 
       damage = trunc(base * (random.(95, 103) / 100) * vigor_factor(attacker))
       # Strikethrough beyond the victim's deflect pierces armor.
-      pierce = min(rating_percent(attacker, @rating_armor_pierce) + max(strikethrough - deflect, 0.0), 1.0)
+      pierce =
+        min(
+          rating_percent(attacker, @rating_armor_pierce) + max(strikethrough - deflect, 0.0) +
+            effect_armor_pierce(effect),
+          1.0
+        )
 
       damage = round(damage * (1 - mitigation(victim, damage_type) * (1 - pierce)))
       damage = round(damage * taken_multiplier(victim, damage_type))
@@ -546,27 +595,36 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   defp base_damage(attacker, victim, effect, multiplier),
     do: max(trunc(base_value(attacker, victim, effect) * multiplier), 0)
 
-  # Build 16042: the Relentless Strikes damage child is Melee (school 1).
-  # Quick Draw also deals Physical damage, but is not Melee. Read the
-  # category from the spell that owns the effect, with an explicit exception
-  # for a verified unclassified proxy. Keep the client's EffectValue unchanged.
-  defp melee_multiplier(attacker, effect, opts) do
-    with value when is_number(value) and value != 1 <-
-           Map.get(Map.get(attacker, :properties) || %{}, @melee_damage_dealt),
-         false <- npc?(attacker),
-         spell_id when is_integer(spell_id) and spell_id > 0 <- field(effect, :spellId),
-         {:ok, %{base_spell_id: base}} <- Store.get(:spells, spell_id),
+  # Read the category from the spell that owns the effect, independently of its
+  # damage type. Keep the client EffectValue formula and creature damage unchanged.
+  defp attack_category_multiplier(attacker, effect, opts) do
+    properties = Map.get(attacker, :properties) || %{}
+
+    with false <- npc?(attacker),
+         true <- Enum.any?(@attack_category_properties, &(Map.get(properties, &1, 1.0) != 1)),
+         {:ok, base} <- effect_base(effect),
          {:ok, %{school: school}} <- Store.get_spell4_base(base),
-         true <- melee_school?(school, base, Keyword.get(opts, :root_spell4_id, 0)) do
+         property when is_integer(property) <-
+           attack_category_property(school, base, opts[:root_spell4_id]),
+         # EffectValue already reads property 140 for damage type 0.
+         false <- property == @spell_damage_dealt and field(effect, :damageType) == 0,
+         value when is_number(value) <- Map.get(properties, property) do
       max(value, 0.0)
     else
       _ -> 1.0
     end
   end
 
-  defp melee_school?(@school_melee, _base, _root), do: true
+  defp attack_category_property(@school_melee, _base, _root), do: @melee_damage_dealt
+  defp attack_category_property(@school_ranged, _base, _root), do: @ranged_damage_dealt
 
-  defp melee_school?(0, child_base, root) when is_integer(root) and root > 0 do
+  defp attack_category_property(@school_spell, base, root) do
+    if melee_proxy?(base, root), do: @melee_damage_dealt, else: @spell_damage_dealt
+  end
+
+  defp attack_category_property(_school, _base, _root), do: nil
+
+  defp melee_proxy?(child_base, root) when is_integer(root) and root > 0 do
     with parent_base when is_integer(parent_base) <- Map.get(@melee_proxy_roots, child_base),
          {:ok, %{base_spell_id: ^parent_base}} <- Store.get(:spells, root) do
       match?({:ok, %{school: @school_melee}}, Store.get_spell4_base(parent_base))
@@ -575,7 +633,33 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
     end
   end
 
-  defp melee_school?(_school, _base, _root), do: false
+  defp melee_proxy?(_child_base, _root), do: false
+
+  defp effect_armor_pierce(%{effectType: @damage, dataBits04: bits} = effect)
+       when is_integer(bits) and bits > 0 and bits <= @full_pierce_bits do
+    eligible =
+      if bits == @full_pierce_bits do
+        Map.get(effect, :id) in @full_armor_pierce_effects
+      else
+        case effect_base(effect) do
+          {:ok, base} -> base in @armor_pierce_bases
+          _ -> false
+        end
+      end
+
+    if eligible, do: bits_to_float(bits), else: 0.0
+  end
+
+  defp effect_armor_pierce(_effect), do: 0.0
+
+  defp effect_base(%{spellId: spell_id}) when is_integer(spell_id) and spell_id > 0 do
+    case Store.get(:spells, spell_id) do
+      {:ok, %{base_spell_id: base}} -> {:ok, base}
+      _ -> :error
+    end
+  end
+
+  defp effect_base(_effect), do: :error
 
   @doc """
   An effect's base value as the client computes it (WildStar64.exe
