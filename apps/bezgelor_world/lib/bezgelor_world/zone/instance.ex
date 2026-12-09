@@ -118,6 +118,7 @@ defmodule BezgelorWorld.Zone.Instance do
     Caster,
     CooldownModifier,
     DefaultAttack,
+    DesignedLinks,
     FieldUnit,
     PlayerProperties,
     Procs,
@@ -3063,22 +3064,24 @@ defmodule BezgelorWorld.Zone.Instance do
     end
   end
 
-  # The end of a mode 2 DelayDeath's hold (`delay_death/4`): the player it held dies now.
-  def handle_info({:delayed_death, guid}, state) do
-    case {Map.get(state.player_info, guid), Map.get(state.entities, guid)} do
-      {%{death_due_by: attacker} = info, %Entity{health: health}}
+  # Finish this mode 2 hold with the original killing blow's attribution.
+  def handle_info({:delayed_death, guid, ref}, state) do
+    case {state.player_info[guid], state.entities[guid]} do
+      {%{pending_death: {^ref, attacker, source}, ghost: nil} = info, %Entity{health: health}}
       when is_integer(health) and health > 0 ->
-        state = put_in(state.player_info[guid], Map.put(info, :death_due, true))
-        state = damage_player(state, guid, health, attacker)
+        info = info |> Map.drop([:pending_death, :death_held_until]) |> Map.put(:death_due, true)
+        state = put_in(state.player_info[guid], info)
+        state = damage_player(state, guid, health, attacker, 0, source)
 
         {:noreply,
          update_in(state.player_info[guid], fn
            nil -> nil
-           info -> Map.drop(info, [:death_due, :death_due_by, :death_held_until])
+           info -> Map.delete(info, :death_due)
          end)}
 
-      {%{} = info, _} ->
-        {:noreply, put_in(state.player_info[guid], Map.drop(info, [:death_due_by]))}
+      {%{pending_death: {^ref, _, _}} = info, _} ->
+        {:noreply,
+         put_in(state.player_info[guid], Map.drop(info, [:pending_death, :death_held_until]))}
 
       _ ->
         {:noreply, state}
@@ -4189,7 +4192,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
   defp apply_state_action(state, guid, {:damage, target_guid, amount, source})
        when is_map_key(state.player_info, target_guid) do
-    state = damage_player(state, target_guid, amount, guid)
+    state = damage_player(state, target_guid, amount, guid, 0, source)
     if amount > 0, do: damage_procs(state, guid, target_guid, source), else: state
   end
 
@@ -4249,6 +4252,8 @@ defmodule BezgelorWorld.Zone.Instance do
         state
 
       {{:ok, :killed, info}, state} ->
+        state = award_killing_blow_charges(state, guid, source)
+
         # Its death procs (a player's debuff on it) and the killer's damage procs.
         state =
           Enum.reduce(Map.get(info, :procs, []), state, fn {caster, request}, state ->
@@ -4260,6 +4265,19 @@ defmodule BezgelorWorld.Zone.Instance do
       {_result, state} ->
         state = damage_procs(state, guid, target_guid, source)
         ServiceHooks.dealt_hit(state, guid)
+    end
+  end
+
+  # A killing blow earns its charges even if the attacker died before credit.
+  # Apply the reward rather than submitting a new cast that a ghost cannot make.
+  defp award_killing_blow_charges(state, guid, source) do
+    with spell4_id when is_integer(spell4_id) <- DesignedLinks.on_killing_blow(source),
+         %{caster: caster} = info <- state.player_info[guid] do
+      {caster, actions} = Caster.apply_charge_reward(caster, spell4_id, ability_tiers(info))
+      Enum.each(actions, &perform_spell_action(state, guid, info, &1))
+      put_in(state.player_info[guid].caster, caster)
+    else
+      _ -> state
     end
   end
 
@@ -6279,7 +6297,7 @@ defmodule BezgelorWorld.Zone.Instance do
   defp fall_hit(state, guid, amount),
     do: damage_player(state, guid, amount, :falling, BezgelorWorld.Zone.FallDamage.health_mask())
 
-  defp damage_player(state, guid, amount, attacker, mask \\ 0) do
+  defp damage_player(state, guid, amount, attacker, mask \\ 0, source \\ nil) do
     case Map.get(state.entities, guid) do
       %Entity{health: health} = entity when is_integer(health) and health > 0 ->
         case DuelHooks.health_after_hit(state, guid, attacker, max(health - amount, 0)) do
@@ -6290,7 +6308,7 @@ defmodule BezgelorWorld.Zone.Instance do
             {state, health} =
               if outcome == :defeated,
                 do: {state, health},
-                else: delay_death(state, guid, health, attacker)
+                else: delay_death(state, guid, health, attacker, source)
 
             state = dismount_player(state, guid, dismounted_by_damage: true)
             state = put_in(state.entities[guid], %{entity | health: health})
@@ -6328,9 +6346,16 @@ defmodule BezgelorWorld.Zone.Instance do
 
             state =
               cond do
-                outcome == :defeated -> duel_hook(state, &DuelHooks.defeated(&1, guid, attacker))
-                health == 0 -> player_died(state, guid, attacker)
-                true -> state
+                outcome == :defeated ->
+                  duel_hook(state, &DuelHooks.defeated(&1, guid, attacker))
+
+                health == 0 ->
+                  state
+                  |> player_died(guid, attacker)
+                  |> award_killing_blow_charges(attacker, source)
+
+                true ->
+                  state
               end
 
             sync_pvp_combat({state, pvp_hit?}, guid, attacker)
@@ -6345,11 +6370,11 @@ defmodule BezgelorWorld.Zone.Instance do
   # hold lasts. On the fatal hit, the first held DelayDeath whose Prerequisite the player meets
   # casts its spell and the DelayDeath combat log goes out; the player stays at 1 health and nothing
   # kills it for the hold time. Mode 2 is an "on death" effect (Spell.AuraEffects): after its hold
-  # the player dies ({:delayed_death, guid}), at once when the hold is 0. Before, every mode kept
+  # the player dies ({:delayed_death, guid, ref}), at once when the hold is 0. Before, every mode kept
   # the player alive, so a permanent mode 2 AMP or rune (Self-Destruct, From the Grave, Final
   # Salvo...) went off on every fatal hit and its holder never died.
 
-  defp delay_death(state, guid, 0, attacker) do
+  defp delay_death(state, guid, 0, attacker, source) do
     now = now()
 
     with %{} = info <- Map.get(state.player_info, guid),
@@ -6359,25 +6384,25 @@ defmodule BezgelorWorld.Zone.Instance do
         Map.get(info, :death_due, false) ->
           {state, 0}
 
-        # No default: monotonic time is negative, so a missing hold compared as 0 would
-        # read as held and nothing would ever kill the player.
-        held?(info, now) ->
+        # While a mode 2 death is pending, only its callback may finish it.
+        # Other holds expire by time and are genuine death saves.
+        Map.has_key?(info, :pending_death) or held?(info, now) ->
           {state, 1}
 
         true ->
-          save_or_hold(state, guid, info, entity, now, attacker)
+          save_or_hold(state, guid, info, entity, now, attacker, source)
       end
     else
       _ -> {state, 0}
     end
   end
 
-  defp delay_death(state, _guid, health, _attacker), do: {state, health}
+  defp delay_death(state, _guid, health, _attacker, _source), do: {state, health}
 
   defp held?(%{death_held_until: until}, now), do: until > now
   defp held?(_info, _now), do: false
 
-  defp save_or_hold(state, guid, info, entity, now, attacker) do
+  defp save_or_hold(state, guid, info, entity, now, attacker, source) do
     unit = spell_unit(state, entity, info)
 
     info
@@ -6420,14 +6445,9 @@ defmodule BezgelorWorld.Zone.Instance do
             {state, 0}
 
           d.mode == 2 ->
-            Process.send_after(self(), {:delayed_death, guid}, d.hold_ms)
-
-            info =
-              state.player_info[guid]
-              |> Map.put(:death_held_until, now + d.hold_ms)
-              |> Map.put(:death_due_by, attacker)
-
-            {put_in(state.player_info[guid], info), 1}
+            ref = make_ref()
+            Process.send_after(self(), {:delayed_death, guid, ref}, d.hold_ms)
+            {put_in(state.player_info[guid][:pending_death], {ref, attacker, source}), 1}
 
           true ->
             {put_in(state.player_info[guid][:death_held_until], now + d.hold_ms), 1}

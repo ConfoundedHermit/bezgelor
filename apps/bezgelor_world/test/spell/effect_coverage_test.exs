@@ -22,6 +22,11 @@ defmodule BezgelorWorld.Spell.EffectCoverageTest do
     assert 76002 in slinger
   end
 
+  test "only Assassinate's displayed Tier 8 reaches the killing-blow refill" do
+    assert 54_652 in EffectCoverage.closure([49_058])
+    refute 54_652 in EffectCoverage.closure([49_057])
+  end
+
   test "types the caster dispatches count as handled (telemetry and the portal)" do
     # HousingTeleport, HousingEscape, TitleGrant, LearnDyeColor, UnlockPetFlair,
     # UnlockVanityPet, SummonVanityPet: Caster.run_effect/6 handles them; the

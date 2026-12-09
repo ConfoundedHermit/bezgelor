@@ -365,7 +365,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
 
     if t.unit.guid == caster_unit.guid do
       info = %{entry: effect, effect_unique_id: effect_id}
-      action = {:modify_charges, Map.get(effect, :dataBits00, 0), BezgelorWorld.Spell.Vital.signed(Map.get(effect, :dataBits01, 0))}
+      action = charge_modifier(effect)
       {List.replace_at(targets, index, %{t | effects: t.effects ++ [info]}), actions ++ [action], proxies}
     else
       acc
@@ -571,4 +571,12 @@ defmodule BezgelorWorld.Spell.SupportEffects do
     {:ok, writer} = module.write(packet, PacketWriter.new())
     PacketWriter.to_binary(writer)
   end
+
+  @doc false
+  def charge_modifier(%{effectType: @effect_modify_ability_charges} = effect) do
+    {:modify_charges, Map.get(effect, :dataBits00, 0),
+     BezgelorWorld.Spell.Vital.signed(Map.get(effect, :dataBits01, 0))}
+  end
+
+  def charge_modifier(_effect), do: nil
 end

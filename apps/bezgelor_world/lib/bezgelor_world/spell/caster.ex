@@ -850,6 +850,33 @@ defmodule BezgelorWorld.Spell.Caster do
 
   defp charge_rank(base, tiers), do: Store.get_spell4_for_tier(base, Map.get(tiers, base, 1))
 
+  @doc "Apply a reward spell's unconditional self charge effects without starting a cast."
+  @spec apply_charge_reward(t(), non_neg_integer(), map()) :: {t(), [action()]}
+  def apply_charge_reward(%__MODULE__{} = caster, spell4_id, tiers) do
+    mods =
+      for %{targetFlags: 1} = effect <- Store.get_spell4_effects(spell4_id),
+          not gated?(effect),
+          mod = SupportEffects.charge_modifier(effect) do
+        EffectCoverage.record(effect)
+        mod
+      end
+
+    modify_charges(caster, mods, tiers)
+  end
+
+  defp modify_charges(caster, mods, tiers) do
+    Enum.reduce(mods, {caster, []}, fn {:modify_charges, base, delta}, {caster, acc} ->
+      case charge_rank(base, tiers) do
+        {:ok, spell4} ->
+          {charges, actions} = Charges.add(caster.charges, spell4, delta)
+          {%{caster | charges: charges}, acc ++ actions}
+
+        :error ->
+          {caster, acc}
+      end
+    end)
+  end
+
   @doc "Charges left on an ability (its maximum when unused, 0 without charges)."
   @spec charges_left(t(), map()) :: non_neg_integer()
   def charges_left(%__MODULE__{charges: charges}, spell4), do: Charges.count(charges, spell4)
@@ -1691,17 +1718,7 @@ defmodule BezgelorWorld.Spell.Caster do
           Enum.split_with(effect_actions, &match?({:modify_charges, _, _}, &1))
 
         {caster, charge_actions} =
-          Enum.reduce(charge_mods, {caster, []}, fn {:modify_charges, base, delta},
-                                                    {caster, acc} ->
-            case charge_rank(base, Map.get(unit, :ability_tiers, %{})) do
-              {:ok, spell4} ->
-                {charges, actions} = Charges.add(caster.charges, spell4, delta)
-                {%{caster | charges: charges}, acc ++ actions}
-
-              :error ->
-                {caster, acc}
-            end
-          end)
+          modify_charges(caster, charge_mods, Map.get(unit, :ability_tiers, %{}))
 
         modify_actions = charge_actions
 

@@ -185,7 +185,7 @@ defmodule BezgelorWorld.Spell.EffectCoverage do
         end
       end)
 
-    (alternate ++ thresholds ++ effects ++ BezgelorWorld.Spell.DesignedLinks.on_finish(spell4))
+    (alternate ++ thresholds ++ effects ++ BezgelorWorld.Spell.DesignedLinks.reachable(spell4))
     |> Enum.filter(&(is_integer(&1) and &1 > 0))
   end
 
