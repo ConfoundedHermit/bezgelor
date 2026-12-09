@@ -335,6 +335,61 @@ defmodule BezgelorWorld.Spell.SpellDamageTest do
     assert amount == 78
   end
 
+  test "ranked Relentless Strikes grants energy once on a hit, deflect, or killing blow" do
+    player = Map.put(@player, :class, 1)
+    mob = creature(1, ahead(4.0))
+    caster_guid = player.guid
+    target_guid = mob.guid
+
+    outcomes = [
+      {:hit, mob, 9_999},
+      {:deflect, %{mob | properties: %{101 => 1.0}}, 1},
+      {:kill, %{mob | health: 1}, 9_999}
+    ]
+
+    # These damage spells all have two event slots linking the same energy grant.
+    for spell4_id <- Enum.concat([70_037..70_040, 70_049..70_052, 70_058..70_061]),
+        {outcome, target, roll} <- outcomes do
+      world = world([target], roll)
+      request = %{spell4_id: spell4_id, user_initiated: false}
+      {caster, actions} = Caster.cast(Caster.new(), request, player, 0)
+      assert [{at, id}] = for({:schedule, at, id} <- actions, do: {at, id})
+      {caster, strike} = Caster.execute(caster, id, player, at, world)
+
+      case outcome do
+        :hit ->
+          assert [{^target_guid, amount}] = damage_actions(strike)
+          assert amount > 0 and amount < target.health
+
+        :deflect ->
+          assert damage_actions(strike) == []
+
+          assert [{:avoided, ^target_guid, ^caster_guid, %{spell4_id: ^spell4_id}}] =
+                   Enum.filter(landed(strike), &match?({:avoided, _, _, _}, &1))
+
+        :kill ->
+          assert damage_actions(strike) == [{target_guid, target.health}]
+      end
+
+      assert [{wait, child}] = for({:schedule, wait, id} <- strike, do: {wait, id})
+      assert %{spell4: %{id: 79_652}} = caster.pending[child]
+
+      # The target has become a corpse by the time the energy proxy executes.
+      proxy_world =
+        if outcome == :kill, do: world([%{target | health: 0, alive?: false}]), else: world
+
+      {_caster, grant} = Caster.execute(caster, child, player, at + wait, proxy_world)
+
+      refute Enum.any?(strike ++ grant, &match?({:delayed_cast, _, _}, &1))
+      refute Enum.any?(grant, &match?({:schedule, _, _}, &1))
+
+      gains = for {:modify_vital, guid, 6, amount} <- landed(strike ++ grant), do: {guid, amount}
+
+      assert gains == [{caster_guid, 150}],
+             "unexpected energy grant for #{spell4_id} on #{outcome}"
+    end
+  end
+
   test "Smackdown's main damage proxy inherits its melee category at every rank" do
     player = %{@player | level: 10, properties: %{35 => 105.0}}
     raging = %{player | properties: Map.put(player.properties, 138, 1.05)}

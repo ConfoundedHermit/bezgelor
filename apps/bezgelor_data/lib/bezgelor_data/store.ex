@@ -2218,8 +2218,10 @@ defmodule BezgelorData.Store do
   end
 
   @doc """
-  A Spell4's innate costs and flags (`innateCostType0/1`, `innateCost0/1`,
-  `innateCostEMMId0/1`, `propertyFlags`; zero fields absent), or `%{}`.
+  A Spell4's casting data from `Spell4Casting.json`, or `%{}`.
+
+  Linked cast events retain their original slot, condition and target flags,
+  including zero values for the condition or flags.
   """
   @spec get_spell4_casting(non_neg_integer()) :: map()
   def get_spell4_casting(spell4_id) do

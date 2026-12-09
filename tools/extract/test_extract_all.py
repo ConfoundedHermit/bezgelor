@@ -96,6 +96,26 @@ class SharedCooldowns(unittest.TestCase):
 
 
 class SpellCasting(unittest.TestCase):
+    def test_cast_event_links_keep_their_slots_and_zero_metadata(self):
+        transform = extract_game_data.TABLE_CONFIG["Spell4Casting"]["transform"]
+        self.assertEqual(transform([
+            {"ID": 1, "spell4IdCastEvent01": 11, "castEventConditionEnum01": 0,
+             "castEventTargetFlags01": 1, "castEventTargetFlags00": 2},
+            {"ID": 2, "spell4IdCastEvent00": 12, "spell4IdCastEvent01": 12,
+             "castEventConditionEnum00": 5, "castEventTargetFlags01": 0, "propertyFlags": 0x4000002},
+            {"ID": 3, "spell4IdCastEvent02": 13, "spell4IdCastEvent03": 14,
+             "castEventConditionEnum02": 2, "castEventTargetFlags03": 4, "propertyFlags": 0x200},
+            {"ID": 4, "spell4IdCastEvent00": 0, "castEventConditionEnum00": 5,
+             "castEventTargetFlags00": 1},
+        ]), [
+            {"ID": 1, "spell4IdCastEvent01": 11, "castEventConditionEnum01": 0, "castEventTargetFlags01": 1},
+            {"ID": 2, "spell4IdCastEvent00": 12, "castEventConditionEnum00": 5, "castEventTargetFlags00": 0,
+             "spell4IdCastEvent01": 12, "castEventConditionEnum01": 0, "castEventTargetFlags01": 0},
+            {"ID": 3, "spell4IdCastEvent02": 13, "castEventConditionEnum02": 2, "castEventTargetFlags02": 0,
+             "spell4IdCastEvent03": 14, "castEventConditionEnum03": 0, "castEventTargetFlags03": 4,
+             "propertyFlags": 0x200},
+        ])
+
     def test_stationary_flag_alone_keeps_a_casting_row(self):
         transform = extract_game_data.TABLE_CONFIG["Spell4Casting"]["transform"]
         self.assertEqual(transform([
