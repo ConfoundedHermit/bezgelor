@@ -56,6 +56,67 @@ defmodule BezgelorWorld.Spell.ClassStackModifiersTest do
     assert_in_delta tech_damage(expired), baseline, 0.000_001
   end
 
+  test "Electrocute's landed Tech damage follows High Voltage through a capped refresh and expiry" do
+    {:ok, electrocute} = Store.get(:spells, @electrocute_tier_four)
+    rows = Store.get_spell4_effects(electrocute.id)
+    {:ok, high_voltage} = Store.get(:spells, @high_voltage)
+    [modifier] = Store.get_spell4_effects(high_voltage.id)
+    caster = engineer()
+    guid = caster.guid
+    player = %{character: %{level: caster.level}, properties: %{35 => 0.0, @tech_damage => 1.0}}
+    enemy = enemy_target(2, 4, %{properties: %{42 => 0.0, 103 => 0.0, 145 => 0.0, 160 => 1.0}})
+
+    # Use the real damage and High Voltage proxy rows with fixed rolls, so the
+    # cap reapplication and expiry assertions do not depend on zone sweep timing.
+    world = %{
+      random: fn
+        95, 103 -> 100
+        _low, high -> high - 1
+      end
+    }
+
+    pulse = fn info ->
+      unit = Map.put(caster, :properties, PlayerResources.effective_properties(info))
+      self_target = %{flags: 1, unit: unit, effects: []}
+
+      {_, actions, proxies} =
+        Enum.reduce(
+          rows,
+          {[self_target, enemy], [], []},
+          &Caster.run_effect(&1, electrocute, unit, &2, world)
+        )
+
+      assert [%{spell4_id: @high_voltage}] = proxies
+      assert [dealt] = for({:damage, 2, n, _} <- actions, do: n)
+      {dealt, unit, self_target}
+    end
+
+    # At level 10 with no Assault Power the base is 73. The previous pulse's
+    # stacks add 2.5 percentage points each before the damage is truncated.
+    refreshed =
+      [73, 74, 76, 78, 80, 82, 83]
+      |> Enum.with_index(1)
+      |> Enum.reduce(player, fn {expected, cast}, info ->
+        assert {^expected, unit, self_target} = pulse.(info)
+
+        assert {_, [{:apply_aura, ^guid, aura}], []} =
+                 Caster.run_effect(modifier, high_voltage, unit, {[self_target], [], []}, world)
+
+        now = (cast - 1) * 500
+        {info, _, _} = PlayerAuras.apply(info, guid, Map.put(aura, :cast_id, cast), now)
+        assert [%{stacks: count, expires_at: expires_at}] = Map.values(info.auras)
+        assert count == min(cast, 6)
+        assert expires_at == now + 5_000
+        info
+      end)
+
+    assert {^refreshed, [], _} = PlayerAuras.expire(refreshed, guid, 7_999)
+    assert {83, _, _} = pulse.(refreshed)
+    assert {%{auras: remaining} = expired, _, _} = PlayerAuras.expire(refreshed, guid, 8_000)
+    assert remaining == %{}
+    assert {73, _, _} = pulse.(expired)
+  end
+
   test "Tier 8 Unstable Anomaly requests one High Voltage stack for each target hit" do
     {:ok, spell} = Store.get(:spells, @unstable_anomaly_damage)
 
@@ -63,14 +124,14 @@ defmodule BezgelorWorld.Spell.ClassStackModifiersTest do
       Enum.filter(Store.get_spell4_effects(spell.id), &(&1.id in [134_076, 228_832]))
 
     targets = [
-      anomaly_target(2, 2, %{properties: %{101 => 1.0}}),
-      anomaly_target(3, 4, %{}),
-      anomaly_target(4, 4, %{effect_immunities: MapSet.new([8])}),
-      anomaly_target(5, 4, %{invulnerable?: true}),
-      anomaly_target(6, 4, %{absorb: 1_000})
+      enemy_target(2, 2, %{properties: %{101 => 1.0}}),
+      enemy_target(3, 4, %{}),
+      enemy_target(4, 4, %{effect_immunities: MapSet.new([8])}),
+      enemy_target(5, 4, %{invulnerable?: true}),
+      enemy_target(6, 4, %{absorb: 1_000})
     ]
 
-    caster = anomaly_caster()
+    caster = engineer()
     world = %{random: &anomaly_roll/2}
     acc = Caster.run_effect(damage, spell, caster, {targets, [], []}, world)
     {_, actions, proxies} = Caster.run_effect(stack, spell, caster, acc, world)
@@ -97,7 +158,7 @@ defmodule BezgelorWorld.Spell.ClassStackModifiersTest do
   end
 
   test "Tier 8 Unstable Anomaly cannot request a stack from the ground fallback without a hit" do
-    unit = anomaly_caster()
+    unit = engineer()
     world = %{units_near: fn _, _ -> [] end, unit: fn _ -> nil end}
 
     request = %{
@@ -151,7 +212,7 @@ defmodule BezgelorWorld.Spell.ClassStackModifiersTest do
     end
   end
 
-  defp anomaly_caster do
+  defp engineer do
     %{
       guid: 1,
       type: :player,
@@ -163,7 +224,7 @@ defmodule BezgelorWorld.Spell.ClassStackModifiersTest do
     }
   end
 
-  defp anomaly_target(guid, flags, attrs) do
+  defp enemy_target(guid, flags, attrs) do
     unit =
       Map.merge(
         %{
