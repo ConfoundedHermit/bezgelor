@@ -63,7 +63,7 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
   @doc """
   ServerSpellGo: `%{server_unique_id, primary_destination, target_ids, targets, initial_positions,
   telegraphs}` (`targets`: `%{unit_id, flags, effects}` in order; `effects`:
-  `%{spell4_effect_id, delay_time, damage}`).
+  `%{spell4_effect_id, effect_unique_id, delay_time, time_remaining, damage}`).
   """
   def go(bin) do
     r = PacketReader.new(bin)
@@ -193,11 +193,17 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
 
   defp effect_info(r) do
     {:ok, effect_id, r} = PacketReader.read_bits(r, 19)
-    {:ok, _unique, r} = PacketReader.read_uint32(r)
+    {:ok, unique, r} = PacketReader.read_uint32(r)
     {:ok, delay, r} = PacketReader.read_uint32(r)
-    {:ok, _remaining, r} = PacketReader.read_uint32(r)
+    {:ok, remaining, r} = PacketReader.read_uint32(r)
     {:ok, kind, r} = PacketReader.read_bits(r, 2)
-    effect = %{spell4_effect_id: effect_id, delay_time: delay}
+
+    effect = %{
+      spell4_effect_id: effect_id,
+      effect_unique_id: unique,
+      delay_time: delay,
+      time_remaining: if(remaining >= 0x8000_0000, do: remaining - 0x1_0000_0000, else: remaining)
+    }
 
     if kind == 1 do
       {damage, r} = effect_result(r)

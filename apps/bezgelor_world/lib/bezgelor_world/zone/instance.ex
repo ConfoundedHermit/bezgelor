@@ -488,6 +488,11 @@ defmodule BezgelorWorld.Zone.Instance do
     GenServer.cast(via_tuple(zone_id, instance_id), {:cancel_effect, guid, cast_id})
   end
 
+  @doc "Record the stunned player's tapped and held directions."
+  def stun_keys({zone_id, instance_id}, guid, pressed, held) do
+    GenServer.cast(via_tuple(zone_id, instance_id), {:stun_keys, guid, pressed, held})
+  end
+
   @doc """
   A player's spell state for the portal: `%{auras, vitals, cooldowns,
   interrupt_armor, absorb, pets}` (auras as plain maps), or nil.
@@ -1853,6 +1858,28 @@ defmodule BezgelorWorld.Zone.Instance do
   @impl true
   def handle_cast({:change_vital, guid, vital, delta}, state),
     do: {:noreply, modify_vital(state, guid, vital, delta)}
+
+  @impl true
+  def handle_cast({:stun_keys, guid, pressed, held}, state) do
+    case state.player_info[guid] do
+      %{stun_breakout: _} = info ->
+        now = now()
+        updated = PlayerAuras.stun_keys(info, pressed, held, now)
+        state = put_in(state.player_info[guid], updated)
+
+        # A short Stun can expire before the next zone sweep. Break from
+        # confirmed input now, but let persistence see the still-active Stun.
+        if info != updated and PlayerAuras.stun_ready?(updated, now) do
+          state = check_player_aura_persistence(state, guid, now)
+          {:noreply, change_player_auras(state, guid, &PlayerAuras.stun_tick(&1, guid, now))}
+        else
+          {:noreply, state}
+        end
+
+      _ ->
+        {:noreply, state}
+    end
+  end
 
   @impl true
   def handle_cast({:cancel_effect, guid, cast_id}, state) do
@@ -5154,8 +5181,8 @@ defmodule BezgelorWorld.Zone.Instance do
       else: update_creature_caster(state, caster_guid, &Caster.cast(&1, request, &2, now))
   end
 
-  # Players' auras that ran out or whose persistence prerequisites no longer
-  # hold (Spell Surge's buff below 25 Spell Power).
+  # Expire player auras, check persistence prerequisites (Spell Surge's buff below 25 Spell
+  # Power), then sample stun breakout on the 250 ms creature tick.
   defp expire_player_auras(state, now) do
     Enum.reduce(state.player_info, state, fn {guid, info}, state ->
       if map_size(Map.get(info, :auras) || %{}) == 0 do
@@ -5163,22 +5190,28 @@ defmodule BezgelorWorld.Zone.Instance do
       else
         state = change_player_auras(state, guid, &PlayerAuras.expire(&1, guid, now))
 
-        # The spell unit (properties, vitals) only for players with an aura
-        # that has a persistence prerequisite.
-        case {state.player_info[guid], state.entities[guid]} do
-          {%{auras: auras} = info, %Entity{} = entity} when map_size(auras) > 0 ->
-            if Enum.any?(Map.values(auras), &(Map.get(&1, :persistence, []) != [])) do
-              unit = spell_unit(state, entity, info)
-              change_player_auras(state, guid, &PlayerAuras.check_persistence(&1, guid, unit))
-            else
-              state
-            end
+        state = check_player_aura_persistence(state, guid, now)
 
-          _ ->
-            state
-        end
+        if get_in(state.player_info, [guid, :stun_breakout]),
+          do: change_player_auras(state, guid, &PlayerAuras.stun_tick(&1, guid, now)),
+          else: state
       end
     end)
+  end
+
+  defp check_player_aura_persistence(state, guid, now) do
+    case {state.player_info[guid], state.entities[guid]} do
+      {%{auras: auras} = info, %Entity{} = entity} when map_size(auras) > 0 ->
+        if Enum.any?(Map.values(auras), &(Map.get(&1, :persistence, []) != [])) do
+          unit = spell_unit(state, entity, info, now)
+          change_player_auras(state, guid, &PlayerAuras.check_persistence(&1, guid, unit))
+        else
+          state
+        end
+
+      _ ->
+        state
+    end
   end
 
   # Run a Zone.PlayerAuras change on a player's info: store it, send its
@@ -6681,12 +6714,12 @@ defmodule BezgelorWorld.Zone.Instance do
 
   # The player as its casts and persistence checks see it: in combat (Spell.Prerequisite
   # type 28) and the public events it is in (types 117, 118 and 120, #312).
-  defp spell_unit(state, entity, info) do
+  defp spell_unit(state, entity, info, at \\ now()) do
     # A bot can already be alive while its limiter proxy is still casting.
     bot_families = Pets.live_bot_families(state, entity.guid)
 
     entity
-    |> player_unit(info)
+    |> player_unit(info, at)
     |> Map.update!(:aura_stacks, &Map.put(&1, Pets.bot_limiter(), length(bot_families)))
     |> Map.put(:live_bot_families, bot_families)
     |> Map.put(:in_combat?, MapSet.member?(state.players_in_combat, entity.guid))
@@ -6840,11 +6873,14 @@ defmodule BezgelorWorld.Zone.Instance do
     end)
   end
 
-  # Send Zone.PlayerResources output.
+  # Send zone output to all players, the holder, or all other players.
   defp deliver(state, guid, outbound) do
     Enum.each(outbound, fn
       {:to_all, opcode, data} ->
         send_to_players(state, opcode, data, nil)
+
+      {:to_others, opcode, data} ->
+        send_to_players(state, opcode, data, guid)
 
       {:to_player, opcode, data} ->
         with %{connection: c} <- state.player_info[guid],

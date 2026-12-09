@@ -1755,8 +1755,8 @@ defmodule BezgelorWorld.Spell.Caster do
             channel -> Map.put(parent, :holds_channel, channel)
           end
 
-        # Proxy effects: the caster casts the proxied spell (at the target the
-        # proxy hit, if not itself), which runs through the same loop (not
+        # Proxy effects: the caster casts the proxied spell with the target resolved
+        # by the effect, which runs through the same loop (not
         # user-initiated, parented to this spell).
         {caster, proxy_actions, children} =
           (proxies ++ designed)
@@ -4545,13 +4545,7 @@ defmodule BezgelorWorld.Spell.Caster do
         target =
           cond do
             t.unit.guid != caster_unit.guid -> %{target_id: t.unit.guid}
-            # A creature's cast that named itself as its target (a script's self cast, its
-            # Moment of Opportunity) whose Proxy row aims at the primary target (not the
-            # caster) and meets its target prerequisite proxies a spell that names itself
-            # too, so the proxied spell's rows aimed at the primary target land on it (the
-            # tutorial turret's Moment of Opportunity 85472 proxies Turret Immune, targetFlags
-            # 2, after 15 s). Other proxies keep no target, as before.
-            self_proxy?(effect, t, caster_unit) -> %{target_id: caster_unit.guid}
+            self_proxy?(effect, t, caster_unit, spell4) -> %{target_id: caster_unit.guid}
             true -> %{}
           end
 
@@ -4771,9 +4765,16 @@ defmodule BezgelorWorld.Spell.Caster do
   defp delays_proxies?(%{type: :player}), do: true
   defp delays_proxies?(unit), do: Map.get(unit, :delay_proxies, false)
 
-  # A Proxy row of a creature's self-named cast that passes the creature on as the target
-  # (apply_effect/9 for the Proxy effect).
-  defp self_proxy?(effect, t, caster_unit) do
+  # Personal Defense Unit's caster-targeted proxy delivers mitigation whose effect rows
+  # target the child's primary unit, not its caster. All of its ranks use this layout.
+  defp self_proxy?(%{targetFlags: @target_caster}, _target, %{type: :player}, %{
+         base_spell_id: 28_614
+       }),
+       do: true
+
+  # A creature's explicitly self-targeted Primary proxy passes itself on as the target
+  # (the tutorial turret's Moment of Opportunity 85472 proxies Turret Immune this way).
+  defp self_proxy?(effect, t, caster_unit, _spell4) do
     flags = Map.get(effect, :targetFlags, 0) || 0
 
     Map.get(caster_unit, :type) == :creature and Map.get(t, :self_named, false) and

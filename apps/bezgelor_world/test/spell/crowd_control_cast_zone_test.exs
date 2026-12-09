@@ -10,6 +10,32 @@ defmodule BezgelorWorld.Spell.CrowdControlCastZoneTest do
   @player_id 1
   @mind_over_body 32_820
   @effect_id 1_000_000
+  @personal_defense_unit 28_614
+  @personal_defense_unit_child 44_521
+
+  test "Personal Defense Unit's normal cast applies all three mitigation auras to the Engineer" do
+    {zone, _} = start_zone()
+    guid = enter_player(zone, @player_id, class: 2, level: 10)
+
+    cast(zone, guid, @personal_defense_unit)
+
+    eventually(
+      fn ->
+        auras = Map.get(zone_state(zone).player_info[guid], :auras, %{})
+
+        modifiers =
+          for {_, %{spell4_id: @personal_defense_unit_child, caster_guid: ^guid} = aura} <- auras do
+            assert aura.duration == 5_000
+            assert aura.persistence == [40_551]
+            aura.modifier.property
+          end
+
+        Enum.sort(modifiers) == [159, 160, 161]
+      end,
+      5_000,
+      "the Personal Defense Unit cast did not deliver its mitigation child to self"
+    )
+  end
 
   for {name, cc, result, source} <- [{"Stun", 0, 73, 30_436}, {"Knockdown", 8, 158, 58_591}] do
     test "#{name} blocks a cast only until its deadline" do
