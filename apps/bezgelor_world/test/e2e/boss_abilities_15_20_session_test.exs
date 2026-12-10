@@ -188,16 +188,19 @@ defmodule BezgelorWorld.E2E.BossAbilities1520SessionTest do
     leader = damage(leader, mini_guid, 100)
     clients = [leader | members]
 
-    # -- Aethros: Thunderbolt (5 s) and Torrent (9 s); at 75% Air Shift brings three Gusts; when they are
-    # dead the group is pulled and he channels Tempest, which nobody interrupts: it completes and the group
-    # is blown away (the wipe's damage, survived only because the test raised the group's health).
+    # -- Aethros: Torrent (9 s; 36028, then the circles that hurt, 36042); at 75% Air Shift brings three Gusts;
+    # when they are dead the group is pulled and he channels Tempest, which nobody interrupts: it completes and
+    # the group is blown away (the wipe's damage, survived only because the test raised the group's health).
+    # Thunderbolt is not cast before the first Gust phase (retail logs): it begins in phase 3, which an
+    # interrupted Tempest opens, so this run does not see it (its schedule: stormtalons_lair_test.exs). The
+    # whole 32 s are watched, two Torrents (9 s, then every 16 s): its circles are what hurt the group now.
     [ae] = wait_alive(zone, [@aethros])
     ae_guid = ae.entity.guid
 
     {clients, seen} =
-      BossWire.pull_and_watch(clients, ae_guid, ae.entity.position, 20_000, for: [39_730, 36_028])
+      BossWire.pull_and_watch(clients, ae_guid, ae.entity.position, 32_000)
 
-    BossWire.assert_cast(seen, ae_guid, [39_730, 36_028], "Aethros")
+    BossWire.assert_cast(seen, ae_guid, [36_028], "Aethros")
     BossWire.assert_hurt(seen, ae_guid, group, "Aethros", BossWire.autos(@aethros))
 
     [leader | members] = clients
@@ -237,8 +240,10 @@ defmodule BezgelorWorld.E2E.BossAbilities1520SessionTest do
     clients = [leader | members]
 
     # -- Stormtalon, summoned by the walk into the arena: Lightning Strike on a player other than the tank (7 s)
-    # and Static Charge (10 s); at 87% Thunder Call and Static Wave, which nobody interrupts: the explosion
-    # (40014) hits the group; at 50% the Eye of the Storm and Lightning Rod (4 s).
+    # and Static Charge (10 s); Thunder Call and Static Wave on a timer (14 s, then every 35 s, at any health),
+    # which nobody interrupts: the explosion (40014) hits the group; at 50% the Eye of the Storm and Lightning
+    # Rod (4 s). One window for the first casts and the wave: the timed Thunder Call comes about when the first
+    # casts have been seen, so a second window would miss its start.
     {x, y, z} = @arena
     [leader | members] = clients
     leader = GroupRun.move(leader, {x + 5.0, y, z})
@@ -246,25 +251,18 @@ defmodule BezgelorWorld.E2E.BossAbilities1520SessionTest do
     st_guid = st.entity.guid
 
     {clients, seen} =
-      BossWire.pull_and_watch([leader | members], st_guid, st.entity.position, 20_000,
-        for: [40_647, 39_613]
+      BossWire.pull_and_watch([leader | members], st_guid, st.entity.position, 40_000,
+        for: [40_647, 39_613, 39_633, 39_681, 40_014]
       )
 
     BossWire.assert_cast(seen, st_guid, [40_647, 39_613], "Stormtalon")
     BossWire.assert_hurt(seen, st_guid, group, "Stormtalon", BossWire.autos(@stormtalon))
-
-    [leader | members] = clients
-    leader = damage(leader, st_guid, 14)
-    until(fn -> BossWire.state_of(zone, st_guid, "Stormtalon").wave end, "Static Wave")
-
-    {clients, seen} =
-      BossWire.watch_for([leader | members], st_guid, [39_633, 39_681, 40_014], 18_000)
-
     BossWire.assert_cast(seen, st_guid, [39_633, 39_681, 40_014], "Static Wave")
     refute BossWire.state_of(zone, st_guid, "Stormtalon").wave
 
+    # (from 99% to 45%: below the Eye's 50%)
     [leader | members] = clients
-    leader = damage(leader, st_guid, 40)
+    leader = damage(leader, st_guid, 54)
     until(fn -> BossWire.state_of(zone, st_guid, "Stormtalon").eye end, "Eye of the Storm")
     {clients, seen} = BossWire.watch_for([leader | members], st_guid, [39_800, 39_793], 14_000)
     BossWire.assert_cast(seen, st_guid, [39_800, 39_793], "Eye of the Storm")
