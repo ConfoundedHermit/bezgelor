@@ -19,6 +19,7 @@ defmodule BezgelorWorld.E2E.CombatLoopSessionTest do
   alias BezgelorDb.Schema.InventoryItem
   alias BezgelorDb.{Accounts, Characters, Realms, Repo}
   alias BezgelorProtocol.{AbilityPackets, PacketReader, PacketWriter, TcpListener}
+  alias BezgelorWorld.DayOne.Wire
   alias BezgelorWorld.TestClient
   alias BezgelorWorld.Zone.Instance
 
@@ -242,7 +243,9 @@ defmodule BezgelorWorld.E2E.CombatLoopSessionTest do
     assert durability < 1.0
 
     # 5. Wake Here.
-    client = TestClient.send_packet(client, :client_resurrect_accept, <<guid::little-32, 1::little-32>>)
+    client =
+      TestClient.send_packet(client, :client_resurrect_accept, Wire.resurrect_accept(guid, 1))
+
     {client, alive} = TestClient.expect(client, :server_entity_death_state, 30_000)
     assert <<^guid::little-32, _::bits>> = alive
     {:ok, entity} = Instance.get_entity(zone, guid)

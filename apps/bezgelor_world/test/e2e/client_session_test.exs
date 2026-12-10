@@ -8,6 +8,7 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
 
   alias BezgelorDb.{Accounts, Characters, Realms, Repo}
   alias BezgelorProtocol.{PacketWriter, TcpListener}
+  alias BezgelorWorld.DayOne.Wire
   alias BezgelorWorld.TestClient
 
   @moduletag timeout: 120_000
@@ -137,7 +138,9 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
     {client, _} = TestClient.expect(client, :server_resurrection_show)
 
     # Wake Here (ClientResurrectAccept, ResurrectionType 1).
-    client = TestClient.send_packet(client, :client_resurrect_accept, <<player::little-32, 1::little-32>>)
+    client =
+      TestClient.send_packet(client, :client_resurrect_accept, Wire.resurrect_accept(player, 1))
+
     {client, alive} = TestClient.expect(client, :server_entity_death_state, 30_000)
     assert <<^player::little-32, _::binary>> = alive
     {:ok, entity} = BezgelorWorld.Zone.Instance.get_entity(zone, player)
