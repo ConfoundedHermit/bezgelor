@@ -103,11 +103,13 @@ defmodule BezgelorWorld.E2E.ElderVaultTeleporterSessionTest do
     client = log_in(ctx)
     {x, y, z} = @outside_top
     assert distance(position(ctx), {x - 15.0, y, z}) < 1.0
-    # Stored without a zone: the server takes the one its zone map gives there (the
-    # terrain's 1304 above the cave), or keeps 0 without a map (BezgelorProtocol.WorldZone).
+
+    # Stored without a zone: with a zone map the server finds the interior from the markers, Surfskitter Cave
+    # (the pad's marker, WorldLocation2 19336, 15 m away; the map shows the terrain's 1304 above the cave), or
+    # keeps 0 without a map (BezgelorProtocol.WorldZone.interior_at/3).
     expected =
       case BezgelorData.ZoneMap.zone_at(@world, position(ctx)) do
-        {:ok, zone} -> zone
+        {:ok, _surface} -> @surfskitter_cave
         _ -> 0
       end
 
