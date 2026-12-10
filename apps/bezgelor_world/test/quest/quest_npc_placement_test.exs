@@ -125,6 +125,15 @@ defmodule BezgelorWorld.Quest.QuestNpcPlacementTest do
     assert Relations.receivers(9144) == [53_616]
   end
 
+  test "Renzo's journal stays in Northern Wilds and his wife's hand-in stays in Thayd" do
+    Relations.warm()
+
+    assert Enum.any?(Scope.places(37_237), &(&1.world == 426 and &1.area_id == 597))
+    assert 53_909 in Relations.receivers(9153)
+    assert Enum.any?(Scope.places(53_909), &(&1.world == 51 and &1.area_id == 2546))
+    refute Enum.any?(Scope.places(53_909), &(&1.world == 426))
+  end
+
   defp gaps(%{id: id, info: info}) do
     givers = Enum.filter(Relations.givers(id), &creature?/1)
     receivers = Enum.filter(Relations.receivers(id), &creature?/1)
@@ -159,10 +168,13 @@ defmodule BezgelorWorld.Quest.QuestNpcPlacementTest do
       places = Enum.flat_map(receivers, &Scope.places/1)
 
       locations =
-        locations([
+        [
           Info.field(info, :WorldLocation2IdReceiver)
           | Enum.map(@alt_receivers, &Info.field(info, &1))
-        ])
+        ]
+        # A Widow's Closure reuses Final Farewell's marker at Renzo's corpse, not its Thayd hand-in.
+        |> Enum.reject(&(id == 9153 and &1 == 40_430))
+        |> locations()
 
       cond do
         places == [] ->

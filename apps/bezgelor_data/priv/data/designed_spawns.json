@@ -40674,31 +40674,6 @@
   },
   {
    "world_id": 426,
-   "creature_id": 53909,
-   "entity_type": 10,
-   "position": [
-    4540.508,
-    -732.166,
-    -5722.377
-   ],
-   "rotation": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "area_id": 597,
-   "display_info": 30294,
-   "faction1": 171,
-   "faction2": 171,
-   "level": 3,
-   "respawn_time_ms": 0,
-   "quest_id": 9153,
-   "role": "receiver",
-   "basis": "quest 9153 receiver location (WorldLocation2 40430): no receiver of the quest within 50 m of it",
-   "provenance": "derived"
-  },
-  {
-   "world_id": 426,
    "creature_id": 71088,
    "entity_type": 0,
    "position": [
