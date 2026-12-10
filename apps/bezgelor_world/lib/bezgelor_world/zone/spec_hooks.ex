@@ -47,7 +47,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   alias BezgelorWorld.Ability.{Loadout, Persistence, Result, Wallet}
   alias BezgelorWorld.ItemUse
-  alias BezgelorWorld.Zone.{PlayerPaths, PlayerResources}
+  alias BezgelorWorld.Zone.{Pets, PlayerPaths, PlayerResources}
 
   require Logger
 
@@ -90,10 +90,9 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   def aura_spells(character, spec, level) do
     # An AMP that grants an ability (the AMP-gated SpellLevel rows) names that ability's own
     # Spell4 as its augment spell in 5 of the 18 cases: the ability is cast by the player, it
-    # is not a lasting spell the AMP puts on them. Below level 16 no such row is granted, so
-    # nothing is left out there.
-    granted = granted_by_amp(Map.get(character, :class), level)
-    amps = amp_spells(Loadout.amps(spec)) -- granted
+    # is not a lasting spell the AMP puts on them, even below its ability-book level gate.
+    actives = amp_ability_spells(Map.get(character, :class))
+    amps = Enum.reject(amp_spells(Loadout.amps(spec)), &(&1 in actives))
     Enum.uniq(class_start(Map.get(character, :class)) ++ amps ++ stance_passives(character, spec, level))
   end
 
@@ -133,15 +132,14 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   @spec class_start_passive?(non_neg_integer()) :: boolean()
   def class_start_passive?(spell4_id), do: spell4_id in Map.values(@class_start)
 
-  defp granted_by_amp(class, level) when is_integer(class) do
+  defp amp_ability_spells(class) when is_integer(class) do
     for entry <- Store.get_class_spell_levels(class),
         entry.prerequisiteId != 0,
-        entry.characterLevel <= level,
         {:ok, %{prerequisiteTypeId0: 227}} <- [Store.get_prerequisite(entry.prerequisiteId)],
         do: entry.spell4Id
   end
 
-  defp granted_by_amp(_class, _level), do: []
+  defp amp_ability_spells(_class), do: []
 
   @doc "The augment spells of a list of AMPs (spell4 ids; AMPs with none are skipped)."
   @spec amp_spells([non_neg_integer()]) :: [non_neg_integer()]
@@ -824,6 +822,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # active set changes no set's AMPs, so every set keeps its abilities and their tiers.
   defp put_spec(state, guid, info, new, amp_edit_index \\ nil) do
     old = info.spec
+    action_set = Loadout.action_set(new)
     old_amps = Loadout.amps(old)
     new_amps = Loadout.amps(new)
     amps_changed? = old_amps != new_amps
@@ -839,7 +838,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
       |> Map.put(:spec, new)
       |> Map.update!(:spells, fn spells ->
         spells
-        |> Map.put(:action_set, Loadout.action_set(new))
+        |> Map.put(:action_set, action_set)
         |> Map.put(:amps, amp_spells(new_amps))
         |> Map.put(:amp_ids, new_amps)
       end)
@@ -850,7 +849,10 @@ defmodule BezgelorWorld.Zone.SpecHooks do
       refresh_amp_edit(info, old, amp_edit_index, character.level, gone == [])
     end
 
-    put_in(state.player_info[guid], info)
+    removed_bases = (Loadout.action_set(old) -- action_set) ++ gone
+
+    state = put_in(state.player_info[guid], info)
+    Pets.dismiss_bots(state, guid, removed_bases)
   end
 
   defp refresh_amp_edit(%{spec: new} = info, old, index, level, refresh_bar?) do

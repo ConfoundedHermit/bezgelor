@@ -17,6 +17,7 @@ defmodule BezgelorWorld.Spell.CastTimeMovementZoneTest do
   import BezgelorWorld.CombatCase
 
   alias BezgelorProtocol.PacketReader
+  alias BezgelorWorld.Zone.Instance
 
   @pos {1000.0, 10.0, 1000.0}
   @call_of_the_guardian 34_493
@@ -59,6 +60,7 @@ defmodule BezgelorWorld.Spell.CastTimeMovementZoneTest do
   test "a 2 s cast with a movement packet 100 ms after the press isn't cancelled, and fires",
        ctx do
     guid = enter_player(ctx.zone, 1, position: @pos, health: 100_000)
+    :ok = Instance.zone_entered(ctx.zone, guid, 2840)
     {x, y, z} = @pos
     flush_sent()
 
@@ -73,6 +75,7 @@ defmodule BezgelorWorld.Spell.CastTimeMovementZoneTest do
     move(ctx.zone, guid, {x + 1.0, y, z})
 
     packets = collect(2_400, 1)
+    assert count(packets, :server_spell_start, id) == 1
     assert count(packets, :server_spell_interrupted1, id) == 0
     assert count(packets, :server_spell_go, id) == 1
   end

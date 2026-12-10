@@ -138,19 +138,21 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
 
     Store.list(:prerequisites)
     |> Enum.flat_map(fn row ->
+      # The trace follows table slot order but may replace a numeric type with an evaluator alias.
+      types = for i <- 0..2, type = Map.get(row, :"prerequisiteTypeId#{i}", 0), type != 0, do: type
+
       try do
         case Prerequisite.trace(row.id, unit) do
           {:ok, _flags, conditions} ->
-            for {{type, _cmp, _obj, _val}, result} <- conditions,
-                do: {type, {row.id, if(result == :unhandled, do: nil, else: :evaluated)}}
+            Enum.zip_with(types, conditions, fn type, {_condition, result} ->
+              {type, {row.id, if(result == :unhandled, do: nil, else: :evaluated)}}
+            end)
 
           :error ->
             []
         end
       rescue
-        e ->
-          for i <- 0..2, t = Map.get(row, :"prerequisiteTypeId#{i}", 0), t != 0,
-              do: {t, {row.id, {:error, Exception.message(e)}}}
+        e -> Enum.map(types, &{&1, {row.id, {:error, Exception.message(e)}}})
       end
     end)
     |> Enum.group_by(&type_id(elem(&1, 0)), &elem(&1, 1))
@@ -532,6 +534,27 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
   defp ordered(list) when is_list(list), do: Enum.map(list, &ordered/1)
   defp ordered(other), do: other
 
+  defp coverage_entries(coverage) do
+    for {section, types} <- coverage, is_map(types), {type, entry} <- types, into: %{},
+        do: {"#{section}[#{type}]", entry}
+  end
+
+  # Different client exports can change the input counts even with identical handlers.
+  defp coverage_changes(committed, generated) do
+    old = coverage_entries(committed)
+    new = coverage_entries(generated)
+
+    Map.keys(Map.merge(old, new))
+    |> Enum.filter(&(old[&1] != new[&1]))
+    |> Enum.sort()
+    |> Enum.take(10)
+    |> Enum.map_join(", ", fn key ->
+      if old[key]["rows"] == new[key]["rows"],
+        do: key,
+        else: "#{key} rows #{inspect(old[key]["rows"])} -> #{inspect(new[key]["rows"])}"
+    end)
+  end
+
   test "every data row runs through our implementation; coverage.json is current" do
     {event_objectives, event_groups} = public_event_coverage()
 
@@ -565,8 +588,12 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
     else
       committed = if File.exists?(@coverage), do: Jason.decode!(File.read!(@coverage)), else: %{}
 
-      assert committed == Jason.decode!(json),
-             "apps/bezgelor_data/priv/semantics/coverage.json is stale: run " <>
+      generated = Jason.decode!(json)
+
+      assert committed == generated,
+             "apps/bezgelor_data/priv/semantics/coverage.json is stale. " <>
+               "First differences (committed -> generated): #{coverage_changes(committed, generated)}. " <>
+               "Check the client export before regenerating. Run " <>
                "`SEMANTICS_WRITE=1 mix test test/semantics/generalisation_test.exs` in apps/bezgelor_world, " <>
                "then `python3 -I tools/semantics/report.py`"
     end

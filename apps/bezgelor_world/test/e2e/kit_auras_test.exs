@@ -18,7 +18,7 @@ defmodule BezgelorWorld.E2E.KitAurasTest do
   alias BezgelorDb.{Accounts, Characters, Realms, Repo}
   alias BezgelorProtocol.{AbilityPackets, PacketReader, PacketWriter, TcpListener}
   alias BezgelorWorld.TestClient
-  alias BezgelorWorld.Zone.Instance
+  alias BezgelorWorld.Zone.{Instance, PlayerAuras}
 
   import BezgelorWorld.TestHelpers, only: [wait_until: 2]
 
@@ -32,6 +32,7 @@ defmodule BezgelorWorld.E2E.KitAurasTest do
   @position {4150.8, -724.1, -5382.8}
   @yetis [11945, 11948, 51126]
   @resources [{6, 1000}, {8, 100}, {9, 100}, {15, 1000}]
+  @readiness %{32_353 => 54_378, 41_496 => 54_913}
 
   setup_all do
     {:ok, _} =
@@ -215,6 +216,8 @@ defmodule BezgelorWorld.E2E.KitAurasTest do
     client =
       Enum.reduce(@resources, client, fn {vital, amount}, client -> chat(client, "!character resource #{vital} #{amount}") end)
 
+    prepare_prerequisite(spell4.id, player, target)
+
     client = TestClient.send_packet(client, :client_cast_spell, cast_packet(n, index, target, true))
     # Its own start, or its surged version's (Spell Surge).
     alternate = Map.get(Store.get_spell4_aura(spell4.id), :spell4IdMechanicAlternateSpell)
@@ -232,6 +235,40 @@ defmodule BezgelorWorld.E2E.KitAurasTest do
     Process.sleep(3_500)
     {client, packets} = TestClient.collect(client, 2_000)
     {TestClient.clear(client), outcome, seen ++ packets}
+  end
+
+  defp prepare_prerequisite(spell, player, _target) when is_map_key(@readiness, spell) do
+    # Focused combat tests cover earning these short-lived readiness auras.
+    readiness = Map.fetch!(@readiness, spell)
+    Instance.cast_spell(@zone, player, %{spell4_id: readiness, target_id: player, user_initiated: false})
+
+    wait_until(
+      fn -> Enum.any?(Instance.spell_state(@zone, player).auras, &(&1.spell4_id == readiness)) end,
+      5_000
+    )
+  end
+
+  # Earlier abilities in the kit can break the Stalker's opening Stealth.
+  defp prepare_prerequisite(38_803, player, _target) do
+    stealthed? = fn -> PlayerAuras.stealthed?(zone_state().player_info[player]) end
+
+    unless stealthed?.() do
+      Instance.cast_spell(@zone, player, %{spell4_id: 46_073, target_id: player, user_initiated: false})
+      wait_until(stealthed?, 5_000)
+    end
+  end
+
+  # Spectral Form requires the Esper to be in combat.
+  defp prepare_prerequisite(58_586, player, target) do
+    Instance.creature_enter_combat(@zone, target, player)
+    wait_until(fn -> MapSet.member?(zone_state().players_in_combat, player) end, 5_000)
+  end
+
+  defp prepare_prerequisite(_spell, _player, _target), do: :ok
+
+  defp zone_state do
+    {zone, instance} = @zone
+    :sys.get_state(Instance.via_tuple(zone, instance))
   end
 
   defp await_cast(client, n, wanted, deadline, seen) do

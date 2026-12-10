@@ -21,12 +21,13 @@ defmodule BezgelorWorld.Spell.Auras do
       caster refreshes its earlier application (replaces it).
     * Other groups: the applications on a unit of spells in the group are
       counted per caster (stackTypeEnum 0 and 2) or across casters (1 and 3);
-      see `scope/2`. The same spell again replaces its earlier application
-      and, with a cap above 1, carries one more stack (up to the cap; the
-      client shows the count, ServerSpellBuffsUpdate). A different spell of
-      the group, with the group full (cap applications, at least 1), replaces
-      the application with the lowest Spell4.stackPriority (oldest first);
-      when every one there outranks it, the new one is refused.
+      upgraded Bolster also counts per caster, as its cast gate does, and
+      keeps its applications on separate timers. Other spells replace an
+      earlier application of the same spell and, with a cap above 1, carry
+      one more stack (up to the cap; the client shows the count,
+      ServerSpellBuffsUpdate). A cast competing for a slot in a full group
+      replaces the application with the lowest Spell4.stackPriority (oldest
+      first). When every application outranks it, the new one is refused.
 
   The stackTypeEnum meanings are designed (no client or NexusForever source
   names them): type 1 is what debuffs from different players use (Analyze
@@ -54,6 +55,8 @@ defmodule BezgelorWorld.Spell.Auras do
 
   @ungrouped_types [4, 5]
   @default_group 2
+  # Ranked Bolster's type-60 cast prerequisite limits only this caster's stacks.
+  @bolster_stack_group 2_410
 
   @doc "An empty container."
   @spec new() :: t()
@@ -63,41 +66,59 @@ defmodule BezgelorWorld.Spell.Auras do
   Add `aura` (from `Spell.Caster` `{:apply_aura, target, aura}`) at `now`,
   applying the stacking rules. Sets `expires_at` (nil for a duration of 0,
   "until removed") and the first periodic tick.
+  A supplied `stack_count` replaces the normal increment for counters
+  maintained by the zone. Zero removes the old and newly reported buff.
   """
-  @spec add(t(), aura(), integer()) :: {t(), [event()]}
-  def add(auras, aura, now) do
+  @spec add(t(), aura(), integer(), non_neg_integer() | nil) :: {t(), [event()]}
+  def add(auras, aura, now, stack_count \\ nil) do
     aura =
       aura
-      |> Map.put_new(:stacks, 1)
+      |> Map.put(:stacks, stack_count || Map.get(aura, :stacks, 1))
       |> Map.put(:cast_key, {aura.caster_guid, Map.get(aura, :cast_id, 0)})
       |> Map.put(:applied_at, now)
       |> Map.put(:expires_at, expires_at(aura, now))
       |> first_tick(now)
 
-    if part_of_application?(auras, aura) do
-      stacks = auras |> application(aura) |> Enum.map(& &1.stacks) |> Enum.max(fn -> 1 end)
-      aura = %{aura | stacks: stacks}
-      {Map.put(auras, aura.effect_unique_id, aura), [{:added, aura}]}
-    else
-      add_application(auras, aura, now)
+    cond do
+      stack_count == 0 ->
+        {auras, events} = remove(auras, {:spell4, aura.spell4_id}, :removed)
+        {auras, events ++ [{:removed, aura, :removed}]}
+
+      part_of_application?(auras, aura) ->
+        stacks = auras |> application(aura) |> Enum.map(& &1.stacks) |> Enum.max(fn -> 1 end)
+        aura = %{aura | stacks: stacks}
+        {Map.put(auras, aura.effect_unique_id, aura), [{:added, aura}]}
+
+      true ->
+        add_application(auras, aura, stack_count)
     end
   end
 
-  defp add_application(auras, aura, _now) do
+  defp add_application(auras, aura, stack_count) do
     rule = rule(aura.spell4_id)
-    {same, others} = auras |> scope(aura, rule) |> Enum.split_with(&(&1.spell4_id == aura.spell4_id))
+    candidates = scope(auras, aura, rule)
+
+    # Every ranked Bolster cast takes its own slot, with its own tick and
+    # expiry timers. Only the effects of that cast share the application.
+    {same, others} =
+      if rule.group == @bolster_stack_group,
+        do: {[], candidates},
+        else: Enum.split_with(candidates, &(&1.spell4_id == aura.spell4_id))
+
+    added = [{:added, aura}] ++ stack_event(aura, stack_count)
 
     cond do
       same != [] ->
         stacks =
-          if rule.cap > 1,
-            do: min((same |> Enum.map(& &1.stacks) |> Enum.max()) + 1, rule.cap),
-            else: 1
+          stack_count ||
+            if rule.cap > 1,
+              do: min((same |> Enum.map(& &1.stacks) |> Enum.max()) + 1, rule.cap),
+              else: 1
 
         {auras, removed} = drop(auras, same, :replaced)
         aura = keep_waiting_tick(%{aura | stacks: stacks}, same)
-        stack_events = if stacks > 1, do: [{:stacks, aura, stacks}], else: []
-        {Map.put(auras, aura.effect_unique_id, aura), removed ++ [{:added, aura}] ++ stack_events}
+        events = removed ++ [{:added, aura}] ++ stack_event(aura, stacks)
+        {Map.put(auras, aura.effect_unique_id, aura), events}
 
       rule.grouped and length(applications(others)) >= max(rule.cap, 1) ->
         victim =
@@ -107,13 +128,13 @@ defmodule BezgelorWorld.Spell.Auras do
 
         if priority(hd(victim)) <= rule.priority do
           {auras, removed} = drop(auras, victim, :replaced)
-          {Map.put(auras, aura.effect_unique_id, aura), removed ++ [{:added, aura}]}
+          {Map.put(auras, aura.effect_unique_id, aura), removed ++ added}
         else
           {auras, [{:refused, aura}]}
         end
 
       true ->
-        {Map.put(auras, aura.effect_unique_id, aura), [{:added, aura}]}
+        {Map.put(auras, aura.effect_unique_id, aura), added}
     end
   end
 
@@ -134,8 +155,29 @@ defmodule BezgelorWorld.Spell.Auras do
 
   defp keep_waiting_tick(aura, _replaced), do: aura
 
+  defp stack_event(aura, stacks) when is_integer(stacks) and stacks > 1,
+    do: [{:stacks, aura, stacks}]
+
+  defp stack_event(_aura, _stacks), do: []
+
+  @doc "Update an existing zone-controlled aura's stack count without recasting it."
+  @spec set_stack_count(t(), non_neg_integer(), non_neg_integer()) :: {t(), [event()]}
+  def set_stack_count(auras, spell4_id, 0), do: remove(auras, {:spell4, spell4_id}, :removed)
+
+  def set_stack_count(auras, spell4_id, count) when count > 0 do
+    Enum.reduce(auras, {auras, []}, fn
+      {id, %{spell4_id: ^spell4_id, stacks: old_count} = aura}, {current, events}
+      when old_count != count ->
+        aura = %{aura | stacks: count}
+        {Map.put(current, id, aura), [{:stacks, aura, count} | events]}
+
+      _aura, acc ->
+        acc
+    end)
+  end
+
   # The applications the new one competes with: grouped spells by stack group
-  # (per caster for types 0 and 2), ungrouped ones by spell and caster.
+  # (per caster when not shared), ungrouped ones by spell and caster.
   defp scope(auras, aura, rule) do
     Enum.filter(Map.values(auras), fn a ->
       a.cast_key != aura.cast_key and
@@ -168,7 +210,7 @@ defmodule BezgelorWorld.Spell.Auras do
       type: type,
       priority: Map.get(row, :stackPriority, 100),
       grouped: group != @default_group and type not in @ungrouped_types,
-      shared: type in [1, 3]
+      shared: type in [1, 3] and group != @bolster_stack_group
     }
   end
 
@@ -264,11 +306,16 @@ defmodule BezgelorWorld.Spell.Auras do
   @doc """
   The stacks of each aura Spell4 by caster: `%{{spell4_id, caster_guid} => stacks}` (the
   prerequisite type 60 counts only the stacks the other unit put on, `Spell.Prerequisite`).
+  An application can have several effects that all carry the same stack count.
   """
   @spec caster_stacks(t()) :: %{{non_neg_integer(), non_neg_integer() | nil} => non_neg_integer()}
   def caster_stacks(auras) do
-    Enum.reduce(Map.values(auras), %{}, fn aura, acc ->
-      Map.update(acc, {aura.spell4_id, Map.get(aura, :caster_guid)}, Map.get(aura, :stacks, 1), &(&1 + Map.get(aura, :stacks, 1)))
+    auras
+    |> Map.values()
+    |> applications()
+    |> Enum.reduce(%{}, fn [aura | _] = application, acc ->
+      stacks = application |> Enum.map(&Map.get(&1, :stacks, 1)) |> Enum.max()
+      Map.update(acc, {aura.spell4_id, Map.get(aura, :caster_guid)}, stacks, &(&1 + stacks))
     end)
   end
 

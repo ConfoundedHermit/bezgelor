@@ -10,6 +10,7 @@ defmodule BezgelorWorld.Quest.SelfAdvancingQuestSpellsTest do
   use ExUnit.Case, async: true
 
   alias BezgelorData.Store
+  alias BezgelorProtocol.PacketReader
   alias BezgelorWorld.Quest.{Abilities, Info, ObjectiveRules, QuestLog}
   alias BezgelorWorld.Spell.Caster
   alias BezgelorWorld.Zone.PlayerQuests
@@ -130,8 +131,16 @@ defmodule BezgelorWorld.Quest.SelfAdvancingQuestSpellsTest do
       end
     end
 
-    test "released outside the four places, it advances nothing" do
-      assert cast(player(1675, log([0, 0, 0, 0]))) == []
+    test "released outside the four places, it is refused without advancing a step" do
+      caster = Caster.new()
+      unit = player(1675, log([0, 0, 0, 0]))
+
+      assert {^caster, [{:to_caster, :server_spell_cast_result, payload}]} =
+               Caster.cast(caster, %{spell4_id: @spell, client_cast_id: 7}, unit, 0)
+
+      {:ok, 7, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+      {:ok, @spell, reader} = PacketReader.read_bits(reader, 18)
+      assert {:ok, 0x97, _} = PacketReader.read_bits(reader, 9)
     end
   end
 end

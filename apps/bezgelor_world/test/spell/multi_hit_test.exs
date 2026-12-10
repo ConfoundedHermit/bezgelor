@@ -184,8 +184,7 @@ defmodule BezgelorWorld.Spell.MultiHitTest do
     assert multi.overkill > 0
   end
 
-  # Atomize is lit by the client while the Fluff is on the player (cast prerequisite 22952, which
-  # the server does not enforce).
+  # Atomize is lit by the client while the Fluff is on the player (cast prerequisite 22952).
   test "Atomize's prerequisite is refused without the Fluff and met with it" do
     {:ok, %{prerequisiteTypeId0: 15, value0: @atomize_fluff}} = Store.get_prerequisite(@atomize_prerequisite)
     refute Prerequisite.met?(@atomize_prerequisite, %{warrior(0.0) | class: 4})

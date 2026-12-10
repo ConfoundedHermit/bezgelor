@@ -8,9 +8,12 @@ defmodule BezgelorWorld.DeathZoneTest do
   """
   use BezgelorWorld.ScriptCase, async: false
 
+  alias BezgelorData.Store
   alias BezgelorProtocol.PacketReader
+  alias BezgelorProtocol.Packets.World.ClientRequestActionSetChanges
   alias BezgelorWorld.Ability.Wallet
   alias BezgelorWorld.Death
+  alias BezgelorWorld.Zone.Pets
 
   @northern_wilds 426
   @protogames_academy 3173
@@ -158,6 +161,98 @@ defmodule BezgelorWorld.DeathZoneTest do
       refute BezgelorProtocol.Teleport.in_world?(%{world_id: @northern_wilds, entity_guid: guid, instance_id: 1}, location)
     end
 
+    test "Engineer bot replacement leaves a slot free and death clears both slots" do
+      rules(:gentle, %{countdown_ms: 0})
+      zone = start_zone()
+      engineer = 7_719
+      Wallet.set_memory(engineer, 1_000)
+      guid = enter(zone, connection(), id: engineer, character: [class: 2, level: 15])
+      artillery = 42_814
+      bruiser = 42_894
+      diminisher = 42_833
+
+      for spell <- [artillery, bruiser, diminisher] do
+        assert %{prerequisiteIdCasterCast: 23_199} = Store.get_spell4_casting(spell)
+      end
+
+      first_artillery = summon_bot(zone, guid, artillery)
+      assert eventually(fn -> limiter_stacks(zone, guid) == 1 end, 2_000)
+      await_bot_cooldowns(zone, guid, [artillery])
+
+      replacement = summon_bot(zone, guid, artillery)
+      refute replacement == first_artillery
+      assert Instance.get_creature(zone, first_artillery) == nil
+      # The replacement's separate limiter cast has had time to run, too.
+      await_bot_cooldowns(zone, guid, [artillery])
+      assert pet_guids(zone, guid) == MapSet.new([replacement])
+      assert limiter_stacks(zone, guid) == 1
+
+      bruiser_pet = summon_bot(zone, guid, bruiser)
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+      original_bots = [replacement, bruiser_pet]
+      assert pet_guids(zone, guid) == MapSet.new(original_bots)
+
+      Instance.cast_spell(zone, guid, %{spell4_id: diminisher})
+      reader = PacketReader.new(await_packet(:server_spell_cast_result))
+      assert {:ok, _, reader} = PacketReader.read_uint32(reader)
+      assert {:ok, ^diminisher, reader} = PacketReader.read_bits(reader, 18)
+      assert {:ok, 0x97, _reader} = PacketReader.read_bits(reader, 9)
+      assert pet_guids(zone, guid) == MapSet.new(original_bots)
+      assert limiter_stacks(zone, guid) == 2
+
+      # Give the fixture the permanent Eradicate stance independently of entry.
+      Instance.cast_spell(zone, guid, %{spell4_id: 45_000, user_initiated: false})
+
+      assert eventually(
+               fn ->
+                 Enum.any?(
+                   Instance.spell_state(zone, guid).auras,
+                   &match?(%{spell4_id: 45_000, remaining_ms: nil}, &1)
+                 )
+               end,
+               2_000
+             )
+
+      die(zone, guid)
+      assert Enum.all?(original_bots, &(Instance.get_creature(zone, &1) == nil))
+      assert limiter_stacks(zone, guid) == 0
+      assert Enum.any?(Instance.spell_state(zone, guid).auras, &(&1.spell4_id == 45_000))
+
+      Instance.resurrect(zone, guid, Death.flag(:wake_here))
+      assert eventually(fn -> health(zone, guid) > 0 end, 2_000)
+      # Both summon spells have a one-second cooldown. The limiter's absence,
+      # not a cooldown reset, must be what permits the summons after revival.
+      await_bot_cooldowns(zone, guid, [artillery, bruiser])
+
+      new_artillery = summon_bot(zone, guid, artillery)
+      assert eventually(fn -> limiter_stacks(zone, guid) == 1 end, 2_000)
+      new_bruiser = summon_bot(zone, guid, bruiser)
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+      refute new_artillery in original_bots
+      refute new_bruiser in original_bots
+      assert pet_guids(zone, guid) == MapSet.new([new_artillery, new_bruiser])
+
+      await_bot_cooldowns(zone, guid, [artillery, bruiser])
+      assert %{cast_id: limiter_cast} =
+               Enum.find(Instance.spell_state(zone, guid).auras, &(&1.spell4_id == 56_487))
+
+      {world, instance} = zone
+      via = Instance.via_tuple(world, instance)
+      :sys.replace_state(via, &Pets.dismiss_spell(&1, guid, artillery))
+
+      assert <<^new_artillery::little-32>> = await_packet(:server_pet_despawned)
+      assert <<1::little-32, ^limiter_cast::little-32, ^guid::little-32, 1::little-32>> =
+               await_packet(:server_spell_buffs_update)
+
+      assert Instance.get_creature(zone, new_artillery) == nil
+      assert pet_guids(zone, guid) == MapSet.new([new_bruiser])
+      assert limiter_stacks(zone, guid) == 1
+
+      new_diminisher = summon_bot(zone, guid, diminisher)
+      assert pet_guids(zone, guid) == MapSet.new([new_bruiser, new_diminisher])
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+    end
+
     test "Wake Here after the countdown: paid, half health, then a 2 min cooldown and the token option" do
       rules(:gentle, %{countdown_ms: 100})
       zone = open_world()
@@ -237,6 +332,243 @@ defmodule BezgelorWorld.DeathZoneTest do
       assert_receive {:teleport_to, %{source: :holocrypt}}, 2_000
       assert health(zone, guid) == max_health(zone, guid)
     end
+  end
+
+  describe "Engineer bot limit" do
+    test "explicitly self-targeted Repairbot can replace itself at the cap" do
+      zone = start_zone()
+      guid = enter(zone, connection(), id: 7_724, character: [class: 2, level: 22])
+      repairbot = 42_810
+      request = %{spell4_id: repairbot, target_id: guid}
+
+      assert %{prerequisiteIdCasterCast: 23_199, prerequisiteIdTargetCast: 23_199} =
+               Store.get_spell4_casting(repairbot)
+
+      Instance.cast_spell(zone, guid, request)
+      first = await_bot_spawn(repairbot)
+      bruiser = summon_bot(zone, guid, 42_894)
+      assert pet_guids(zone, guid) == MapSet.new([first, bruiser])
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+      await_bot_cooldowns(zone, guid, [repairbot])
+
+      Instance.cast_spell(zone, guid, request)
+      assert_receive {:sent, :server_pet_despawned, <<^first::little-32>>, :ok}, 2_000
+      replacement = await_bot_spawn(repairbot)
+      refute replacement == first
+      assert Instance.get_creature(zone, first) == nil
+      assert pet_guids(zone, guid) == MapSet.new([replacement, bruiser])
+      assert limiter_stacks(zone, guid) == 2
+    end
+
+    test "upgrading Artillerybot replaces its previous tier without taking another slot" do
+      zone = start_zone()
+      guid = enter(zone, connection(), id: 7_723, character: [class: 2, level: 22])
+      artillery = 27_002
+      bruiser = 27_082
+      rank_one = 42_814
+      rank_two = 56_249
+      rank_three = 56_250
+      actions = [artillery, bruiser]
+
+      assert request_bot_action_set(zone, guid, actions) == 1
+      first = summon_bot(zone, guid, rank_one, artillery)
+      assert eventually(fn -> limiter_stacks(zone, guid) == 1 end, 2_000)
+      await_bot_cooldowns(zone, guid, [rank_one])
+
+      assert request_bot_action_set(zone, guid, actions, [{artillery, 2}]) == 1
+      assert pet_guids(zone, guid) == MapSet.new([first])
+      upgraded = summon_bot(zone, guid, rank_two, artillery)
+      refute upgraded == first
+      assert Instance.get_creature(zone, first) == nil
+      assert pet_guids(zone, guid) == MapSet.new([upgraded])
+      assert limiter_stacks(zone, guid) == 1
+
+      bruiser_pet = summon_bot(zone, guid, 42_894, bruiser)
+      assert pet_guids(zone, guid) == MapSet.new([upgraded, bruiser_pet])
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+
+      await_bot_cooldowns(zone, guid, [rank_two])
+      assert request_bot_action_set(zone, guid, actions, [{artillery, 3}]) == 1
+      assert pet_guids(zone, guid) == MapSet.new([upgraded, bruiser_pet])
+
+      Instance.cast_spell(zone, guid, %{spell4_base_id: artillery, tier: 1, target_id: 0})
+      assert_receive {:sent, :server_pet_despawned, <<^upgraded::little-32>>, :ok}, 2_000
+      replaced_at_cap = await_bot_spawn(rank_three)
+      assert Instance.get_creature(zone, upgraded) == nil
+      assert pet_guids(zone, guid) == MapSet.new([replaced_at_cap, bruiser_pet])
+      assert limiter_stacks(zone, guid) == 2
+    end
+
+    test "replacing a summon on the active action set frees only that bot's slot" do
+      zone = start_zone()
+      guid = enter(zone, connection(), id: 7_722, character: [class: 2, level: 22])
+      artillery = 27_002
+      bruiser = 27_082
+      diminisher = 27_021
+
+      assert request_bot_action_set(zone, guid, [artillery, bruiser]) == 1
+      artillery_pet = summon_bot(zone, guid, 42_814, artillery)
+      bruiser_pet = summon_bot(zone, guid, 42_894, bruiser)
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+      both = MapSet.new([artillery_pet, bruiser_pet])
+      assert pet_guids(zone, guid) == both
+
+      # A rejected duplicate-slot request does not touch either live bot.
+      assert request_bot_action_set(zone, guid, [artillery, diminisher, diminisher]) == 0x0D
+      assert pet_guids(zone, guid) == both
+      assert limiter_stacks(zone, guid) == 2
+
+      assert request_bot_action_set(zone, guid, [artillery, diminisher]) == 1
+      assert pet_guids(zone, guid) == MapSet.new([artillery_pet])
+      assert Instance.get_creature(zone, bruiser_pet) == nil
+      assert <<^bruiser_pet::little-32>> = await_packet(:server_pet_despawned)
+      assert limiter_stacks(zone, guid) == 1
+
+      diminisher_pet = summon_bot(zone, guid, 42_833, diminisher)
+      assert pet_guids(zone, guid) == MapSet.new([artillery_pet, diminisher_pet])
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+    end
+
+    test "Artillerybot's legacy rank is refused without cooldown but can replace itself at the cap" do
+      zone = start_zone()
+      guid = enter(zone, connection(), id: 7_720, character: [class: 2, level: 22])
+      artillery = 56_251
+      bruiser = 42_894
+      diminisher = 42_833
+
+      assert %{prerequisiteIdCasterCast: 15_375} = Store.get_spell4_casting(artillery)
+      bruiser_pet = summon_bot(zone, guid, bruiser)
+      diminisher_pet = summon_bot(zone, guid, diminisher)
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+
+      client_cast_id = 37
+      Instance.cast_spell(zone, guid, %{spell4_id: artillery, client_cast_id: client_cast_id})
+
+      assert_receive {:sent, :server_spell_cast_result,
+                      <<^client_cast_id::little-32, _::binary>> = payload, :ok},
+                     2_000
+
+      assert {:ok, ^client_cast_id, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+      assert {:ok, ^artillery, reader} = PacketReader.read_bits(reader, 18)
+      assert {:ok, 0x97, _reader} = PacketReader.read_bits(reader, 9)
+
+      refute Map.has_key?(Instance.spell_state(zone, guid).cooldowns, artillery)
+      assert pet_guids(zone, guid) == MapSet.new([bruiser_pet, diminisher_pet])
+      assert limiter_stacks(zone, guid) == 2
+
+      :sys.replace_state(zone_process(zone), &Pets.dismiss_spell(&1, guid, diminisher))
+      artillery_pet = summon_bot(zone, guid, artillery)
+      assert pet_guids(zone, guid) == MapSet.new([bruiser_pet, artillery_pet])
+
+      await_bot_cooldowns(zone, guid, [artillery])
+      replacement = summon_bot(zone, guid, artillery)
+      refute replacement == artillery_pet
+      assert Instance.get_creature(zone, artillery_pet) == nil
+      assert pet_guids(zone, guid) == MapSet.new([bruiser_pet, replacement])
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+    end
+
+    test "two bot casts admitted before either spawns cannot fill the same last slot" do
+      zone = start_zone()
+      guid = enter(zone, connection(), id: 7_721, character: [class: 2, level: 22])
+      bruiser_pet = summon_bot(zone, guid, 42_894)
+      assert eventually(fn -> limiter_stacks(zone, guid) == 1 end, 2_000)
+      via = zone_process(zone)
+      contenders = [42_814, 42_833]
+
+      # Both cast requests reach the zone mailbox before either can schedule execution.
+      :ok = :sys.suspend(via)
+
+      try do
+        for spell <- contenders do
+          assert %{prerequisiteIdCasterCast: 23_199} = Store.get_spell4_casting(spell)
+          Instance.cast_spell(zone, guid, %{spell4_id: spell})
+        end
+      after
+        :ok = :sys.resume(via)
+      end
+
+      casts = Map.new(contenders, &{await_bot_cast_start(&1), &1})
+      assert_receive {:sent, :server_spell_interrupted1, payload, :ok}, 2_000
+      assert {:ok, refused_id, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+      assert {:ok, 0x97, _reader} = PacketReader.read_bits(reader, 9)
+      refused_spell = Map.fetch!(casts, refused_id)
+      await_bot_casts(zone, guid, Map.keys(casts))
+
+      refute Map.has_key?(Instance.spell_state(zone, guid).cooldowns, refused_spell)
+      pets = pet_guids(zone, guid)
+      assert MapSet.size(pets) == 2
+      assert MapSet.member?(pets, bruiser_pet)
+      assert eventually(fn -> limiter_stacks(zone, guid) == 2 end, 2_000)
+
+      # A server-triggered cast skips player admission, but spawn still enforces the limit.
+      Instance.cast_spell(zone, guid, %{spell4_id: refused_spell, user_initiated: false})
+      await_bot_casts(zone, guid, [await_bot_cast_start(refused_spell)])
+      assert pet_guids(zone, guid) == pets
+    end
+  end
+
+  defp request_bot_action_set(zone, guid, actions, tiers \\ []) do
+    request = %ClientRequestActionSetChanges{actions: actions, action_tiers: tiers}
+    Instance.spec_request(zone, guid, {:changes, request})
+
+    # The pet despawn can precede the action-set acknowledgement, so leave it in the mailbox.
+    assert_receive {:sent, :server_action_set, payload, :ok}, 2_000
+    assert {:ok, 0, reader} = PacketReader.read_bits(PacketReader.new(payload), 3)
+    assert {:ok, 1, reader} = PacketReader.read_bits(reader, 2)
+    assert {:ok, result, _reader} = PacketReader.read_bits(reader, 6)
+    result
+  end
+
+  defp summon_bot(zone, guid, spell, base \\ nil) do
+    request = if base, do: %{spell4_base_id: base, tier: 1, target_id: 0}, else: %{spell4_id: spell}
+    Instance.cast_spell(zone, guid, request)
+    await_bot_spawn(spell)
+  end
+
+  defp await_bot_spawn(spell) do
+    reader = PacketReader.new(await_packet(:server_pet_spawned))
+    assert {:ok, pet, reader} = PacketReader.read_uint32(reader)
+    assert {:ok, ^spell, _reader} = PacketReader.read_bits(reader, 18)
+    pet
+  end
+
+  defp await_bot_cast_start(spell) do
+    <<cast_id::little-32, _::binary>> = await_spell_start(spell)
+    cast_id
+  end
+
+  defp await_bot_casts(zone, guid, cast_ids) do
+    assert eventually(
+             fn ->
+               state = :sys.get_state(zone_process(zone))
+               pending = state.player_info[guid].caster.pending
+               Enum.all?(cast_ids, &(not Map.has_key?(pending, &1)))
+             end,
+             2_000
+           )
+  end
+
+  defp await_bot_cooldowns(zone, guid, spells) do
+    assert eventually(
+             fn ->
+               cooldowns = Instance.spell_state(zone, guid).cooldowns
+               Enum.all?(spells, &(not Map.has_key?(cooldowns, &1)))
+             end,
+             2_000
+           )
+  end
+
+  defp zone_process({world, instance}), do: Instance.via_tuple(world, instance)
+
+  defp pet_guids(zone, guid) do
+    state = :sys.get_state(zone_process(zone))
+    state.player_info[guid] |> Map.get(:pets, %{}) |> Map.keys() |> MapSet.new()
+  end
+
+  defp limiter_stacks(zone, guid) do
+    auras = Instance.spell_state(zone, guid).auras
+    Enum.sum(for %{spell4_id: 56_487, stacks: stacks} <- auras, do: stacks)
   end
 
   describe "retail" do

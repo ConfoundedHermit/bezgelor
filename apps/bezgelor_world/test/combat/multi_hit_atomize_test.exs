@@ -8,6 +8,7 @@ defmodule BezgelorWorld.Combat.MultiHitAtomizeTest do
 
   import BezgelorWorld.CombatCase
 
+  alias BezgelorData.Store
   alias BezgelorProtocol.PacketReader
   alias BezgelorProtocol.Packets.World.ClientRequestActionSetChanges
   alias BezgelorWorld.Zone.Instance
@@ -17,6 +18,8 @@ defmodule BezgelorWorld.Combat.MultiHitAtomizeTest do
   @pos {1000.0, 10.0, 1000.0}
   @discharge 38_201
   @atomize 25_692
+  @atomize_prerequisite 22_952
+  @prereq_caster_cast 0x97
   @medic_start 52_081
   @fluff 54_913
 
@@ -74,11 +77,32 @@ defmodule BezgelorWorld.Combat.MultiHitAtomizeTest do
     {spell4, caster}
   end
 
-  test "Discharge's Multi-Hit casts the Fluff on a Medic with Atomize on the bar", ctx do
+  defp cast_result_of(data) do
+    reader = PacketReader.new(data)
+    {:ok, client_id, reader} = PacketReader.read_uint32(reader)
+    {:ok, spell4, reader} = PacketReader.read_bits(reader, 18)
+    {:ok, result, _reader} = PacketReader.read_bits(reader, 9)
+    {client_id, spell4, result}
+  end
+
+  test "Atomize is refused before Discharge's Multi-Hit and starts once the Fluff is on the Medic", ctx do
     {player, creature} = medic(ctx, 811, [@atomize, @discharge])
+    assert {:ok, %{id: atomize}} = Store.get_spell4_for_tier(@atomize, 1)
+    assert %{prerequisiteIdCasterCast: @atomize_prerequisite} = Store.get_spell4_casting(atomize)
+
     flush_sent()
-    cast(ctx.zone, player, @discharge, creature)
-    assert @fluff in started(player, 2_500)
+    cast(ctx.zone, player, @atomize, creature, 1)
+    assert_receive {:sent, 811, :server_spell_cast_result, rejected}, 2_500
+    assert cast_result_of(rejected) == {1, atomize, @prereq_caster_cast}
+
+    cast(ctx.zone, player, @discharge, creature, 2)
+
+    eventually(fn -> Enum.any?(Map.values(auras(ctx, player)), &(&1.spell4_id == @fluff)) end)
+
+    cast(ctx.zone, player, @atomize, creature, 3)
+    spells = started(player, 2_500)
+    assert @fluff in spells
+    assert atomize in spells
   end
 
   test "without Atomize on the bar no Fluff is cast", ctx do
