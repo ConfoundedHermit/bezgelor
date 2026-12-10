@@ -15,12 +15,18 @@ defmodule BezgelorWorld.E2E.ClassAbilities16To25Test do
   """
   use BezgelorDb.DataCase
 
+  alias BezgelorCore.EntityId
   alias BezgelorData.Store
   alias BezgelorDb.{Accounts, Realms}
   alias BezgelorProtocol.{AbilityPackets, TcpListener}
-  alias BezgelorWorld.TestClient
+  alias BezgelorWorld.{TestClient, TestHelpers}
+  alias BezgelorWorld.Zone.Instance
 
   import BezgelorWorld.AmpWire
+  import BezgelorWorld.CombatCase, only: [zone_state: 1]
+
+  @fixation 33_272
+  @zone {426, 1}
 
   @moduletag :sweep
   @moduletag timeout: 1_800_000
@@ -84,6 +90,34 @@ defmodule BezgelorWorld.E2E.ClassAbilities16To25Test do
     outcomes
   end
 
+  defp prepare_amp_casts(client, character, abilities) do
+    case Enum.split_with(abilities, fn {_, spell4, _} -> spell4.id == @fixation end) do
+      {[{_, _, index} = fixation], others} ->
+        player = EntityId.player(character.id)
+
+        # Check refusal before bringing the yeti into reach. No cooldown is used by a refusal.
+        press = cast_packet(100, index, player, true)
+        client = TestClient.send_packet(client, :client_cast_spell, press)
+
+        assert {client, {:rejected, [0x97]}} =
+                 await_cast(client, 100, @fixation, now_ms() + 30_000)
+
+        target = yeti_in_front(character)
+        assert {:ok, :damaged, _} = Instance.damage_creature(@zone, target, player, 1)
+
+        TestHelpers.wait_until(
+          fn -> MapSet.member?(zone_state(@zone).players_in_combat, player) end,
+          5_000
+        )
+
+        # A hit starts combat, but it can time out while the other abilities are surveyed.
+        {TestClient.clear(client), target, [fixation | others]}
+
+      {[], _} ->
+        {client, yeti_in_front(character), abilities}
+    end
+  end
+
   # -- the AMP-gated abilities ------------------------------------------------------------------
   #
   # SpellLevel rows of level 16 gated on an AMP (Prerequisite type 227). A level 25 character
@@ -134,7 +168,7 @@ defmodule BezgelorWorld.E2E.ClassAbilities16To25Test do
           {spell4.base_spell_id, spell4, index}
         end
 
-      target = yeti_in_front(character)
+      {client, target, abilities} = prepare_amp_casts(client, character, abilities)
       {outcomes, client} = cast_all(client, character, target, abilities)
       TestClient.close(client)
       report(unquote(name) <> " (AMP-gated)", outcomes)

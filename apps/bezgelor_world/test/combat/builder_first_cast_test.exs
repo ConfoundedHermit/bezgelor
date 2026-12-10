@@ -111,4 +111,36 @@ defmodule BezgelorWorld.Combat.BuilderFirstCastTest do
     refute in_combat?(ctx.zone, player)
     assert volatility(ctx.zone, player) == 0
   end
+
+  for {resource, class} <- [{"Volatility", 2}, {"Psi", 3}] do
+    test "only an actual #{resource} gain refreshes the zone's builder decay clock", %{zone: zone} do
+      player = enter_player(zone, 1, class: unquote(class), position: @pos)
+      cap = zone_state(zone).player_info[player].properties[10]
+
+      before_gain = System.monotonic_time(:millisecond)
+      Instance.change_vital(zone, player, @volatility, cap + 1)
+      info = zone_state(zone).player_info[player]
+      assert info.vitals[@volatility] == cap
+      assert info.resource_gained_at >= before_gain
+
+      # Avoid accidentally comparing two events that occurred in the same millisecond.
+      {world, instance} = zone
+      gain_at = info.resource_gained_at - 1_000
+
+      :sys.replace_state(Instance.via_tuple(world, instance), fn state ->
+        put_in(state.player_info[player].resource_gained_at, gain_at)
+      end)
+
+      Instance.change_vital(zone, player, @volatility, 1)
+      assert zone_state(zone).player_info[player].resource_gained_at == gain_at
+
+      # Lower Dash, then actually refill some of it, without changing Resource1.
+      Instance.change_vital(zone, player, Vital.dash(), -100)
+      dash = zone_state(zone).player_info[player].vitals[Vital.dash()]
+      Instance.change_vital(zone, player, Vital.dash(), 50)
+      info = zone_state(zone).player_info[player]
+      assert info.vitals[Vital.dash()] > dash
+      assert info.resource_gained_at == gain_at
+    end
+  end
 end

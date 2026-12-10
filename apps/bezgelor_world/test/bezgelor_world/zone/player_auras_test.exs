@@ -221,6 +221,32 @@ defmodule BezgelorWorld.Zone.PlayerAurasTest do
     assert [] = Vital.decay(%{6 => 3.0}, PlayerProperties.base(4, 6), 4, 10_000, 1_000)
   end
 
+  for {resource, class, loss} <- [{"Volatility", 2, 10.0}, {"Psi", 3, 0.5}] do
+    test "#{resource} starts decaying 3 s after the later real gain or combat exit" do
+      {info, _} = PlayerResources.enter(info(unquote(class)), @guid)
+      cap = info.properties[10]
+      info = %{info | vitals: Map.put(info.vitals, 6, cap)}
+
+      for {events, due} <- [
+            {%{entered_at: -20_000, resource_gained_at: -5_000}, -2_000},
+            {%{entered_at: -20_000, left_combat_at: -5_000}, -2_000},
+            {%{entered_at: -20_000, resource_gained_at: -5_000, left_combat_at: -9_000}, -2_000},
+            {%{entered_at: -20_000, resource_gained_at: -9_000, left_combat_at: -5_000}, -2_000},
+            {%{entered_at: -5_000}, -2_000},
+            {%{entered_at: -20_000, resource_gained_at: 0}, 3_000}
+          ] do
+        info = Map.merge(info, events)
+        assert {^info, []} = PlayerResources.regen(info, @guid, false, 1_000, due - 1)
+        assert {^info, []} = PlayerResources.regen(info, @guid, true, 1_000, due)
+
+        assert {%{vitals: %{6 => remaining}}, [{:to_all, :server_entity_stat_update_float, _}]} =
+                 PlayerResources.regen(info, @guid, false, 1_000, due)
+
+        assert remaining == cap - unquote(loss)
+      end
+    end
+  end
+
   describe "Kinetic Energy drain" do
     # The last gain `ago` ms back; `regen` runs on the zone's clock.
     defp warrior(energy, ago, extra \\ %{}) do

@@ -5,9 +5,11 @@ defmodule BezgelorWorld.AmpWire do
   SpellLevel rows (`gated_rows/1`) and the AMP lists that open them (`amp_list/2`), put a yeti
   in front of the player (`yeti_in_front/1`) and cast abilities at it (`cast_all/4`).
 
-  Extracted unchanged from `class_abilities_16_25_test.exs`. The attributes below are the
-  Northern Wilds position, the yeti creature ids and the resources topped up before each cast.
+  The attributes below are the Northern Wilds position, the yeti creature ids and the resources
+  topped up before each cast.
   """
+  import ExUnit.Assertions, only: [assert: 1, refute: 1]
+
   alias BezgelorData.Store
   alias BezgelorDb.Characters
   alias BezgelorProtocol.{AbilityPackets, PacketReader, PacketWriter}
@@ -370,6 +372,32 @@ defmodule BezgelorWorld.AmpWire do
       end)
 
     {spec, amps}
+  end
+
+  @doc "Checks the removal packets and the vacated learned slot, returning its index."
+  def assert_ability_removed(packets, before_slots, after_slots, base) do
+    slot = Enum.find_index(before_slots, &(&1 == base))
+    assert is_integer(slot)
+
+    refute Keyword.has_key?(packets, :server_item_delete)
+    assert [remove] = Keyword.get_values(packets, :server_ability_remove)
+    assert {:ok, 4, reader} = PacketReader.read_bits(PacketReader.new(remove), 9)
+    assert {:ok, ^slot, _reader} = PacketReader.read_bits(reader, 32)
+
+    updates = Enum.map(Keyword.get_values(packets, :server_spell_update), &spell_update_fields/1)
+    assert {base, 0, 4, false} in updates
+
+    assert Enum.at(after_slots, slot) == {:vacant, base}
+    assert AbilityPackets.learned_at(after_slots, slot) == nil
+    slot
+  end
+
+  defp spell_update_fields(data) do
+    {:ok, base, reader} = PacketReader.read_bits(PacketReader.new(data), 18)
+    {:ok, tier, reader} = PacketReader.read_bits(reader, 4)
+    {:ok, spec, reader} = PacketReader.read_bits(reader, 3)
+    {:ok, activated, _reader} = PacketReader.read_bits(reader, 1)
+    {base, tier, spec, activated == 1}
   end
 
   @doc "ServerAbilityPoints: `{available, total}`."

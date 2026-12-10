@@ -9,6 +9,8 @@ defmodule BezgelorWorld.Pvp.SlaughterdomeZoneTest do
   """
   use BezgelorWorld.ScriptCase, async: false
 
+  alias BezgelorProtocol.ClientOracle
+  alias BezgelorProtocol.Packets.World.ServerEntityStatUpdateFloat
   alias BezgelorWorld.Scripts.TheSlaughterdome
 
   defmodule Helper do
@@ -161,13 +163,27 @@ defmodule BezgelorWorld.Pvp.SlaughterdomeZoneTest do
     test "a dead player is brought back at its team's start after the delay, taking one respawn; the client is told", %{zone: zone, red: red, blue: blue} do
       begin_match(zone)
       _ = collect_packets(200)
+
+      # Passive recovery cannot account for this arena respawn's Focus update.
+      :sys.replace_state(Instance.via_tuple(elem(zone, 0), elem(zone, 1)), fn state ->
+        state
+        |> update_in([:player_info, red, :properties], &Map.merge(&1, %{5 => 800.0, 107 => 0.0, 108 => 0.0}))
+        |> put_in([:player_info, red, :vitals, 15], 100.0)
+      end)
+
       kill(zone, red, blue)
       assert deaths(zone, @red_cid) == 1
       assert pool(zone) == %{0 => 3, 1 => 3}, "the respawn is taken when the player comes back"
 
       assert eventually(fn -> alive?(zone, red) end, 3_000), "no respawn"
+      assert {:ok, %{health: h, max_health: h}} = Instance.get_entity(zone, red)
+      assert Instance.spell_state(zone, red).vitals[15] == 800.0
       assert pool(zone) == %{0 => 2, 1 => 3}
-      assert {2, 3} in pools(collect_packets(500))
+
+      full_focus = ClientOracle.encode(ServerEntityStatUpdateFloat, %ServerEntityStatUpdateFloat{unit_id: red, stat: 1, value: 800.0})
+      packets = collect_packets(500)
+      assert {2, 3} in pools(packets)
+      assert {:server_entity_stat_update_float, full_focus} in packets
 
       # at the Red start (the south end), by the connection's teleport within the instance
       assert_receive {:teleport_to, %{position: {_, _, z}, source: :pvp}}, 2_000

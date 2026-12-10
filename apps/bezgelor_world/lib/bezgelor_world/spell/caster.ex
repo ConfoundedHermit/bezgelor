@@ -306,6 +306,9 @@ defmodule BezgelorWorld.Spell.Caster do
     @effect_summon_vanity_pet => :summon_vanity_pet
   }
 
+  # Tier 8 Shield Surge's heal, after its capacity proxy (Spell4Effects).
+  @shield_surge_heal_effect 208_359
+
   # CombatResult
   @combat_result_avoid 0
   @combat_result_critical 1
@@ -1937,6 +1940,9 @@ defmodule BezgelorWorld.Spell.Caster do
               schedule_finish(caster, cast_id, cast, spell4, effect_actions, children)
           end
 
+        # Queue the capacity proxy before arming the heal that depends on it.
+        {shield_heals, effect_actions} = Enum.split_with(effect_actions, &shield_heal_impact?/1)
+
         {caster,
          cost_actions ++
            item_actions ++
@@ -1949,7 +1955,8 @@ defmodule BezgelorWorld.Spell.Caster do
            out_of_sight(missed, unit, root_spell4_id(cast, spell4)) ++
            cooldown_changes ++
            [{:spell_success, spell4.id, hit}] ++
-           completed_action(last?, unit, spell4, hit) ++ teleports ++ proxy_actions ++ next}
+           completed_action(last?, unit, spell4, hit) ++
+           teleports ++ proxy_actions ++ shield_heals ++ next}
     end
   end
 
@@ -4614,13 +4621,9 @@ defmodule BezgelorWorld.Spell.Caster do
       type in support_effects and
           Prerequisite.met?(Map.get(effect, :prerequisiteIdCasterApply, 0), caster_unit) ->
         effect_id = next_effect_id(world)
-
-        timing =
-          go_timing(
-            HitTiming.timing(effect, spell4, caster_unit) || move_delay(effect, spell4),
-            effect,
-            params
-          )
+        timing = HitTiming.timing(effect, spell4, caster_unit) || move_delay(effect, spell4)
+        {timing, calc_opts} = shield_heal_timing(timing, effect, spell4, calc_opts)
+        timing = go_timing(timing, effect, params)
 
         targets
         |> Enum.with_index()
@@ -4676,6 +4679,26 @@ defmodule BezgelorWorld.Spell.Caster do
       _ -> nil
     end
   end
+
+  # Shield Surge gives the capacity proxy an earlier row delay. Resolve the heal
+  # at its own delay, with the target's shield state at impact rather than at Go.
+  defp shield_heal_timing(timing, %{id: @shield_surge_heal_effect} = effect, spell4, opts) do
+    delay = max((Map.get(effect, :delayTime) || 0) - effect_delay(spell4), 0)
+
+    if delay > 0 do
+      timing = timing || %{missile: nil, animation_ms: 0}
+
+      {%{timing | animation_ms: timing.animation_ms + delay},
+       Keyword.put(opts, :defer_shield_heal, true)}
+    else
+      {timing, opts}
+    end
+  end
+
+  defp shield_heal_timing(timing, _effect, _spell4, opts), do: {timing, opts}
+
+  defp shield_heal_impact?({:impact, _, _, [{:resolve_shield_heal, _, _}], _}), do: true
+  defp shield_heal_impact?(_action), do: false
 
   defp on_impact(_before, acc, nil, _t, _caster_unit, _params), do: acc
 

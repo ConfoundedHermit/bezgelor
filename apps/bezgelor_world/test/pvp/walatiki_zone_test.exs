@@ -11,6 +11,8 @@ defmodule BezgelorWorld.Pvp.WalatikiZoneTest do
 
   import Bitwise
 
+  alias BezgelorProtocol.ClientOracle
+  alias BezgelorProtocol.Packets.World.ServerEntityStatUpdateFloat
   alias BezgelorWorld.Scripts.WalatikiTemple
 
   defmodule Helper do
@@ -320,6 +322,15 @@ defmodule BezgelorWorld.Pvp.WalatikiZoneTest do
     test "a kill: stats, the death notice to the match, the wave brings the dead back at their start", %{zone: zone, red: red, blue: blue} do
       begin_match(zone)
       _ = collect_packets(200)
+
+      # Set a known, partial Focus balance and disable both recovery rates so
+      # only the wave can fill it and send the full-Focus stat update.
+      :sys.replace_state(Instance.via_tuple(elem(zone, 0), elem(zone, 1)), fn state ->
+        state
+        |> update_in([:player_info, blue, :properties], &Map.merge(&1, %{5 => 800.0, 107 => 0.0, 108 => 0.0}))
+        |> put_in([:player_info, blue, :vitals, 15], 100.0)
+      end)
+
       hurt(zone, blue, 5_000, red)
 
       assert eventually(fn -> Instance.pvp_info(zone).stats[@blue_cid].deaths == 1 end, 3_000)
@@ -327,10 +338,15 @@ defmodule BezgelorWorld.Pvp.WalatikiZoneTest do
       assert stats[@red_cid].kills == 1
       assert stats[@red_cid].kill_streak == 1
 
-      assert :server_matching_pvp_kill_notification in Enum.map(collect_packets(300), &elem(&1, 0))
+      # The wave (400 ms in this test) brings Blue back with full health and
+      # Focus, then sends them to their start.
+      assert eventually(fn -> match?({:ok, %{health: h, max_health: h}} when h > 0, Instance.get_entity(zone, blue)) end, 4_000)
+      assert Instance.spell_state(zone, blue).vitals[15] == 800.0
 
-      # the wave (400 ms in this test) brings the Blue player back, healed, and sends them to their start
-      assert eventually(fn -> match?({:ok, %{health: h}} when h > 0, Instance.get_entity(zone, blue)) end, 4_000)
+      full_focus = ClientOracle.encode(ServerEntityStatUpdateFloat, %ServerEntityStatUpdateFloat{unit_id: blue, stat: 1, value: 800.0})
+      packets = collect_packets(300)
+      assert :server_matching_pvp_kill_notification in Enum.map(packets, &elem(&1, 0))
+      assert {:server_entity_stat_update_float, full_focus} in packets
 
       receive do
         {:teleport_to, %{position: {_, _, z}, source: :pvp}} -> assert z > 250.0

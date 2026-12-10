@@ -9,10 +9,11 @@ defmodule BezgelorWorld.DeathZoneTest do
   use BezgelorWorld.ScriptCase, async: false
 
   alias BezgelorData.Store
-  alias BezgelorProtocol.PacketReader
-  alias BezgelorProtocol.Packets.World.ClientRequestActionSetChanges
+  alias BezgelorProtocol.{PacketReader, PacketWriter}
+  alias BezgelorProtocol.Packets.World.{ClientRequestActionSetChanges, ServerEntityStatUpdateFloat}
   alias BezgelorWorld.Ability.Wallet
   alias BezgelorWorld.Death
+  alias BezgelorWorld.Spell.Vital
   alias BezgelorWorld.Zone.Pets
 
   @northern_wilds 426
@@ -89,6 +90,37 @@ defmodule BezgelorWorld.DeathZoneTest do
     e.max_health
   end
 
+  defp set_focus(zone, guid, value) do
+    :sys.replace_state(zone_server(zone), fn state ->
+      update_in(state.player_info[guid], fn info ->
+        # Use a non-default cap and stop either form of passive Focus recovery.
+        %{
+          info
+          | properties: Map.merge(info.properties, %{5 => 840.0, 107 => 0.0, 108 => 0.0}),
+            vitals: Map.put(info.vitals, Vital.focus(), value)
+        }
+      end)
+    end)
+  end
+
+  defp zone_server({world, instance}), do: Instance.via_tuple(world, instance)
+
+  defp assert_revived_focus(zone, guid, before, expected) do
+    state = :sys.get_state(zone_server(zone))
+    assert state.player_info[guid].ghost == nil
+    assert Vital.value(state.player_info[guid], Vital.focus()) == expected
+
+    stat = %ServerEntityStatUpdateFloat{unit_id: guid, stat: Vital.stat(Vital.focus()), value: expected}
+    {:ok, writer} = ServerEntityStatUpdateFloat.write(stat, PacketWriter.new())
+    packet = PacketWriter.to_binary(writer)
+
+    if before == expected do
+      refute_receive {:sent, :server_entity_stat_update_float, ^packet, _}
+    else
+      assert_receive {:sent, :server_entity_stat_update_float, ^packet, :ok}, 2_000
+    end
+  end
+
   describe "gentle (the default)" do
     test "the dialog: a 5 s countdown, Wake Here for 10 copper a level, Holo-Crypt, a 10 min auto-release" do
       rules(:gentle)
@@ -159,6 +191,23 @@ defmodule BezgelorWorld.DeathZoneTest do
       Instance.resurrect(zone, guid, Death.flag(:holocrypt))
       assert_receive {:teleport_to, %{source: :holocrypt, world_id: @northern_wilds, world_change: true} = location}, 2_000
       refute BezgelorProtocol.Teleport.in_world?(%{world_id: @northern_wilds, entity_guid: guid, instance_id: 1}, location)
+    end
+
+    test "Wake Here raises low Focus to half but does not reduce higher Focus" do
+      rules(:gentle, %{countdown_ms: 0, cost: 0, wake_here_cooldown_ms: 0})
+      zone = open_world()
+      guid = enter(zone, connection(), character: [level: @level, class: 4])
+      collect_packets(200)
+
+      for {before, expected} <- [{100.0, 420.0}, {700.0, 700.0}] do
+        set_focus(zone, guid, before)
+        die(zone, guid)
+
+        Instance.resurrect(zone, guid, Death.flag(:wake_here))
+        assert_receive {:sent, :server_resurrection_show, alive, :ok}, 2_000
+        assert show(alive).dead == 0
+        assert_revived_focus(zone, guid, before, expected)
+      end
     end
 
     test "Engineer bot replacement leaves a slot free and death clears both slots" do
@@ -665,31 +714,37 @@ defmodule BezgelorWorld.DeathZoneTest do
   end
 
   describe "another player's resurrection" do
-    test "a Medic's Resuscitate offers it (ServerResurrectRequest, ServerResurrectionUpdate); accepting brings the player back" do
-      rules(:gentle, %{countdown_ms: 0})
-      zone = open_world()
-      dead = enter(zone, connection(), character: [level: @level])
-      collect_packets(200)
-      die(zone, dead)
+    for {before, expected} <- [{100.0, 420.0}, {700.0, 700.0}] do
+      test "accepting a Medic's Resuscitate brings a player with #{before} Focus back with #{expected}" do
+        {before, expected} = unquote({before, expected})
+        rules(:gentle, %{countdown_ms: 0})
+        zone = open_world()
+        dead = enter(zone, connection(), character: [level: @level, class: 4])
+        collect_packets(200)
+        set_focus(zone, dead, before)
+        die(zone, dead)
 
-      # A Medic five units away targets the body and resurrects it: Resuscitate (30330, 8 s cast),
-      # whose Resurrect effect (0x10) offers 25% health.
-      medic_conn = connection()
-      medic = enter(zone, medic_conn, id: 7_702, position: {5.0, 0.0, 0.0}, character: [level: @level, class: 4])
-      Instance.set_target(zone, medic, dead)
-      Instance.resurrect_other(zone, medic)
+        # A Medic five units away targets the body and resurrects it: Resuscitate (30330, 8 s cast),
+        # whose Resurrect effect (0x10) offers 25% health.
+        medic_conn = connection()
+        medic = enter(zone, medic_conn, id: 7_702, position: {5.0, 0.0, 0.0}, character: [level: @level, class: 4])
+        Instance.set_target(zone, medic, dead)
+        Instance.resurrect_other(zone, medic)
 
-      request = await_packet(:server_resurrect_request, 12_000)
-      assert <<^medic::little-32, _::binary>> = request
-      <<flags::8, second::8>> = await_packet(:server_resurrection_update)
-      assert flags == Death.flag(:wake_here) + Death.flag(:holocrypt) + Death.flag(:caster)
-      assert Bitwise.band(second, 1) == 1
+        request = await_packet(:server_resurrect_request, 12_000)
+        assert <<^medic::little-32, _::binary>> = request
+        <<flags::8, second::8>> = await_packet(:server_resurrection_update)
+        assert flags == Death.flag(:wake_here) + Death.flag(:holocrypt) + Death.flag(:caster)
+        assert Bitwise.band(second, 1) == 1
 
-      Instance.resurrect(zone, dead, Death.flag(:caster))
-      await_packet(:server_entity_death_state)
-      # A quarter of max health; a regeneration tick may land before the read.
-      quarter = round(max_health(zone, dead) * 0.25)
-      assert health(zone, dead) in quarter..(quarter + div(max_health(zone, dead), 50))
+        Instance.resurrect(zone, dead, Death.flag(:caster))
+        assert_receive {:sent, :server_resurrection_show, alive, :ok}, 2_000
+        assert show(alive).dead == 0
+        assert_revived_focus(zone, dead, before, expected)
+        # A quarter of max health; a regeneration tick may land before the read.
+        quarter = round(max_health(zone, dead) * 0.25)
+        assert health(zone, dead) in quarter..(quarter + div(max_health(zone, dead), 50))
+      end
     end
   end
 end

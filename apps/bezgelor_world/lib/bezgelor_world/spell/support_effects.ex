@@ -156,12 +156,25 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   end
 
   @doc """
-  Restore `target`'s shield by `effect` (an instant HealShields or a tick):
-  the ServerSpellGo info and the actions (CombatLogHeal with effect type 118,
-  `{:heal_shield, guid, amount}`).
+  Restore `target`'s shield by `effect` (a HealShields effect or tick).
+  A deferred heal still includes the effect in ServerSpellGo, but resolves
+  restoration, the combat log and threat from the target at impact.
   """
-  @spec heal_shield_target(map(), non_neg_integer(), map(), map(), map(), keyword()) :: {map(), list()}
+  @spec heal_shield_target(map(), non_neg_integer(), map(), map(), map(), keyword()) ::
+          {map(), list()}
   def heal_shield_target(effect, effect_id, target, spell4, caster_unit, opts) do
+    actions =
+      case Keyword.pop(opts, :defer_shield_heal, false) do
+        {true, opts} -> [{:resolve_shield_heal, target.guid, {effect, spell4, caster_unit, opts}}]
+        {false, opts} -> shield_heal_actions(effect, target, spell4, caster_unit, opts)
+      end
+
+    {%{entry: effect, effect_unique_id: effect_id}, actions}
+  end
+
+  @doc "Resolve a shield heal and its log and threat against the given target state."
+  @spec shield_heal_actions(map(), map(), map(), map(), keyword()) :: [tuple()]
+  def shield_heal_actions(effect, target, spell4, caster_unit, opts) do
     d = DamageCalculator.heal(caster_unit, target, effect, Keyword.put(opts, :crit, false))
     missing = max(Map.get(target, :max_shield, 0) - Map.get(target, :shield, 0), 0)
     restored = min(d.adjusted_damage, missing)
@@ -178,11 +191,9 @@ defmodule BezgelorWorld.Spell.SupportEffects do
            }}
       })
 
-    info = %{entry: effect, effect_unique_id: effect_id}
-    {info,
-     [{:to_all, :server_combat_log, log}] ++
-       if(restored > 0, do: [{:heal_shield, target.guid, restored}], else: []) ++
-       HealThreat.action(caster_unit, target, effect, restored, :heal)}
+    [{:to_all, :server_combat_log, log}] ++
+      if(restored > 0, do: [{:heal_shield, target.guid, restored}], else: []) ++
+      HealThreat.action(caster_unit, target, effect, restored, :heal)
   end
 
   @doc """

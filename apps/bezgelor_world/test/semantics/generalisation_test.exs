@@ -198,8 +198,8 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
   # telegraph (0x04): a player casting at hostile creatures, then at friendly players; then a
   # creature casting at players, for the rows a creature's own spell runs on itself (DespawnUnit
   # on the caster: a mine that went off, "Despawn Self").
-  defp scenarios do
-    player = spell_unit(@caster_guid, :player, 166)
+  defp scenarios(player_overrides \\ %{}) do
+    player = spell_unit(@caster_guid, :player, 166, player_overrides)
     creature = spell_unit(@caster_guid, :creature, @hostile_faction)
 
     for {caster, primary, other} <- [
@@ -249,6 +249,29 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
        do: AuraEffects.handles?(effect)
 
   defp cooldown_persistence_gate?(_effect), do: false
+
+  test "cooldown coverage counts the instant change even when the aura is gated" do
+    world = %{effect_id: fn -> 1 end}
+
+    # A set-to duration can lengthen a timer, so it only changes running timers.
+    assert {:ok, reset} = Store.get(:spell4_effects, 179_382)
+    refute AuraEffects.handles?(reset)
+    assert spell_effect_route(reset, scenarios(), world) == :action
+    assert spell_effect_route(reset, scenarios(%{in_combat?: true}), world) == :action
+
+    # Power Strike's reduction persists only above 250 Kinetic Energy.
+    assert {:ok, reduction} = Store.get(:spell4_effects, 128_560)
+    assert {:ok, spell} = Store.get(:spells, reduction.spellId)
+
+    for energy <- [250, 251] do
+      units = scenarios(%{vitals: %{6 => energy}})
+      assert spell_effect_route(reduction, units, world) == :action
+      [{caster, targets} | _] = units
+      {_, actions, _} = Caster.run_effect(reduction, spell, caster, {targets, [], []}, world, %{})
+      held? = Enum.any?(actions, &match?({:apply_aura, @caster_guid, %{effect_id: 128_560}}, &1))
+      assert held? == (energy > 250)
+    end
+  end
 
   defp spell_effect_coverage do
     scenarios = scenarios()

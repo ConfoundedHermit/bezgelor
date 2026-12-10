@@ -286,19 +286,23 @@ built with them stay on the server; they are never published or offered for down
 
 ## 4. Operate
 
-* **Update:** deploy again (section 3). For the spell cast, shared cooldown and ability charge fixes,
-  use the updated [extractor](../../tools/extract/README.md) to regenerate `Spell4Casting.json`,
-  `Spell4Aura.json` and `spells.json` from your client. Copy all three files to the instance's
-  `BEZGELOR_DATA_DIR` as described under [Game data](#game-data), then restart the server. Older
-  casting data keeps the previous vital checks. Older aura data leaves shared cooldown timers
-  off, and older spell data restores only one charge per interval.
-
-  If you already have the unpacked tables, this command regenerates just those three files.
+* **Update:** when upgrading an existing instance to the spell cast, shared cooldown and ability
+  charge fixes, refresh `Spell4Casting.json`, `Spell4Aura.json`, `spells.json` and
+  `Spell4CCConditions.json` from client build 16042. With the unpacked tables, this command
+  refreshes just those four files. For a fresh install, use the
+  [full extraction guide](../../tools/extract/README.md) instead.
 
   ```bash
   python3 -I tools/tbl_extractor/extract_game_data.py "<unpacked>/DB" "<output dir>" \
-      --only Spell4Casting Spell4Aura Spell4.tbl
+      --only Spell4Casting Spell4Aura Spell4.tbl Spell4CCConditions.tbl
   ```
+
+  Copy all four exports to the instance's `BEZGELOR_DATA_DIR` as described under
+  [Game data](#game-data), then deploy again (section 3), which restarts the server. The
+  regenerated `spells.json` links spells such as Shatter Impairment to their rules in
+  `Spell4CCConditions.json`. Adding the rule table alone does not update an older spell
+  export. Older casting data keeps the previous vital checks. Older aura data leaves shared
+  cooldown timers off, and older spell data restores only one charge per interval.
 
 * **Status:** `deploy/deploy.sh --host <server> --instance <i> status` lists the releases (current and previous
   marked, with tag and commit), the service state and the health report; `bezgelor-instance list` shows every
