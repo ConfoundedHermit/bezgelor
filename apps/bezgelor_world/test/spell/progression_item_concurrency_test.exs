@@ -3,7 +3,7 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
 
   import BezgelorDb.DataCase, only: [create_account: 1, create_character!: 2]
 
-  alias BezgelorDb.{ActionSets, Inventory, Repo, WriteBehind}
+  alias BezgelorDb.{Achievements, ActionSets, Inventory, Repo, WriteBehind}
   alias BezgelorDb.Schema.{CharacterCurrency, InventoryItem}
   alias BezgelorProtocol.PacketWriter
   alias BezgelorWorld.Ability.Persistence
@@ -21,10 +21,12 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
 
   @moduletag :database
   @amp_power_upgrade 41_261
+  @renowned_amp_power_upgrade 62_613
+  @renowned_amp_completion 5997
   @merchant_gigax 55_030
   @wait 10_000
 
-  setup do
+  setup tags do
     :ok = Sandbox.checkout(Repo, sandbox: false)
     previous = Application.get_env(:bezgelor_world, :ability_store, :db)
     Application.put_env(:bezgelor_world, :ability_store, :db)
@@ -40,7 +42,7 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
     item =
       Repo.insert!(%InventoryItem{
         character_id: character.id,
-        item_id: @amp_power_upgrade,
+        item_id: Map.get(tags, :upgrade_item, @amp_power_upgrade),
         slot: 0,
         quantity: 2,
         max_stack: 99
@@ -49,20 +51,28 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
     %{character: character, item: item}
   end
 
-  test "a split cannot put an item spent by a concurrent progression grant back into inventory",
+  @tag upgrade_item: @renowned_amp_power_upgrade
+  test "a stale split cannot restore a spent one-time progression item or change its grant",
        %{character: %{id: id}, item: item} do
     before_grant = ActionSets.new_state()
     granted = %{before_grant | bonus_power: 1}
     session = %{session_data: %{character_id: id}}
     test = self()
 
-    # Use the real item-and-build transaction, with an outer transaction only
-    # to pause its commit after both writes have been made.
+    use = %{
+      character_id: id,
+      guid: item.id,
+      completion_gate: %{id: @renowned_amp_completion, ids: [@renowned_amp_completion]}
+    }
+
+    assert {:ok, %{renown: 200_001}} = Inventory.modify_currency(id, :renown, 200_001)
+    refute Achievements.get(id, @renowned_amp_completion)
+
+    # Pause the real item, build and achievement transaction before commit.
     {progression, progression_pid} =
       worker(fn ->
         Repo.transaction(fn ->
-          assert {:ok, _receipt} =
-                   Persistence.edit_with_item(id, before_grant, granted, %{character_id: id, guid: item.id})
+          assert {:ok, _receipt} = Persistence.edit_with_item(id, before_grant, granted, use)
 
           send(test, :progression_saved)
           await_commit()
@@ -82,9 +92,14 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
     assert {:ok, :ok} = Task.await(progression, @wait)
     assert {:ok, ^session} = Task.await(split, @wait)
 
-    assert [%{id: source, quantity: 1}] = upgrade_stacks(id)
+    assert [%{id: source, quantity: 1}] = upgrade_stacks(id, @renowned_amp_power_upgrade)
     assert source == item.id
     assert ActionSets.load(id) == granted
+
+    assert %{date_completed: %DateTime{}, data0: 1} =
+             Achievements.get(id, @renowned_amp_completion)
+
+    assert Inventory.get_currency(id, :renown) == 200_001
   end
 
   test "if the split saves first, the progression grant spends the remaining source item",
@@ -276,14 +291,8 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
     assert currency in CharacterCurrency.currency_fields()
     assert Vendor.buy_stack_count(@amp_power_upgrade) == 1
 
-    # Seed the actual client price directly so the normal rewards cap does
-    # not prevent this fixture from having enough to buy the item.
     balance = price + 1
-
-    id
-    |> Inventory.get_or_create_currency()
-    |> CharacterCurrency.changeset(%{currency => balance})
-    |> Repo.update!()
+    assert {:ok, %{^currency => ^balance}} = Inventory.modify_currency(id, currency, balance)
 
     {currency, balance}
   end
@@ -367,8 +376,8 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
     assert ActionSets.load(id) == granted
   end
 
-  defp upgrade_stacks(id) do
-    id |> Inventory.get_items() |> Enum.filter(&(&1.item_id == @amp_power_upgrade))
+  defp upgrade_stacks(id, item_id \\ @amp_power_upgrade) do
+    id |> Inventory.get_items() |> Enum.filter(&(&1.item_id == item_id))
   end
 
   defp split_packet(source) do

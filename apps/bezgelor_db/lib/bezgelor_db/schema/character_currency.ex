@@ -37,7 +37,8 @@ defmodule BezgelorDb.Schema.CharacterCurrency do
 
   @currency_info %{
     gold: %{name: "Gold", icon: "hero-currency-dollar", max: nil},
-    elder_gems: %{name: "Elder Gems", icon: "hero-sparkles", max: 140},
+    # CurrencyType 3 capAmount is 0. The weekly earnings limit is not a wallet cap.
+    elder_gems: %{name: "Elder Gems", icon: "hero-sparkles", max: nil},
     renown: %{name: "Renown", icon: "hero-star", max: nil},
     prestige: %{name: "Prestige", icon: "hero-trophy", max: nil},
     glory: %{name: "Glory", icon: "hero-fire", max: nil},

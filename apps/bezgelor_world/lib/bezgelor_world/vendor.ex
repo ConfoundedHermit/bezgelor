@@ -24,8 +24,9 @@ defmodule BezgelorWorld.Vendor do
   list is used.
   """
 
-  alias BezgelorData.Store
+  alias BezgelorData.{Paths, Store}
   alias BezgelorDb.Inventory, as: Db
+  alias BezgelorDb.Paths, as: DbPaths
 
   alias BezgelorProtocol.Packets.World.{
     ServerBuybackItemRemoved,
@@ -413,7 +414,8 @@ defmodule BezgelorWorld.Vendor do
     with %{} = vendor <- session().vendor || {:ignore, :no_vendor},
          %{} = entry <-
            Enum.find(vendor.items, &(&1.index == vendor_index)) || {:ignore, :no_item},
-         {:ok, _item} <- Store.get(:items, entry.item_id) do
+         {:ok, _item} <- Store.get(:items, entry.item_id),
+         :ok <- check_path_purchase(model.character_id, entry.item_id) do
       {currency, items} = purchase_cost(entry, vendor, qty)
 
       cond do
@@ -439,6 +441,23 @@ defmodule BezgelorWorld.Vendor do
       {:ignore, _} = ignore -> ignore
       :error -> {:ignore, :unknown_item}
     end
+  end
+
+  # The September 11, 2014 update limits these Path Hoard-O-Tron purchases
+  # to players who've reached the reward level. Each range is ordered Soldier,
+  # Settler, Scientist, Explorer, matching the build 16042 item names.
+  defp check_path_purchase(character_id, item_id) when item_id in 49_985..49_988,
+    do: check_path_level(character_id, item_id - 49_985, 15)
+
+  defp check_path_purchase(character_id, item_id) when item_id in 49_989..49_992,
+    do: check_path_level(character_id, item_id - 49_989, 30)
+
+  defp check_path_purchase(_character_id, _item_id), do: :ok
+
+  defp check_path_level(character_id, path, minimum) do
+    if Paths.level_for_xp(path, DbPaths.total_xp(character_id, path)) >= minimum,
+      do: :ok,
+      else: {:ignore, :path_level_too_low}
   end
 
   defp purchase_cost(entry, vendor, qty) do
