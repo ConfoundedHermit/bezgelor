@@ -117,8 +117,8 @@ defmodule BezgelorPortalWeb.Admin.CharacterAbilitiesLiveTest do
     refute has_element?(view, "#ability-actions")
   end
 
-  test "an online character is changed through its zone and told at once",
-       %{conn: conn, character: character} do
+  test "an online character is changed through its zone, told at once, and audit logged",
+       %{conn: conn, character: character, admin: admin} do
     {:ok, _pid} = InstanceSupervisor.start_instance(@world_id, 1, %{id: @world_id, name: "Ability Test Zone"})
     on_exit(fn -> InstanceSupervisor.stop_instance(@world_id, 1) end)
 
@@ -167,10 +167,15 @@ defmodule BezgelorPortalWeb.Admin.CharacterAbilitiesLiveTest do
     html = view |> element("button[phx-value-tab='abilities']") |> render_click()
     assert html =~ "Online"
 
-    view |> element("button", "Reset AMPs") |> render_click()
+    assert view |> element("button", "Reset AMPs") |> render_click() =~ "Reset amps"
     assert ActionSets.load(character.id).sets[0].amps == []
     assert_receive {:sent, :server_amp_list}, 2_000
     assert_receive {:sent, :server_ability_points}, 2_000
+
+    assert [%{target_type: "character", target_id: target_id, details: %{"online" => true}}] =
+             Authorization.list_audit_log(admin_id: admin.id, action: "character.ability_reset")
+
+    assert target_id == character.id
   end
 
   test "a player sees their own character's sets read-only", %{conn: conn, admin: admin} do

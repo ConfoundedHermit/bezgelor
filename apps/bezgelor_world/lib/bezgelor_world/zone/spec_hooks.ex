@@ -45,26 +45,39 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   }
 
   alias BezgelorWorld.Ability.{Loadout, Persistence, Result, Wallet}
+  alias BezgelorWorld.ItemUse
   alias BezgelorWorld.Zone.PlayerResources
 
   require Logger
 
   @respec_types %{0 => :full, 1 => :section, 2 => :single}
+  # Caster-cast prerequisites for the repeatable item spells in build 16042:
+  # Spell4 67476 uses Prerequisite 28557, and Spell4 67478 uses Prerequisite 28559.
+  @max_item_bonus_amp_power 10
+  @max_item_bonus_tier_points 7
 
   # -- entering ---------------------------------------------------------------------------------
-
-  @doc "The state a player enters with (saved sets, defaults filled in)."
-  @spec load(map()) :: BezgelorDb.ActionSets.state()
-  def load(character), do: Persistence.load(character)
 
   @doc """
   A player's state on entering the zone and the spell-check data derived from
   it: `{spec, %{action_set: [spell4_base_id], amps: [spell4_id], amp_ids: [amp_id]}}`.
+  After a storage read fails, the display build is marked read-only.
   """
   @spec enter(map()) :: {BezgelorDb.ActionSets.state(), map()}
   def enter(character) do
-    spec = load(character)
-    {spec, %{action_set: Loadout.action_set(spec), amps: amp_spells(Loadout.amps(spec)), amp_ids: Loadout.amps(spec)}}
+    case Persistence.fetch(character) do
+      {:ok, spec} ->
+        {spec, spec_spells(spec)}
+
+      {:error, :storage_unavailable} ->
+        spec = AbilityPackets.with_defaults(BezgelorDb.ActionSets.new_state(), character)
+        {spec, Map.put(spec_spells(spec), :spec_available?, false)}
+    end
+  end
+
+  defp spec_spells(spec) do
+    amps = Loadout.amps(spec)
+    %{action_set: Loadout.action_set(spec), amps: amp_spells(amps), amp_ids: amps}
   end
 
   @doc """
@@ -219,7 +232,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
       amps: packet.amps
     }
 
-    case Loadout.apply_request(spec, ctx, request) do
+    case save_change(state, guid, info, Loadout.apply_request(spec, ctx, request)) do
       {:ok, new, changes} ->
         index = request.spec
         state = put_spec(state, guid, info, new)
@@ -257,7 +270,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   # ClientSetSpec
   defp handle(state, guid, info, spec, ctx, {:set_spec, index}) do
-    case Loadout.switch_spec(spec, ctx, index) do
+    case save_change(state, guid, info, Loadout.switch_spec(spec, ctx, index)) do
       {:ok, new, %{from: from, to: to}} ->
         state = put_spec(state, guid, info, new)
 
@@ -272,6 +285,18 @@ defmodule BezgelorWorld.Zone.SpecHooks do
         stream(:ability_spec_switch, info, state, %{spec: to, from: from})
         reconcile(state, guid, info, spec, new, ctx)
 
+      {:error, :storage_unavailable} ->
+        refuse(state, info, :set_spec, :storage_unavailable)
+
+        send_all(info, [
+          %ServerSpecChanged{
+            action_set_index: spec.active,
+            spec_error: Result.spec_error(:invalid_player)
+          }
+        ])
+
+        state
+
       {:error, error, reason} ->
         refuse(state, info, :set_spec, reason)
         send_all(info, [%ServerSpecChanged{action_set_index: spec.active, spec_error: Result.spec_error(error)}])
@@ -281,7 +306,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   # ClientSetStance
   defp handle(state, guid, info, spec, ctx, {:set_stance, index}) do
-    case Loadout.set_stance(spec, ctx, index) do
+    case save_change(state, guid, info, Loadout.set_stance(spec, ctx, index)) do
       {:ok, new, %{from: from, to: to}} ->
         state = put_spec(state, guid, info, new)
         send_all(info, [%ServerStanceChanged{innate_index: to}])
@@ -309,7 +334,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
     with true <- type != :invalid or {:error, :invalid_respec_type},
          {:ok, new, changes} <- Loadout.respec_amps(spec, ctx, packet.spec_index, type),
-         {:ok, wallet_packets} <- charge(info, changes.price) do
+         {:ok, new, wallet_packets} <- save_spec(state, guid, info, new, changes.price) do
       state = put_spec(state, guid, info, new)
       send_money(info, wallet_packets)
 
@@ -349,7 +374,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # ClientCommitAmpSpec
   defp handle(state, guid, info, spec, ctx, {:commit_amps, %ClientCommitAmpSpec{amps: amps}}) do
     with {:ok, new, changes} <- Loadout.commit_amps(spec, ctx, amps),
-         {:ok, wallet_packets} <- charge(info, changes.price) do
+         {:ok, new, wallet_packets} <- save_spec(state, guid, info, new, changes.price) do
       state = put_spec(state, guid, info, new)
       send_money(info, wallet_packets)
       send_all(info, [AbilityPackets.amp_list_packet(new, new.active)])
@@ -386,7 +411,16 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   # ClientNonSpellActionSetChanges
   defp handle(state, guid, info, spec, _ctx, {:shortcut, %ClientNonSpellActionSetChanges{} = packet}) do
-    case Loadout.set_shortcut(spec, packet.spec_index, packet.action_bar_index, packet.shortcut_type, packet.object_id) do
+    result =
+      Loadout.set_shortcut(
+        spec,
+        packet.spec_index,
+        packet.action_bar_index,
+        packet.shortcut_type,
+        packet.object_id
+      )
+
+    case save_change(state, guid, info, result) do
       {:ok, new, _changes} ->
         Logger.debug(
           "[Ability] #{name(info)} action bar slot #{packet.action_bar_index} of set #{packet.spec_index}: " <>
@@ -453,39 +487,122 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     else
       _ -> state
     end
+  catch
+    # Spell effects have no reply. Keep the original state if storage rejected
+    # the grant, before any of the existing success messages are sent.
+    :throw, {__MODULE__, :grant_not_saved, ^guid} -> state
   end
 
-  defp do_grant(state, guid, info, spec, level, {:unlock_spec, index}) do
+  @doc "Check the repeatable point items' cast prerequisite before starting a cooldown."
+  @spec item_point_cap_met?(map() | nil, non_neg_integer() | nil) :: boolean()
+  def item_point_cap_met?(spec, 67_476),
+    do: match?({:ok, _}, item_grant(spec, nil, {:amp_power, 1}))
+
+  def item_point_cap_met?(spec, 67_478),
+    do: match?({:ok, _}, item_grant(spec, nil, {:tier_points, 1}))
+
+  def item_point_cap_met?(_spec, _spell4_id), do: true
+
+  @doc "Apply a progression item only if both the item use and the build change are saved."
+  @spec grant_from_item(map(), non_neg_integer(), map(), term()) ::
+          {:ok, map()} | {:error, term()}
+  def grant_from_item(state, guid, %{character_id: character_id} = use, grant) do
+    with %{character: %{id: ^character_id}, spec: spec} = info <- state.player_info[guid],
+         %Entity{} = entity <- state.entities[guid],
+         true <- Map.get(info.spells, :spec_available?, true),
+         level = entity.level || 1,
+         {:ok, new} <- item_grant(spec, level, grant),
+         {:ok, receipt} <- Persistence.save_with_item(character_id, new, use) do
+      state = put_spec(state, guid, info, new)
+      ItemUse.publish(use, info.connection, receipt)
+      {:ok, publish_grant(state, info, new, level, grant)}
+    else
+      {:error, _} = error -> error
+      false -> {:error, :storage_unavailable}
+      _ -> {:error, :grant_unavailable}
+    end
+  end
+
+  defp item_grant(spec, level, {:unlock_spec, index}) do
+    with false <- Abilities.spec_unlocked?(index, level, spec.unlocked_specs),
+         {:ok, _} = result <- Loadout.unlock_spec(spec, index) do
+      result
+    else
+      _ -> {:error, :grant_unavailable}
+    end
+  end
+
+  defp item_grant(spec, _level, {:unlock_amp, id}) do
+    case Loadout.unlock_amp(spec, id) do
+      :unchanged -> {:error, :grant_unavailable}
+      result -> result
+    end
+  end
+
+  defp item_grant(%{bonus_tier_points: current} = spec, _level, {:tier_points, points})
+       when is_integer(points) and points > 0 and current + points <= @max_item_bonus_tier_points,
+       do: {:ok, Loadout.grant_tier_points(spec, points)}
+
+  defp item_grant(%{bonus_power: current} = spec, _level, {:amp_power, power})
+       when is_integer(power) and power > 0 and current + power <= @max_item_bonus_amp_power,
+       do: {:ok, Loadout.grant_amp_power(spec, power)}
+
+  defp item_grant(_spec, _level, _grant), do: {:error, :grant_unavailable}
+
+  defp do_grant(state, guid, info, spec, level, {:unlock_spec, index} = grant) do
     case Loadout.unlock_spec(spec, index) do
       {:ok, new} ->
-        state = put_spec(state, guid, info, new)
-        send_all(info, [AbilityPackets.action_set_packet(new, index, level)])
-        Logger.info("[Ability] #{name(info)} unlocked action set #{index}", character_id: info.character.id)
-        telemetry(:unlock_spec, %{}, state)
-        state
+        state = put_grant(state, guid, info, new)
+        publish_grant(state, info, new, level, grant)
 
       :unchanged ->
         state
     end
   end
 
-  defp do_grant(state, guid, info, spec, _level, {:unlock_amp, id}) do
+  defp do_grant(state, guid, info, spec, level, {:unlock_amp, id} = grant) do
     case Loadout.unlock_amp(spec, id) do
       {:ok, new} ->
-        state = put_spec(state, guid, info, new)
-        send_all(info, [%ServerUnlockedAmps{amps: Enum.take(new.unlocked_amps, 54)}])
-        Logger.info("[Ability] #{name(info)} unlocked AMP #{id}", character_id: info.character.id)
-        telemetry(:unlock_amp, %{}, state)
-        state
+        state = put_grant(state, guid, info, new)
+        publish_grant(state, info, new, level, grant)
 
       :unchanged ->
         state
     end
   end
 
-  defp do_grant(state, guid, info, spec, level, {:tier_points, points}) when points > 0 do
+  defp do_grant(state, guid, info, spec, level, {:tier_points, points} = grant) when points > 0 do
     new = Loadout.grant_tier_points(spec, points)
-    state = put_spec(state, guid, info, new)
+    state = put_grant(state, guid, info, new)
+    publish_grant(state, info, new, level, grant)
+  end
+
+  defp do_grant(state, guid, info, spec, level, {:amp_power, power} = grant) when power > 0 do
+    new = Loadout.grant_amp_power(spec, power)
+    state = put_grant(state, guid, info, new)
+    publish_grant(state, info, new, level, grant)
+  end
+
+  defp do_grant(state, _guid, _info, _spec, _level, other) do
+    Logger.warning("[Ability] unknown grant #{inspect(other)}")
+    state
+  end
+
+  defp publish_grant(state, info, new, level, {:unlock_spec, index}) do
+    send_all(info, [AbilityPackets.action_set_packet(new, index, level)])
+    Logger.info("[Ability] #{name(info)} unlocked action set #{index}", character_id: info.character.id)
+    telemetry(:unlock_spec, %{}, state)
+    state
+  end
+
+  defp publish_grant(state, info, new, _level, {:unlock_amp, id}) do
+    send_all(info, [%ServerUnlockedAmps{amps: Enum.take(new.unlocked_amps, 54)}])
+    Logger.info("[Ability] #{name(info)} unlocked AMP #{id}", character_id: info.character.id)
+    telemetry(:unlock_amp, %{}, state)
+    state
+  end
+
+  defp publish_grant(state, info, new, level, {:tier_points, points}) do
     send_all(info, [AbilityPackets.ability_points_packet(new, level)])
     Logger.info("[Ability] #{name(info)} gained #{points} ability tier point(s)", character_id: info.character.id)
     telemetry(:tier_points, %{points: points}, state)
@@ -493,17 +610,10 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   end
 
   # The client adds the bonus to its total AMP power itself (ServerAmpPowerUpdate).
-  defp do_grant(state, guid, info, spec, _level, {:amp_power, power}) when power > 0 do
-    new = Loadout.grant_amp_power(spec, power)
-    state = put_spec(state, guid, info, new)
+  defp publish_grant(state, info, new, _level, {:amp_power, power}) do
     send_all(info, [%ServerAmpPowerUpdate{bonus_power: new.bonus_power}])
     Logger.info("[Ability] #{name(info)} gained #{power} AMP power", character_id: info.character.id)
     telemetry(:amp_power, %{power: power}, state)
-    state
-  end
-
-  defp do_grant(state, _guid, _info, _spec, _level, other) do
-    Logger.warning("[Ability] unknown grant #{inspect(other)}")
     state
   end
 
@@ -513,21 +623,22 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   `{:lock_spec, index}`, `{:bonus, power, tier_points}`, `{:bonus_power, n}`,
   `{:bonus_tier_points, n}`, `{:unlock_amp, id}`.
   """
-  @spec admin(map(), non_neg_integer(), term()) :: map()
+  @spec admin(map(), non_neg_integer(), term()) :: {:ok | {:error, atom()}, map()}
   def admin(state, guid, action) do
     with %{spec: spec} = info <- state.player_info[guid],
-         %Entity{} = entity <- state.entities[guid] do
+         %Entity{} = entity <- state.entities[guid],
+         {:ok, new, []} <- save_spec(state, guid, info, admin_change(spec, action)) do
       level = entity.level || 1
-      new = admin_change(spec, action)
       state = put_spec(state, guid, info, new)
       info = state.player_info[guid]
       send_all(info, refresh_packets(info.character, new, level))
       send_charges(state, guid)
       Logger.info("[Ability] admin change #{inspect(action)} on #{name(info)}", character_id: info.character.id)
       telemetry(:admin, %{}, state)
-      reconcile(state, guid, info, spec, new, %{level: level}, level)
+      {:ok, reconcile(state, guid, info, spec, new, %{level: level}, level)}
     else
-      _ -> state
+      {:error, _} = error -> {error, state}
+      _ -> {{:error, :not_found}, state}
     end
   end
 
@@ -578,7 +689,35 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   # -- plumbing ---------------------------------------------------------------------------------------
 
-  # The new state becomes the player's: the zone's spell checks follow it, it is saved.
+  defp put_grant(state, guid, info, new) do
+    case save_spec(state, guid, info, new) do
+      {:ok, new, []} -> put_spec(state, guid, info, new)
+      {:error, _} -> throw({__MODULE__, :grant_not_saved, guid})
+    end
+  end
+
+  defp save_change(state, guid, info, {:ok, new, changes}) do
+    with {:ok, new, []} <- save_spec(state, guid, info, new), do: {:ok, new, changes}
+  end
+
+  defp save_change(_state, _guid, _info, unchanged_or_error), do: unchanged_or_error
+
+  # Persist before publishing. In particular, defaults shown after an unsuccessful read
+  # must never be written over an existing build if storage recovers mid-session.
+  defp save_spec(state, guid, info, new, price \\ 0)
+
+  defp save_spec(_state, _guid, %{spells: %{spec_available?: false}}, _new, _price),
+    do: {:error, :storage_unavailable}
+
+  defp save_spec(state, guid, info, new, price) do
+    new = drop_lost(character_at(state, guid, info), info.spec, new)
+
+    with {:ok, balance} <- Persistence.save(info.character.id, new, price) do
+      {:ok, new, Wallet.committed_charge(info.character.id, price, balance)}
+    end
+  end
+
+  # The saved state becomes the player's: the zone's spell checks follow it.
   # When the active AMPs change (a commit, a respec, a switch of the active set), the abilities
   # they gate are taken away or added in play (sync_amp_abilities/4). A set's own AMPs decide
   # what stays on that set's bar: an ability leaves a set when that set's AMPs stop granting it
@@ -594,9 +733,6 @@ defmodule BezgelorWorld.Zone.SpecHooks do
       if amps_changed?,
         do: gated_gone(character, info.spells.abilities, old_amps, new_amps),
         else: []
-
-    new = drop_lost(character, info.spec, new)
-    :ok = Persistence.save(info.character.id, new)
 
     info =
       info
@@ -734,15 +870,6 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     cast = after_ -- before
     if remove != [] or cast != [], do: send(self(), {:spec_auras, guid, remove, cast})
     state
-  end
-
-  defp charge(_info, 0), do: {:ok, []}
-
-  defp charge(info, price) do
-    case Wallet.charge(info.character.id, price) do
-      {:ok, structs} -> {:ok, structs}
-      {:error, reason} -> {:error, reason}
-    end
   end
 
   defp send_money(info, structs), do: send_all(info, structs)

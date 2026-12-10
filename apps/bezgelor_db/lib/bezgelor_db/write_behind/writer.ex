@@ -5,8 +5,10 @@ defmodule BezgelorDb.WriteBehind.Writer do
 
   A **batch** is the queued jobs from the first one on, up to `batch_max_jobs`
   (50) or `batch_max_ms` (250 ms) of work, run in one `Repo.transaction`, so
-  the disk is flushed once for all of them; the jobs' own transactions join
-  it. When a job in the batch fails (`{:error, _}`, `:error`, a raise, an
+  the disk is flushed once for all of them. Currency and inventory each get
+  separate batches so a writer releases those row locks before starting a
+  different kind of write. The jobs' own transactions join the batch.
+  When a job in the batch fails (`{:error, _}`, `:error`, a raise, an
   exit, or a `Repo.rollback` of its own), the batch is rolled back and its
   jobs run again one at a time, each in a transaction of its own, the failed
   one with the retries of `BezgelorDb.WriteBehind`: one bad write never holds
@@ -189,12 +191,21 @@ defmodule BezgelorDb.WriteBehind.Writer do
     if n >= state.settings[:batch_max_jobs] or now() - started >= state.settings[:batch_max_ms] do
       done
     else
-      case Tables.next_job(cid, seq) do
-        nil -> done
-        next -> collect(state, next, done, n + 1, started)
+      with {_, next_job} = next <- Tables.next_job(cid, seq),
+           true <- lock_group(job.tag) == lock_group(next_job.tag) do
+        collect(state, next, done, n + 1, started)
+      else
+        _ -> done
       end
     end
   end
+
+  # Foreground writes can hold the character row before acquiring wallet and
+  # inventory locks. Do not carry either lock into a job that could wait on
+  # the character (including a foreign-key check) or take the other lock.
+  defp lock_group(:currency), do: :currency
+  defp lock_group(:inventory), do: :inventory
+  defp lock_group(_tag), do: :other
 
   # After the commit: take the jobs off the queue, run their callbacks, report them.
   defp finish(state, done) do

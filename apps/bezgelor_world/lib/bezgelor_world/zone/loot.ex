@@ -847,17 +847,11 @@ defmodule BezgelorWorld.Zone.Loot do
       # gathering and looting fill the satchel); the rest to the bags.
       {count, satchel_packets} = to_satchel(cid, item_id, count, Map.get(entry.drop, :source))
       Enum.each(satchel_packets, &send_packet(conn, &1))
-      model = BezgelorWorld.Inventory.load(cid)
+      reason = if Map.get(entry.drop, :source) == :harvest, do: :harvest, else: :loot
 
       result =
         with true <- count > 0 || :satchel,
-             {:ok, model} <- BezgelorWorld.Inventory.create(model, item_id, count, :loot),
-             {:ok, packets} <-
-               BezgelorWorld.Inventory.commit(model,
-                 reason: if(Map.get(entry.drop, :source) == :harvest, do: :harvest, else: :loot),
-                 # The client is told now; the bags are written behind (bez-7pn).
-                 write_behind: true
-               ) do
+             {:ok, packets} <- BezgelorWorld.Inventory.add_loot(cid, item_id, count, reason) do
           Enum.each(packets, &send_packet(conn, &1))
           open_trade_windows(state, entry, {recipient, cid}, packets, conn)
           :bag

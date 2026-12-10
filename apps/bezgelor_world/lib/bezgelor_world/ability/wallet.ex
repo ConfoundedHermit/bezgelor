@@ -13,6 +13,15 @@ defmodule BezgelorWorld.Ability.Wallet do
   @credits 1
   @table __MODULE__
 
+  @doc "Publish an AMP charge that was committed with the build, outside its transaction."
+  @spec committed_charge(integer(), non_neg_integer(), non_neg_integer() | nil) :: [struct()]
+  def committed_charge(_character_id, _amount, nil), do: []
+
+  def committed_charge(character_id, amount, balance) do
+    BezgelorWorld.EconomyEvents.currency(character_id, @credits, -amount, balance, :ability)
+    [BezgelorProtocol.Packets.World.ServerCombatReward.currency(@credits, balance)]
+  end
+
   @doc "The character's credits (copper)."
   @spec credits(integer()) :: non_neg_integer()
   def credits(character_id) do

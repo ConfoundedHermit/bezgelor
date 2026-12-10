@@ -268,7 +268,7 @@ defmodule BezgelorDb.WriteBehindTest do
         fn result -> send(test, {:after, name, result, Repo.in_transaction?()}) end
       end
 
-      :ok = WriteBehind.enqueue(c.id, :character, gated_once(test, :hold))
+      :ok = WriteBehind.enqueue(c.id, :currency, gated_once(test, :hold))
       assert_receive {:started, :hold}
 
       # +10 credits (not idempotent): written twice if the failed batch kept them.
@@ -287,7 +287,7 @@ defmodule BezgelorDb.WriteBehindTest do
       :ok =
         WriteBehind.enqueue(
           c.id,
-          :character,
+          :currency,
           fn ->
             :counters.add(runs, 2, 1)
             if :counters.get(runs, 2) == 1, do: {:error, :disk_hiccup}, else: :ok
@@ -317,7 +317,7 @@ defmodule BezgelorDb.WriteBehindTest do
       test = self()
       Application.put_env(:bezgelor_db, :write_behind, base_backoff_ms: 10, max_attempts: 2)
 
-      :ok = WriteBehind.enqueue(c.id, :character, gated_once(test, :hold))
+      :ok = WriteBehind.enqueue(c.id, :currency, gated_once(test, :hold))
       assert_receive {:started, :hold}
 
       :ok =
@@ -329,7 +329,7 @@ defmodule BezgelorDb.WriteBehindTest do
       :ok =
         WriteBehind.enqueue(
           c.id,
-          :character,
+          :currency,
           fn ->
             Repo.transaction(fn -> Repo.rollback(:refused) end)
             :ok
@@ -352,6 +352,55 @@ defmodule BezgelorDb.WriteBehindTest do
       assert log =~ "sneaky rollback for character #{c.id} dropped after 2 attempts"
       assert_received {:after, {:error, _}}
       assert BezgelorDb.Inventory.get_currency(c.id, :gold) == 12
+    end
+
+    test "a batch ends when the lock group changes without reordering jobs", %{character: c} do
+      test = self()
+      Application.put_env(:bezgelor_db, :write_behind, batch_max_ms: 5_000)
+      handler = {__MODULE__, :lock_group, c.id}
+      cid = c.id
+
+      :telemetry.attach(
+        handler,
+        [:bezgelor_db, :write_behind, :written],
+        fn _, _, meta, _ ->
+          if meta.character_id == cid, do: send(test, {:batch, meta.what, meta.batch_size})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      :ok = WriteBehind.enqueue(cid, :currency, gated(test, :hold), what: "first credit")
+      assert_receive {:started, :hold}
+
+      for {tag, what} <- [
+            {:currency, "second credit"},
+            {:inventory, "first stack"},
+            {:inventory, "second stack"},
+            {:currency, "third credit"},
+            {:character, "position"},
+            {:paths, "active path"},
+            {:inventory, "third stack"}
+          ] do
+        :ok = WriteBehind.enqueue(cid, tag, fn -> :ok end, what: what)
+      end
+
+      send(writer(cid), {:go, :hold})
+      :ok = WriteBehind.flush(cid)
+
+      batches = for {:batch, what, n} <- Process.info(self(), :messages) |> elem(1), do: {what, n}
+
+      assert batches == [
+               {"first credit", 2},
+               {"second credit", 2},
+               {"first stack", 2},
+               {"second stack", 2},
+               {"third credit", 1},
+               {"position", 2},
+               {"active path", 2},
+               {"third stack", 1}
+             ]
     end
 
     test "a batch stops at batch_max_jobs", %{character: c} do
