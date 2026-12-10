@@ -6,7 +6,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
   Order: deflect roll -> base damage (stat parameters + entity parameters, scaled
   by the effect's multiplier and the attacker's damage-dealt multiplier) ->
-  variance (95-102%) -> armor mitigation -> crit -> glance -> shield absorb.
+  variance (95-102%) and Vigor -> armor mitigation -> crit -> glance -> shield absorb.
 
   Units are maps:
 
@@ -109,6 +109,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @stamina 40
   @rating_critical_mitigation 37
   @rating_intensity 56
+  @rating_vigor 57
   @armor 42
   @rating_crit_chance_decrease 43
   @rating_crit_severity_increase 47
@@ -123,6 +124,10 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @ignore_armor_base 122
   @critical_hit_severity_multiplier 127
   @base_lifesteal 137
+  @melee_damage_dealt 138
+  @ranged_damage_dealt 139
+  @spell_damage_dealt 140
+  @attack_category_properties [@melee_damage_dealt, @ranged_damage_dealt, @spell_damage_dealt]
   @base_critical_mitigation 157
   @base_intensity 158
   @damage_mitigation_physical 144
@@ -131,11 +136,20 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @base_glance_chance 164
   @shield_mitigation_max 175
   @base_glance_amount 195
+  @base_vigor 196
 
   # DamageType
   @physical 1
   @tech_damage 2
   @magic_damage 3
+
+  # Spell4Base.school identifies the attack category, not the damage type.
+  @school_spell 0
+  @school_melee 1
+  @school_ranged 2
+  # Smackdown's nine ranks proxy their main hit to the same school-zero base.
+  # That child also has other callers, so only inherit from Smackdown's root.
+  @melee_proxy_roots %{15_997 => 37_482}
 
   # CombatResult
   @critical 1
@@ -210,12 +224,12 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
     else
       base =
         attacker
-        |> base_with_fallback(victim, effect)
+        |> base_with_fallback(victim, effect, attack_category_multiplier(attacker, effect, opts))
         # A DistributedDamage row's share for this unit (`opts[:share]`, Spell.Caster).
         |> then(&round(&1 * Keyword.get(opts, :share, 1.0)))
         |> creature_scaled(attacker, victim)
 
-      damage = trunc(base * (random.(95, 103) / 100))
+      damage = trunc(base * (random.(95, 103) / 100) * vigor_factor(attacker))
       # Strikethrough beyond the victim's deflect pierces armor.
       pierce = min(rating_percent(attacker, @rating_armor_pierce) + max(strikethrough - deflect, 0.0), 1.0)
 
@@ -490,7 +504,51 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
   @doc "Base damage before variance and mitigation: `base_value/3`, truncated, never below 0."
   @spec base_damage(unit(), unit(), map()) :: non_neg_integer()
-  def base_damage(attacker, victim, effect), do: max(trunc(base_value(attacker, victim, effect)), 0)
+  def base_damage(attacker, victim, effect), do: base_damage(attacker, victim, effect, 1.0)
+
+  defp base_damage(attacker, victim, effect, multiplier),
+    do: max(trunc(base_value(attacker, victim, effect) * multiplier), 0)
+
+  # Read the category from the spell that owns the effect, independently of its
+  # damage type. Keep the client EffectValue formula and creature damage unchanged.
+  defp attack_category_multiplier(attacker, effect, opts) do
+    properties = Map.get(attacker, :properties) || %{}
+
+    with false <- npc?(attacker),
+         true <- Enum.any?(@attack_category_properties, &(Map.get(properties, &1, 1.0) != 1)),
+         spell_id when is_integer(spell_id) and spell_id > 0 <- field(effect, :spellId),
+         {:ok, %{base_spell_id: base}} <- Store.get(:spells, spell_id),
+         {:ok, %{school: school}} <- Store.get_spell4_base(base),
+         property when is_integer(property) <-
+           attack_category_property(school, base, opts[:root_spell4_id]),
+         # EffectValue already reads property 140 for damage type 0.
+         false <- property == @spell_damage_dealt and field(effect, :damageType) == 0,
+         value when is_number(value) <- Map.get(properties, property) do
+      max(value, 0.0)
+    else
+      _ -> 1.0
+    end
+  end
+
+  defp attack_category_property(@school_melee, _base, _root), do: @melee_damage_dealt
+  defp attack_category_property(@school_ranged, _base, _root), do: @ranged_damage_dealt
+
+  defp attack_category_property(@school_spell, base, root) do
+    if melee_proxy?(base, root), do: @melee_damage_dealt, else: @spell_damage_dealt
+  end
+
+  defp attack_category_property(_school, _base, _root), do: nil
+
+  defp melee_proxy?(child_base, root) when is_integer(root) and root > 0 do
+    with parent_base when is_integer(parent_base) <- Map.get(@melee_proxy_roots, child_base),
+         {:ok, %{base_spell_id: ^parent_base}} <- Store.get(:spells, root) do
+      match?({:ok, %{school: @school_melee}}, Store.get_spell4_base(parent_base))
+    else
+      _ -> false
+    end
+  end
+
+  defp melee_proxy?(_child_base, _root), do: false
 
   @doc """
   An effect's base value as the client computes it (WildStar64.exe
@@ -778,6 +836,21 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
   defp taken_multiplier(_victim, _damage_type), do: 1.0
 
+  defp vigor_factor(attacker) do
+    max_health = field(attacker, :max_health)
+    rating = property(attacker, @rating_vigor)
+    base = property(attacker, @base_vigor)
+
+    if max_health > 0 and (rating != 0 or base != 0) do
+      health_fraction = (field(attacker, :health) / max_health) |> max(0.0) |> min(1.0)
+      # Build 16042's GetVigor displays the bonus above GameFormula 1244's neutral 1.0.
+      bonus = rating_value(1244, level(attacker), rating, base) - 1.0
+      1.0 + health_fraction * bonus
+    else
+      1.0
+    end
+  end
+
   @doc """
   The PersonalDmgHealMod factor of a hit of `damage_type` (1 physical, 2 technology, 3 magic) from
   `attacker` to `victim` (Spell.AuraEffects): the victim's mods the attacker put on it for damage it
@@ -886,8 +959,8 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   # retail's server used for these rows are not in the client.
   @parameterless_factor 1.5
 
-  defp base_with_fallback(attacker, victim, effect) do
-    case base_damage(attacker, victim, effect) do
+  defp base_with_fallback(attacker, victim, effect, multiplier) do
+    case base_damage(attacker, victim, effect, multiplier) do
       0 ->
         if npc?(attacker) and parameters(effect) == [],
           do: auto_attack_damage(attacker, victim),

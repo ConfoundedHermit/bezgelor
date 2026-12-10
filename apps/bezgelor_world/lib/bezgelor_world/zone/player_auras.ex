@@ -124,12 +124,18 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
   """
   @spec check_persistence(map(), non_neg_integer(), map()) :: {map(), outbound(), map()}
   def check_persistence(info, guid, unit) do
-    failing = fn a -> Enum.any?(Map.get(a, :persistence, []), &(not Prerequisite.met?(&1, unit))) end
+    failing = fn a -> Enum.any?(Map.get(a, :persistence, []), &(not persistence_met?(a, &1, unit))) end
 
     if Enum.any?(Map.values(auras(info)), &(Map.get(&1, :persistence, []) != [])),
       do: remove(info, guid, failing, :persistence),
       else: {info, [], %{}}
   end
+
+  # The Rage decay helper persists while this Warrior still has its own stacks.
+  defp persistence_met?(%{effect_id: 217_944, caster_guid: guid}, id, %{guid: guid} = unit),
+    do: Prerequisite.met?(id, unit, unit)
+
+  defp persistence_met?(_aura, id, unit), do: Prerequisite.met?(id, unit)
 
   @doc "Periodic auras due a tick: `{info, due}`."
   @spec advance_ticks(map(), integer()) :: {map(), [map()]}
@@ -296,6 +302,19 @@ defmodule BezgelorWorld.Zone.PlayerAuras do
   def changes(before, after_auras, events) do
     touched = for {kind, a, _} <- events, kind == :removed, do: a
     touched = touched ++ for({:added, a} <- events, do: a)
+
+    # One stack update describes the whole application, including other rows
+    # with property changes that did not have their own event.
+    changed_stacks =
+      for {:stacks, %{cast_key: key, spell4_id: spell, effect_unique_id: id}, count} <- events,
+          match?(%{stacks: old} when old != count, before[id]),
+          into: MapSet.new(),
+          do: {key, spell}
+
+    touched =
+      if MapSet.size(changed_stacks) > 0,
+        do: touched ++ Enum.filter(Map.values(after_auras), &MapSet.member?(changed_stacks, {&1.cast_key, &1.spell4_id})),
+        else: touched
 
     properties = for %{modifier: %{property: p}} <- touched, uniq: true, do: p
 

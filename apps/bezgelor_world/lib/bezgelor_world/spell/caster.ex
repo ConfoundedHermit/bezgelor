@@ -77,9 +77,9 @@ defmodule BezgelorWorld.Spell.Caster do
       spell's missile or the caster's animation (`BezgelorWorld.Spell.HitTiming`): perform
       `actions` (the damage or heal, its combat log, the threat) after the delay, when the
       missile reaches `target_guid` or the swing connects, and only if that unit is still there
-      and alive. `{:resolve_hit, guid, hit}` in `actions` settles damage against the current
-      absorb and health on arrival and reports the result. `blocked` is nil or, for a targeted
-      hit (`targeted_hit?/2`), what to perform when terrain covers the line at impact
+      and alive. `{:resolve_hit, guid, hit}` in `actions` settles damage against the target's
+      current defenses and health on arrival and reports the result. `blocked` is nil or, for
+      a targeted hit (`targeted_hit?/2`), what to perform when terrain covers the line at impact
       (`BezgelorWorld.Sight.clear?/3`): the player caster's Caster_Needs_LoS result
     * `{:spawn_field_unit, field}` / `{:despawn_field_unit, guid}` - a ground-targeted cast's
       invisible unit at its point (`BezgelorWorld.Spell.FieldUnit`): create it before the
@@ -381,6 +381,7 @@ defmodule BezgelorWorld.Spell.Caster do
           optional(:confirm_cast) => boolean(),
           optional(:spell4_id) => non_neg_integer(),
           optional(:default_attack) => non_neg_integer() | nil,
+          optional(:check_caster_state) => boolean(),
           optional(:refuse_on_global_cooldown) => boolean(),
           optional(:ground_position) => {number(), number(), number()},
           optional(:place_field_unit) => boolean(),
@@ -2803,7 +2804,8 @@ defmodule BezgelorWorld.Spell.Caster do
       is_nil(Map.get(request, :item_use)) and not activation?(request)
   end
 
-  # The caster's state, for casts a player starts or a unit's activation:
+  # The caster's state, for casts a player starts (including dash requests)
+  # or a unit's activation:
   # first the states it must or must not be in (Spell4Conditions: a bit of
   # conditionMask is checked, the same bit of conditionValue says whether the
   # state must hold), then the crowd-control states that block the spell
@@ -2812,7 +2814,8 @@ defmodule BezgelorWorld.Spell.Caster do
   # are not checked. Falling, moving, vehicle, taxi, swimming, jumping and
   # sprinting are left to the client.
   defp check_caster_state(spell4, request, unit) do
-    if user_initiated?(request) or activation?(request) do
+    if user_initiated?(request) or activation?(request) or
+         Map.get(request, :check_caster_state, false) do
       with :ok <- check_conditions(Map.get(spell4, :caster_conditions_id, 0), unit) do
         check_cc_conditions(Map.get(spell4, :caster_cc_conditions_id, 0), unit)
       end
@@ -2858,16 +2861,24 @@ defmodule BezgelorWorld.Spell.Caster do
     end
   end
 
-  # Keep the prior admission behavior until each reaction's full readiness
-  # and consumption rules are verified (CLS-08/19/21).
-  # Atomic Spear, Quick Burst, Feedback and Dual Shock.
-  # Atomize and Flame Burst have startup passives that grant readiness.
-  # Each prerequisite id is shared by all nine ranks of the ability.
-  @unavailable_readiness_prerequisites [20_897, 23_773, 29_798, 36_529]
+  # Each readiness prerequisite is shared by all nine ranks of its ability.
+  # Keep the previous cast admission when the readiness source is disabled.
+  @glance_readiness_prerequisites [20_897, 29_798]
+  # Dual Shock needs the Multi-Heal readiness source from a later change.
+  @unavailable_readiness_prerequisites [36_529]
   @target_type_self 0
 
+  defp readiness_unavailable?(id) when id in @glance_readiness_prerequisites,
+    do: not innate_passives_enabled?() or not glance_procs_enabled?()
+
+  defp readiness_unavailable?(23_773), do: not innate_passives_enabled?()
   defp readiness_unavailable?(29_143), do: not SpecHooks.spellslinger_on_start_enabled?()
   defp readiness_unavailable?(id), do: id in @unavailable_readiness_prerequisites
+
+  defp innate_passives_enabled?,
+    do: !!Application.get_env(:bezgelor_world, :innate_passives, true)
+
+  defp glance_procs_enabled?, do: !!Application.get_env(:bezgelor_world, :glance_procs, true)
 
   # Check player presses before queueing or changing cast state, not the server's
   # triggered casts. As with effect target gates, leave undecoded conditions alone.
@@ -4959,6 +4970,21 @@ defmodule BezgelorWorld.Spell.Caster do
   defp proxy_target_holds?(id, target, caster),
     do: id in [0, nil] or not Prerequisite.handled?(id) or Prerequisite.met?(id, target, caster)
 
+  # Whirlwind Empower and Tier 8 Unstable Anomaly High Voltage require a hit
+  # on the same target. A fully absorbed hit still has a damage result.
+  @unstable_anomaly_high_voltage_proxy 228_832
+  @landed_stack_proxy_rows [209_929, 209_930, 209_931, 209_932, 209_933, @unstable_anomaly_high_voltage_proxy]
+  defp proxy_target_eligible?(%{id: id}, %{effects: effects}, _caster)
+       when id in @landed_stack_proxy_rows,
+    do: Enum.any?(effects, &match?(%{entry: %{effectType: @effect_damage}, damage: %{}}, &1))
+
+  # Ruin's bonus proxy runs between the normal and stealth DoT rows. Either DoT needs a
+  # damageable target that is not immune, even if the target still appears in the telegraph.
+  defp proxy_target_eligible?(%{id: 229_867}, %{unit: target}, caster),
+    do: can_apply_periodic_damage?(target, caster) and not immune?(target, @effect_damage, caster)
+
+  defp proxy_target_eligible?(_effect, _target, _caster), do: true
+
   # Soldier mission 1712: Plant Explosives proxies a ground hazard from the Fuel Tank,
   # not a player attack. The ordinary proxy moves the blast to the player and cannot hit them.
   defp apply_effect(
@@ -4998,6 +5024,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
     proxies =
       if fired < proxy_limit(effect) and
+           proxy_target_eligible?(effect, t, caster_unit) and
            Prerequisite.met?(Map.get(effect, :dataBits06, 0), caster_unit) and
            proxy_target_holds?(Map.get(effect, :dataBits07, 0), t.unit, caster_unit) do
         target =
@@ -5079,7 +5106,7 @@ defmodule BezgelorWorld.Spell.Caster do
          t,
          index,
          _spell4,
-         _caster,
+         caster,
          _opts,
          acc
        ) do
@@ -5089,7 +5116,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
     action =
       {:modify_vital, t.unit.guid, Map.get(effect, :dataBits00, 0),
-       Vital.signed(Map.get(effect, :dataBits01, 0))}
+       Vital.signed(Map.get(effect, :dataBits01, 0)) * vital_modifier_stacks(effect, caster)}
 
     {targets, actions ++ [action], proxies}
   end
@@ -5146,7 +5173,7 @@ defmodule BezgelorWorld.Spell.Caster do
               :erlang.map_get(:durationTime, effect) > 0 do
     {targets, actions, proxies} = acc
 
-    if can_damage?(t.unit, caster_unit) and not Map.get(t.unit, :invulnerable?, false) do
+    if can_apply_periodic_damage?(t.unit, caster_unit) do
       info = %{entry: effect, effect_unique_id: effect_id, time_remaining: effect.durationTime}
       targets = List.replace_at(targets, index, %{t | effects: t.effects ++ [info]})
 
@@ -5260,6 +5287,13 @@ defmodule BezgelorWorld.Spell.Caster do
     {targets, actions ++ new_actions, proxies}
   end
 
+  # Rage's 250 ms child drains 5 Kinetic Energy for each current stack.
+  # Per-caster counts count an application, not each of its three effect rows.
+  defp vital_modifier_stacks(%{id: 210_352}, %{guid: guid} = caster),
+    do: caster |> Map.get(:aura_caster_stacks, %{}) |> Map.get({79_757, guid}, 0)
+
+  defp vital_modifier_stacks(_effect, _caster), do: 1
+
   # dataBits00 is the Spell4 to cast, or with dataBits08 = 1 a Spell4Base cast at
   # the caster's tier (the Warrior auto-attack proxies Relentless Strikes, base
   # 18309, this way; read as a Spell4 id, 18309 is an unrelated Brawler stun).
@@ -5297,6 +5331,7 @@ defmodule BezgelorWorld.Spell.Caster do
     else
       for effect <- Store.get_spell4_effects(spell4.id),
           Map.get(effect, :effectType) == @effect_proxy,
+          Map.get(effect, :id) != @unstable_anomaly_high_voltage_proxy,
           CastMethod.in_phase?(effect, Map.get(params, :phase, -1)),
           Vital.emm_applies?(effect, Map.get(params, :emm)),
           flags = Map.get(effect, :targetFlags, 0) || 0,
@@ -5382,6 +5417,9 @@ defmodule BezgelorWorld.Spell.Caster do
             Faction.units_hostile?(caster_unit, victim)))
   end
 
+  defp can_apply_periodic_damage?(victim, caster_unit),
+    do: can_damage?(victim, caster_unit) and not Map.get(victim, :invulnerable?, false)
+
   @doc "May `caster_unit`'s spells hurt `victim` (Spell.Unit snapshots)? (`Zone.Traps`.)"
   @spec damageable?(map(), map()) :: boolean()
   def damageable?(victim, caster_unit), do: can_damage?(victim, caster_unit)
@@ -5457,15 +5495,11 @@ defmodule BezgelorWorld.Spell.Caster do
          [{:to_all, :server_combat_log, log}, {:avoided, victim.guid, caster_unit.guid, source}]}
 
       {:hit, d} ->
-        # PvP Power and Defense between players of a battleground (Pvp.Combat).
-        pvp_factor = BezgelorWorld.Pvp.Combat.damage_factor(caster_unit, victim)
-
         if opts[:defer_hit] do
           # Go creates the target and effect for the missile, but must not queue
           # a floating number based on defenses that can change before impact.
           hit = %{
             roll: d,
-            pvp_factor: pvp_factor,
             # Keep the launch combat snapshot without copying prerequisite data into each timer.
             caster: Map.drop(caster_unit, [:quests, :achievements, :titles, :reputation, :abilities]),
             effect: effect,
@@ -5476,6 +5510,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
           {Map.put(info, :hit_result, d.combat_result), [{:resolve_hit, victim.guid, hit}]}
         else
+          pvp_factor = BezgelorWorld.Pvp.Combat.damage_factor(caster_unit, victim)
           d = pvp_scale(d, pvp_factor)
 
           {damage, _dealt, actions} =
@@ -5490,10 +5525,11 @@ defmodule BezgelorWorld.Spell.Caster do
   def resolve_hit(victim, hit, opts \\ []) do
     %{roll: d, caster: caster, effect: effect, spell4: spell4, source: source} = hit
 
-    # Apply current hit modifiers before spending the shield that exists at
-    # impact, then use the saved PvP factor as for an immediate hit.
+    # Keep the roll and caster's PvP Offense from launch. Read the target's
+    # PvP Defense at impact and scale the damage left after its current shield.
+    pvp_factor = BezgelorWorld.Pvp.Combat.damage_factor(caster, victim)
     d = DamageCalculator.apply_hit_modifiers(d, caster, victim, opts)
-    d = victim |> DamageCalculator.apply_shield(d) |> pvp_scale(hit.pvp_factor)
+    d = victim |> DamageCalculator.apply_shield(d) |> pvp_scale(pvp_factor)
 
     {_damage, dealt, actions} =
       hit_actions(victim, caster, effect, spell4, d, source,
@@ -5666,12 +5702,10 @@ defmodule BezgelorWorld.Spell.Caster do
 
   # An attack that glanced: the victim's procs on a glance (trigger 249; Feedback becomes
   # usable). A damage-over-time tick is no attack here.
-  defp glance_procs(%{glance_amount: glanced}, caster_unit, victim, source, opts)
-       when glanced > 0 do
-    if Keyword.get(opts, :periodic, false) or
-         not Application.get_env(:bezgelor_world, :glance_procs, true),
-       do: [],
-       else: [{:glanced, victim.guid, caster_unit.guid, source}]
+  defp glance_procs(%{glance_amount: glanced}, caster_unit, victim, source, opts) when glanced > 0 do
+    if Keyword.get(opts, :periodic, false) or not glance_procs_enabled?(),
+      do: [],
+      else: [{:glanced, victim.guid, caster_unit.guid, source}]
   end
 
   defp glance_procs(_d, _caster_unit, _victim, _source, _opts), do: []
@@ -5827,7 +5861,8 @@ defmodule BezgelorWorld.Spell.Caster do
     * damage over time (kind `:damage`, the default): the combat log (marked
       periodic) and `{:damage, guid, amount, source}`; with `caster_present: true`,
       a tick the client can attach to its cast goes as
-      ServerSpellEffectResultAnnounce instead of the log (`announced?/2`);
+      ServerSpellEffectResultAnnounce instead of the log (`announced?/2`).
+      With `damage_allowed?: false`, the tick produces no actions.
     * heal over time (`:heal`, Mending Probes): the combat log and
       `{:heal, guid, amount}` (`SupportEffects.heal_target/6`);
     * periodic proxy (`:proxy`): `{:proxy_tick, caster_guid, request}`, the
@@ -5840,7 +5875,7 @@ defmodule BezgelorWorld.Spell.Caster do
   def periodic_tick(%{periodic: %{kind: :proxy} = p} = aura, victim, _opts) do
     target = if victim.guid == aura.caster_guid, do: %{}, else: %{target_id: victim.guid}
 
-    if Map.get(victim, :alive?, true),
+    if Map.get(victim, :alive?, true) and periodic_proxy_enabled?(aura, victim),
       do: [
         {:proxy_tick, aura.caster_guid,
          Map.merge(%{spell4_id: p.spell4_id, user_initiated: false}, target)}
@@ -5894,7 +5929,7 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   def periodic_tick(%{periodic: p} = aura, victim, opts) do
-    if victim.alive? and victim.health > 0 do
+    if victim.alive? and victim.health > 0 and Keyword.get(opts, :damage_allowed?, true) do
       {caster_present?, opts} = Keyword.pop(opts, :caster_present, false)
       info = %{entry: p.effect, effect_unique_id: aura.effect_unique_id}
 
@@ -5935,6 +5970,20 @@ defmodule BezgelorWorld.Spell.Caster do
     Map.get(aura, :single_cast, false) and (Map.get(aura, :cast_id) || 0) > 0 and
       announce_damage_effect?(effect)
   end
+
+  # A captured Blade tick must not build Rage once the cutoff holds or Blade
+  # has already been removed. 37374 is the cutoff proc's prerequisite.
+  defp periodic_proxy_enabled?(%{effect_id: 210_304, spell4_id: blade}, holder),
+    do: blade in Map.get(holder, :auras, []) and not Prerequisite.met?(37_374, holder)
+
+  # Rage's drain and Try and Hurt Me's stack builder are on their own caster.
+  # Honor their verified tick gates without changing unrelated periodic proxies.
+  @conditional_stack_proxy_rows [137_160, 210_337]
+  defp periodic_proxy_enabled?(%{effect_id: id, periodic: %{effect: effect}}, holder)
+       when id in @conditional_stack_proxy_rows,
+       do: Prerequisite.met?(Map.get(effect, :dataBits06, 0), holder)
+
+  defp periodic_proxy_enabled?(_aura, _holder), do: true
 
   defp announce_damage_effect?(effect),
     do: Map.get(effect, :effectType) in @client_hit_results and (Map.get(effect, :id) || 0) > 0

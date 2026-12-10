@@ -1,6 +1,7 @@
 defmodule BezgelorWorld.Spell.DamageCalculatorTest do
   use ExUnit.Case, async: true
 
+  alias BezgelorData.Store
   alias BezgelorWorld.Spell.{Caster, DamageCalculator}
   alias BezgelorWorld.Test.SpellPacketDecode
 
@@ -32,6 +33,15 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
     end
   end
 
+  defp hit_damage(attacker, victim, effect, opts \\ []) do
+    opts = Keyword.put(opts, :random, fixed())
+
+    assert {:hit, %{adjusted_damage: amount}} =
+             DamageCalculator.calculate(attacker, victim, effect, opts)
+
+    amount
+  end
+
   test "base damage follows the effect's parameters" do
     # round(0 AP + 0 SP) + (0 + 3 x 4.16) x 1.0 = 12.48 -> 12
     assert DamageCalculator.base_damage(@player, @mob, @kick_damage) == 12
@@ -56,6 +66,53 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
              glance_amount: 0,
              target_vulnerable: false
            }
+  end
+
+  test "Vigor adds rating and base, then scales damage by the attacker's current health" do
+    effect = %{@kick_damage | parameterValue02: 20.0}
+    # At level 50, GameFormula 1244 gives 17.5 points for this rating, plus 7.5 from BaseVigor.
+    attacker = %{@player | level: 50, properties: %{57 => 6_250, 196 => 0.075}}
+    opts = [random: fixed()]
+
+    for {health, expected} <- [{300, 1_250}, {150, 1_125}, {0, 1_000}] do
+      assert {:hit, %{raw_damage: 1_000, adjusted_damage: ^expected}} =
+               DamageCalculator.calculate(%{attacker | health: health}, @mob, effect, opts)
+    end
+
+    assert {:hit, %{adjusted_damage: 1_000}} =
+             DamageCalculator.calculate(%{attacker | properties: %{}}, @mob, effect, opts)
+
+    assert {:hit, %{adjusted_damage: 1_000}} =
+             DamageCalculator.calculate(%{attacker | max_health: 0}, @mob, effect, opts)
+  end
+
+  test "Vigor scales the extra hit and periodic damage without scaling heals or exact damage" do
+    effect = %{@kick_damage | parameterValue02: 20.0}
+
+    attacker = %{
+      @player
+      | level: 50,
+        health: 150,
+        properties: %{196 => 0.2, 154 => 1.0, 112 => 0.5}
+    }
+
+    opts = [random: fixed()]
+
+    assert {:hit, %{adjusted_damage: 1_100, multi_hit: %{raw_scaled_damage: 550}}} =
+             DamageCalculator.calculate(attacker, @mob, effect, opts)
+
+    periodic_opts = Keyword.put(opts, :periodic, true)
+
+    assert {:hit, %{adjusted_damage: 1_100} = tick} =
+             DamageCalculator.calculate(attacker, @mob, effect, periodic_opts)
+
+    refute Map.has_key?(tick, :multi_hit)
+
+    assert {:hit, %{adjusted_damage: 250}} =
+             DamageCalculator.calculate(attacker, @mob, effect, exact: true, share: 0.25)
+
+    heal = %{effect | effectType: 10, damageType: 4}
+    assert %{adjusted_damage: 1_000} = DamageCalculator.heal(attacker, @mob, heal, opts)
   end
 
   test "the victim's Damage Taken Multiplier (159-161) changes a hit of its own damage type only" do
@@ -99,6 +156,49 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
     assert d.adjusted_damage == round(base * 0.25)
   end
 
+  test "attack category and damage school select separate outgoing multipliers" do
+    attacker = %{@player | level: 50, properties: %{0 => 100.0, 35 => 10_000.0}}
+    modifiers = %{138 => 1.5, 139 => 1.75, 140 => 2.0, 141 => 1.25, 142 => 1.125, 143 => 1.375}
+    empowered = %{attacker | properties: Map.merge(attacker.properties, modifiers)}
+
+    # Relentless Strikes, Pulse Blast, Gamma Rays, Charged Shot C1, Quick Draw,
+    # Concentrated Blade and an unarmed auto-attack.
+    for {id, damage_type, category_factor, school_factor} <- [
+          {177_056, 1, 1.5, 1.25},
+          {79_090, 1, 1.75, 1.25},
+          {69_127, 2, 1.75, 1.125},
+          {83_529, 3, 1.75, 1.375},
+          {99_526, 1, 2.0, 1.25},
+          {103_005, 3, 2.0, 1.375},
+          {12_570, 1, 1.0, 1.25}
+        ] do
+      assert {:ok, %{damageType: ^damage_type} = effect} = Store.get(:spell4_effects, id)
+      base = DamageCalculator.base_value(attacker, @mob, effect)
+      assert base > 0
+      assert hit_damage(empowered, @mob, effect) == trunc(base * school_factor * category_factor)
+    end
+  end
+
+  test "Smackdown's main proxy uses Melee instead of Spell only under its own root" do
+    assert {:ok, %{id: root}} = Store.get_spell4_for_tier(37_482, 1)
+    effect = Enum.find(Store.get_spell4_effects(29_541), &(&1.effectType == 8))
+    attacker = %{@player | properties: %{35 => 10_000.0, 138 => 1.5, 140 => 2.0}}
+    base = DamageCalculator.base_value(attacker, @mob, effect)
+    assert base > 0
+    assert hit_damage(attacker, @mob, effect, root_spell4_id: root) == trunc(base * 1.5)
+    assert hit_damage(attacker, @mob, effect) == trunc(base * 2.0)
+  end
+
+  test "a Spell-category type-zero hit does not apply property 140 twice" do
+    assert {:ok, effect} = Store.get(:spell4_effects, 99_526)
+    type_zero = %{effect | damageType: 0}
+    attacker = %{@player | properties: %{35 => 10_000.0}}
+    empowered = put_in(attacker.properties[140], 1.5)
+    base = DamageCalculator.base_value(attacker, @mob, type_zero)
+    assert base > 0
+    assert hit_damage(empowered, @mob, type_zero) == trunc(base * 1.5)
+  end
+
   test "deflect" do
     dodgy = %{@mob | properties: %{101 => 0.5}}
 
@@ -125,7 +225,15 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
   end
 
   test "a delayed roll spends only the impact shield and absorb before reporting damage" do
-    caster = Map.merge(@player, %{guid: 1, type: :player})
+    caster =
+      Map.merge(@player, %{
+        guid: 1,
+        type: :player,
+        pvp_team: 0,
+        pvp_active: true,
+        properties: %{48 => 120}
+      })
+
     target = Map.merge(@mob, %{guid: 2, type: :player, shield: 100, properties: %{175 => 1.0}})
     effect = %{@kick_damage | parameterValue02: 100.0}
 
@@ -146,14 +254,20 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
 
     # The launch shield is gone for the first hit. For the second, the live
     # shield takes 25% and PvP scaling affects the remainder, not its debit.
-    for {live_shield, share, pvp_factor, absorb, shield_used, dealt} <- [
-          {0, 1.0, 1.0, 200, 0, 100},
-          {200, 0.25, 1.2, 80, 75, 190}
+    for {live_shield, share, team, absorb, shield_used, dealt} <- [
+          {0, 1.0, nil, 200, 0, 100},
+          {200, 0.25, 1, 80, 75, 190}
         ] do
       target =
-        Map.merge(target, %{shield: live_shield, properties: %{175 => share}, absorb: absorb})
+        Map.merge(target, %{
+          shield: live_shield,
+          properties: %{175 => share},
+          absorb: absorb,
+          pvp_team: team,
+          pvp_active: true
+        })
 
-      actions = Caster.resolve_hit(target, Map.put(hit, :pvp_factor, pvp_factor))
+      actions = Caster.resolve_hit(target, hit)
 
       assert [{:to_all, :server_spell_effect_result_announce, packet}] =
                Enum.filter(

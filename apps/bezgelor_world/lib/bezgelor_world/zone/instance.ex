@@ -127,10 +127,12 @@ defmodule BezgelorWorld.Zone.Instance do
     DefaultAttack,
     FieldUnit,
     PlayerProperties,
+    Procs,
     SupportEffects,
     ThreatControl,
     Unit,
-    UnitEffects
+    UnitEffects,
+    Vital
   }
 
   alias BezgelorWorld.Zone.Creatures
@@ -5551,8 +5553,15 @@ defmodule BezgelorWorld.Zone.Instance do
 
           attacker = periodic_attacker(state, victim, aura)
 
+          # As with a delayed hit, check the credited attacker before damage
+          # can report a result, spend defenses, or trigger secondary effects.
+          damage_allowed? =
+            victim.type != :player or
+              DuelHooks.health_after_hit(state, guid, attacker, victim.health) != :drop
+
           opts = [
             caster_present: present?,
+            damage_allowed?: damage_allowed?,
             now: now,
             threat_control: threat_control_auras(state, aura.caster_guid)
           ]
@@ -5586,12 +5595,7 @@ defmodule BezgelorWorld.Zone.Instance do
               aura_action(state, aura.caster_guid, action)
 
             {:consume_absorb, target, amount}, state ->
-              action = {:consume_absorb, target, {:at, now, amount}}
-
-              # Debit the pool the tick saw only if the hit can also reach health.
-              if DuelHooks.health_after_hit(state, target, attacker, victim.health) != :drop,
-                do: apply_state_action(state, attacker, action),
-                else: state
+              apply_state_action(state, attacker, {:consume_absorb, target, {:at, now, amount}})
 
             {:threat, _creature, _attacker, _change} = threat, state ->
               aura_action(state, aura.caster_guid, threat)
@@ -6771,11 +6775,17 @@ defmodule BezgelorWorld.Zone.Instance do
 
         {info, actions} = Mobility.request(info, ctx, request)
         state = put_in(state.player_info[guid], info)
+        dash_input? = match?({kind, _} when kind in [:dash, :knockdown_break], request)
 
         {state, started?} =
           Enum.reduce(actions, {state, false}, fn
             {:cast, spell4_id}, {state, started?} ->
-              request = %{spell4_id: spell4_id, user_initiated: false}
+              # Check the dash's table conditions without treating it as an ability press.
+              request = %{
+                spell4_id: spell4_id,
+                user_initiated: false,
+                check_caster_state: dash_input?
+              }
 
               {state, cast_actions} =
                 update_caster_actions(state, guid, fn caster, unit, info ->
@@ -6797,7 +6807,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
         # A dash or knockdown dive the zone accepted (its cast started; a refused one
         # starts nothing) is allowed its distance by the connection's movement check.
-        with {kind, _} when kind in [:dash, :knockdown_break] <- request,
+        with true <- dash_input?,
              true <- started?,
              %{connection: connection} when is_pid(connection) <- state.player_info[guid] do
           send(connection, {:dash_granted})
@@ -7320,6 +7330,7 @@ defmodule BezgelorWorld.Zone.Instance do
   defp player_unit(entity, info, at \\ now()) do
     own_auras = Map.get(info, :auras, %{})
     own = Map.values(own_auras)
+    active_own_auras = Map.reject(own_auras, fn {_id, aura} -> Auras.expired?(aura, at) end)
     held = MapSet.new(own, & &1.spell4_id)
     # The riding modifiers count once (as auras once their casts landed).
     riding =
@@ -7331,13 +7342,14 @@ defmodule BezgelorWorld.Zone.Instance do
     auras = own ++ riding
     level = entity.level || 1
 
-    # Aura-presence checks use the deadline, even before periodic cleanup removes the aura.
-    active_spell4_ids = for aura <- auras, not Auras.expired?(aura, at), do: aura.spell4_id
+    # Presence, stack admission and property modifiers use the deadline, even
+    # before periodic cleanup removes the aura from storage.
+    active_auras = Enum.reject(auras, &Auras.expired?(&1, at))
 
     properties =
       BezgelorWorld.Spell.PropertyModifiers.apply(
         info.properties,
-        auras,
+        active_auras,
         level,
         &BezgelorData.Store.unit_property_default/1
       )
@@ -7373,21 +7385,12 @@ defmodule BezgelorWorld.Zone.Instance do
     end)
     |> Map.update(:reputation, %{}, &PlayerAuras.with_overrides(&1, info))
     |> Map.put(:cooldown_modifier_auras, CooldownModifier.auras(own))
-    |> Map.put(:auras, active_spell4_ids)
-    |> Map.put(:aura_stacks, BezgelorWorld.Spell.Auras.stack_counts(Map.get(info, :auras, %{})))
+    |> Map.put(:auras, Enum.map(active_auras, & &1.spell4_id))
+    |> Map.put(:aura_stacks, Auras.stack_counts(active_own_auras))
     |> Map.put(:aura_casters, BezgelorWorld.Spell.Auras.casters(Map.get(info, :auras, %{})))
-    |> Map.put(
-      :personal_mods,
-      BezgelorWorld.Spell.Auras.personal_mods(Map.get(info, :auras, %{}))
-    )
-    |> Map.put(
-      :cooldown_mods,
-      BezgelorWorld.Spell.Auras.cooldown_mods(Map.get(info, :auras, %{}))
-    )
-    |> Map.put(
-      :aura_caster_stacks,
-      BezgelorWorld.Spell.Auras.caster_stacks(Map.get(info, :auras, %{}))
-    )
+    |> Map.put(:personal_mods, Auras.personal_mods(own_auras))
+    |> Map.put(:cooldown_mods, Auras.cooldown_mods(own_auras))
+    |> Map.put(:aura_caster_stacks, Auras.caster_stacks(active_own_auras))
     |> Map.put(:cc_states, Auras.cc_states(Map.get(info, :auras, %{}), at))
     |> Map.put(:threat_control, ThreatControl.damage_auras(Map.get(info, :auras, %{})))
     |> Map.put(
@@ -7419,18 +7422,33 @@ defmodule BezgelorWorld.Zone.Instance do
   # A VitalModifier on a player: store the new value and tell everyone (the
   # client shows a Warrior's Kinetic Energy from Stat Resource1). Creatures have
   # no class resources.
+  @kinetic_energy 6
   defp modify_vital(state, guid, vital, delta) do
     case Map.get(state.player_info, guid) do
       %{vitals: _} = info ->
         class = Map.get(info.character, :class)
+        before = Vital.value(info, @kinetic_energy)
         {info, outbound} = PlayerResources.modify_vital(info, guid, vital, delta, class)
         deliver(state, guid, outbound)
-        put_in(state.player_info[guid], info)
+        state = put_in(state.player_info[guid], info)
+
+        if Vital.value(info, @kinetic_energy) != before,
+          do: check_builder_watchers(state, guid, info),
+          else: state
 
       nil ->
         state
     end
   end
+
+  defp check_builder_watchers(state, guid, %{character: %{class: 1}, auras: auras})
+       when map_size(auras) > 0 do
+    if Procs.watches_vital_changes?(auras),
+      do: fire_player_procs(state, guid, :vital_changed, nil),
+      else: state
+  end
+
+  defp check_builder_watchers(state, _guid, _info), do: state
 
   # -- class resources, heals, absorbs, forced movement (other classes) -------
 
@@ -7505,7 +7523,10 @@ defmodule BezgelorWorld.Zone.Instance do
           )
 
         deliver(state, guid, outbound)
-        put_in(state.player_info[guid], info)
+        state = put_in(state.player_info[guid], info)
+        # Passive drain can cross the cutoff. Recheck even without a delta
+        # when Overdrive has just ended at zero energy.
+        check_builder_watchers(state, guid, info)
       end
     end)
   end

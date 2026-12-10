@@ -116,7 +116,6 @@ defmodule BezgelorWorld.Spell.ThreatControlTest do
       effect: @damage,
       spell4: %{id: 1},
       source: %{spell4_id: 1, root_spell4_id: 0},
-      pvp_factor: 1.0,
       announce_cast_id: nil
     }
 

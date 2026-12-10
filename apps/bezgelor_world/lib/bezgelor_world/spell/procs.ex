@@ -104,6 +104,7 @@ defmodule BezgelorWorld.Spell.Procs do
   @dealt_heal 20
   @left_combat 44
   @avoided 51
+  @vital_changed 87
   @dealt_crit 145
   @dealt_multi_hit 251
   @glanced 249
@@ -137,7 +138,16 @@ defmodule BezgelorWorld.Spell.Procs do
   # Only the verified On Start rows listen. Other sources use their generic Glance rows.
   # Engineer On Start also has a
   # separate Feedback Tier 4 spell modifier on 249, which is not a readiness listener.
+  @glance_start_spells [46_707, 58_450]
   @glance_readiness_rows [119_202, 178_862]
+
+  # Only Augmented Blade's verified automatic shutoff listens for this event.
+  @vital_changed_rows [210_339]
+
+  # Whirlwind's Empower tooltip excludes Whirlwind itself from the direct
+  # hits that consume it. The cast and its ordinary damage proxy have
+  # separate bases, and that proxy also belongs to direct-hit group 333.
+  @proc_excluded_source_bases %{210_797 => [19_778, 37_163]}
 
   @doc "Trigger ids by name."
   def triggers,
@@ -148,6 +158,7 @@ defmodule BezgelorWorld.Spell.Procs do
       dealt_heal: @dealt_heal,
       left_combat: @left_combat,
       avoided: @avoided,
+      vital_changed: @vital_changed,
       dealt_crit: @dealt_crit,
       dealt_multi_hit: @dealt_multi_hit,
       glanced: @glanced,
@@ -160,6 +171,11 @@ defmodule BezgelorWorld.Spell.Procs do
       moved: @moved,
       stopped: @stopped
     }
+
+  @doc "Does the unit have a verified vital-change listener?"
+  @spec watches_vital_changes?(Auras.t()) :: boolean()
+  def watches_vital_changes?(auras),
+    do: Enum.any?(auras, fn {_id, aura} -> enabled?(aura, @vital_changed) end)
 
   @doc """
   `trigger` (an atom of `triggers/0`) happened to the unit `holder` (guid)
@@ -191,6 +207,7 @@ defmodule BezgelorWorld.Spell.Procs do
     |> Enum.filter(&enabled?(&1, id))
     |> Enum.filter(&only_spell?(id, Map.get(&1, :spell4_id)))
     |> Enum.filter(&(Auras.proc_ready?(&1, now) and set_off?(&1.proc, source)))
+    |> Enum.reject(&source_excluded?(&1, source))
     |> Enum.filter(&conditions_met?(&1, holder, other, met?))
     |> Enum.reduce({auras, [], []}, fn aura, {auras, events, casts} ->
       %{proc: proc} = aura
@@ -258,10 +275,22 @@ defmodule BezgelorWorld.Spell.Procs do
 
   defp filter_player_death(listeners, _trigger, _holder, _now, _caster_alive?), do: listeners
 
-  defp enabled?(%{spell4_id: spell4_id, effect_id: effect_id}, @glanced)
-       when spell4_id in [46_707, 58_450],
-       do: effect_id in @glance_readiness_rows
+  defp source_excluded?(aura, source) do
+    case Map.get(@proc_excluded_source_bases, Map.get(aura, :effect_id)) do
+      nil ->
+        false
 
+      bases ->
+        Enum.any?(source_spells(source), fn id ->
+          Enum.any?(bases, &CooldownModifier.matches?(0, &1, id))
+        end)
+    end
+  end
+
+  defp enabled?(%{spell4_id: spell4_id, effect_id: effect_id}, @glanced)
+       when spell4_id in @glance_start_spells,
+       do: effect_id in @glance_readiness_rows
+  defp enabled?(aura, @vital_changed), do: Map.get(aura, :effect_id) in @vital_changed_rows
   defp enabled?(aura, id), do: id in Map.get(@only_triggers, Map.get(aura, :spell4_id), [id])
 
   # dataBits06 on the proc's target, dataBits09 on the holder (the moduledoc); 0 is none.

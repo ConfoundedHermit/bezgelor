@@ -246,6 +246,17 @@ Within each area the most gameplay-relevant entries come first.
   pierce cuts mitigation as `1 - resist x (1 - pierce)`.** Basis: Reloaded
   "Deep Dive: Combat Stat Revamp" (reference) and a 2017 player damage model
   (greenyneko, reference, medium). Where: `calculate/4`. Status: reference.
+- **Vigor scales rolled damage by `1 + health_fraction × vigor_bonus`.**
+  Build 16042's `GetVigor` (`0x14064b820`) gets a multiplier from GameFormula
+  1244, RatingVigor (57) and BaseVigor (196), then displays its difference
+  from 1.0 as a percent. Client text 711610 ties the bonus to current health.
+  The linear scale and its application to Multi-Hit follow the
+  [2017 retail damage model](https://www.greenyneko.com/2017/12/damage-calculation-in-wildstar.html).
+  The server uses the attacker's existing roll-time snapshot, including the
+  stored caster snapshot for periodic ticks, and folds the factor into the
+  variance step before rounding. The client helper does not establish timing
+  or rounding. Where: `spell/damage_calculator.ex`. Status: client (rating),
+  reference (linear scale), designed (pipeline placement).
 - **Deflect critical hit (1236) takes from the attacker's crit chance;
   critical mitigation (1242, as the client maps it) shrinks the crit bonus
   as `bonus x (1 - mitigation)`.** The multiplicative reading is ours (the
@@ -586,6 +597,98 @@ Within each area the most gameplay-relevant entries come first.
   types (debuffs from several players are type 1, self buffs type 0); no
   client or NF source names them. Where: `spell/auras.ex` `rule/1`,
   `add_application/3`. Status: designed.
+- **Expired stack candidates can still have a final tick due.** Exclude
+  them from stacking and slot competition. If the next tick was scheduled
+  at or before the deadline, keep that row for the zone's
+  normal tick-before-expiry sweep. This preserves ranked Bolster's final
+  heal and Telekinetic Storm's seventh pulse without extending either aura
+  or carrying stacks into the new cast.
+- **Kinetic Rage scales by its own aggregate stack count.** Build 16042
+  Spell4 79757, tooltip 679906, adds 0.5% Melee Damage and subtracts 1.5
+  percentage points of Lifesteal per stack. The melee property uses
+  `1 + 0.005 × stacks` rather than compounding, a reading of the tooltip's
+  `pctAdd` field. Each stack contributes five Kinetic Energy to the
+  existing 250 ms drain tick. The off helper takes one stack every 500 ms
+  while Augmented Blade is off. This rule does not apply to other auras.
+  Where: effects 217981, 217975, 210337/210352 and 217944/217947.
+  Status: derived from the tooltip and effect rows. Adding instead of
+  compounding the melee percentage is designed.
+- **Other class property modifiers scale only on a per-effect allowlist.**
+  Join build 16042's Spell4Aura and Spell4StackGroup to lasting property rows,
+  then match the effect references in the English tooltips to explicit
+  per-stack wording. Trace the candidates back to a class ability, stance
+  or AMP through a supported cast or proc path. A stack group tells how
+  applications count, not whether or how a property scales. The three damage
+  school rows of Fury, Whirlwind Empower and Ruin share the same flat bonus
+  and timer. Percentage fields expressed as `pctAdd` add the change above
+  1.0 per stack, consistent with Kinetic Rage. Reapplying a stack does not
+  introduce a different duration rule.
+
+  | Aura | Spell4Effects rows | Build 16042 text |
+  | --- | --- | --- |
+  | Armor Shred | 147783 | 735469 |
+  | Fury | 148057–148059 | 550726 |
+  | Whirlwind Empower | 209925–209927 | 516890, 679381 |
+  | Try and Hurt Me | 137162 | 531960, 551308 |
+  | Forceful Impact | 137224, 137226 | 551343 |
+  | High Voltage | 178585 | 491229, 491667 |
+  | Energy Charge I–III | 138554, 138560, 138561 | 501298, 501302, 501305 |
+  | Killer Instinct | 91462 | 528933 |
+  | Preparation | 145187 | 514986 |
+  | Ruin | 229864–229866 | 627036 |
+  | Razor Disk | 221395 | 739364 |
+  | Evasive | 229930 | 766311 |
+  | Gunslinger | 149167 | 525554 |
+
+  Empower from Power Hitter (effect 147730, text 550776) uses the same flat
+  rule. Cornered is a refresh-only control at cap one. Medic Power Charge
+  is an aggregate counter with no property modifier. Neither proves
+  refresh-only property behavior at a cap above one. Indomitable names a
+  stack count and a single armor amount but does not establish the
+  multi-stack formula. Savage Strike's short speed buff has no per-stack
+  amount in its tooltip. Keep their modifiers unchanged. Try and Hurt Me's
+  periodic builder honors prerequisite 38897. It adds a stack from 30 through
+  70 Volatility inclusive or while either suit aura is active. This gate
+  applies only to new applications and does not remove stacks already earned.
+  Effects behind missing sources or dependent on a separate property consumer
+  are not generalized here.
+- **Whirlwind builds Empower on landed hits and does not consume it.** Tooltip
+  516890 grants Empower for each hit. The Tier 4–8 damage proxy awards it only
+  when its damage row lands on that target. Deflections and immunities do not
+  qualify, but a fully absorbed hit does. The Whirlwind damage proxy also
+  belongs to the removal proc's direct-hit group 333, so that proc alone
+  excludes Whirlwind's root and damage proxy bases. Other direct hits
+  still consume the bonus. This does not add the Swiftness movement aura.
+- **Tier 8 Ruin builds one damage stack per target it afflicts.** Tooltip
+  510919 awards the bonus for each target hit. The bonus proxy runs after
+  the normal damage-over-time row but before the stealth row. Check the
+  same damage eligibility as both rows so immune or evading targets give
+  no stack. The separate Suit Power refund is unchanged.
+- **Player attack category and damage type have separate multipliers.**
+  Build 16042's Spell.CodeEnumSchool registration (0x1405e8afd) assigns
+  0 to Spell, 1 to Melee, 2 to Ranged and 3 to Unarmed. Read the effect
+  owner's Spell4Base school, and apply property 140 to Spell, 138 to Melee
+  and 139 to Ranged before truncating the base value. The client's
+  EffectValue formula already applies property 140 to damage type 0,
+  so count it once. Relentless Strikes effect 177056 and Quick Draw effect
+  99526 both deal Physical damage and use Melee and Spell respectively.
+  Charged Shot effect 83529 uses Ranged and deals Magic damage.
+  Smackdown's nine ranks (base 37482) hit through Spell-category base 15997.
+  That child inherits Melee when cast through Smackdown. The client supplies
+  the category mapping, and the calculator order is designed.
+  Tempest Refuge's six morale auras write identical penalties to attack
+  categories and damage types. Apply the damage-type penalty once and
+  apply the healing rows. Exhausted keeps 85% of damage on Normal or
+  70% on Veteran before rounding. Separate modifiers such as Kinetic Rage
+  still apply.
+- **Augmented Blade stops below 250 Kinetic Energy outside Overdrive.**
+  Its Blade-on proc (210339) is the only enabled vital-change listener.
+  Its prerequisite (37374) checks the strict energy limit and Overdrive
+  aura before casting the ordinary off helper (57357). Energy changes
+  and the periodic resource pass check the listener, including when
+  Overdrive expires at zero energy. Pending Blade-on ticks cannot add
+  stacks once the cutoff holds. The off helper lets existing Rage stacks
+  decay normally. Basis: build 16042 rows and the related #550 fix.
 - **A stack is carried by the newest cast:** the old application's buff is
   removed (ServerSpellBuffRemove) and the new one gets the count
   (ServerSpellBuffsUpdate). Where: `spell/auras.ex`, `spell/aura_packets.ex`.
@@ -765,6 +868,10 @@ Within each area the most gameplay-relevant entries come first.
   do not fire; its Proxy row casts 29461 as the Warrior's does. Switch:
   `config :bezgelor_world, :spellslinger_on_start, false` skips the passive
   and restores the prior server-side cast admission for Flame Burst.
+  Atomic Spear and Feedback require readiness when innate passives and
+  Glance procs are enabled. Quick Burst requires readiness when innate
+  passives are enabled. Disabling a source restores the previous admission
+  for the abilities it readies.
   Basis: Spell4 "<Class> - On Start" and Spell4Base spellClass 40; that retail
   cast them on entry is not shown by any table or capture (first proposed in
   #460, "retail packet data", not supplied). Where: `zone/spec_hooks.ex`
@@ -13125,10 +13232,13 @@ the values are `Pvp.Rules.hold/0` (config `:pvp_hold` overrides each).
   Where: `Pvp.Rules.rewards/1`, `Pvp.Rewards`. Status: to tune.
 - **PvP Power (UnitProperty2 48) multiplies damage and healing between players
   of a running match and PvP Defense (49) divides damage: each 1000 rating is
-  +10% at level 50 (scaled by 50/level), capped at 50%; healing gets Power only.**
-  Basis: guess (the client has no formula; the public record says Power later
-  affected healing). Where: `Pvp.Rules.power_factor/3`, `Pvp.Combat`. Status:
-  to tune.
+  +10% at level 50 (scaled by 50/level), capped at 50% before signed percentage
+  offsets. Healing gets Power only.** Basis: the rating scale and the ratio
+  are server design choices. The build 16042 UI helpers add the offense offset
+  (166) to the rating-derived damage and healing terms and subtract the defense
+  offset (167) from the remaining-damage term. This establishes the sign and
+  units of the offsets, not the retail server's hit formula. Where:
+  `Pvp.Rules.power_factor/4`, `Pvp.Combat`. Status: to tune.
 - **The reward goes to whoever is in the match at the end; a deserter gets none.**
   Basis: designed. Where: `Matching.Pvp.announce/4`. Status: designed.
 

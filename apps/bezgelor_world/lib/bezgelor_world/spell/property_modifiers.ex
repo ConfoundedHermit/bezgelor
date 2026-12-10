@@ -33,6 +33,56 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
   @item_budget 18
   @support_power 13
 
+  # Build 16042 class tooltips with explicit per-stack amounts. The stack
+  # group sets the cap, not the modifier rule (docs/design/designed-values.md).
+  @verified_stack_flats [
+    91_462,
+    138_554,
+    138_560,
+    138_561,
+    145_187,
+    147_730,
+    147_783,
+    148_057,
+    148_058,
+    148_059,
+    149_167,
+    178_585,
+    209_925,
+    209_926,
+    209_927,
+    217_975,
+    229_864,
+    229_865,
+    229_866,
+    229_930
+  ]
+  @verified_stack_multipliers [137_162, 137_224, 137_226, 217_981, 221_395]
+
+  # Siege Morale's six auras write their one outgoing damage penalty to both
+  # attack categories and damage types. Keep the category auras but count
+  # only the matching damage-type penalty.
+  @redundant_morale_category_rows [
+    126_428,
+    126_429,
+    126_430,
+    126_438,
+    126_439,
+    126_440,
+    126_448,
+    126_449,
+    126_450,
+    126_462,
+    126_463,
+    126_464,
+    126_472,
+    126_473,
+    126_474,
+    126_482,
+    126_483,
+    126_484
+  ]
+
   @doc "The modifier fields an aura needs, from its Spell4Effects row and the caster's current properties."
   @spec from_effect(map()) :: map()
   @spec from_effect(map(), map()) :: map()
@@ -42,12 +92,15 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
     %{
       property: property,
       priority: Map.get(effect, :dataBits01, 0),
-      percentage: float(Map.get(effect, :dataBits02, 0)),
+      percentage: percentage(effect),
       flat: float(Map.get(effect, :dataBits03, 0)) + support_amount(effect, caster),
       per_level: float(Map.get(effect, :dataBits04, 0)),
       budget: budget_scale(effect, property)
     }
   end
+
+  defp percentage(%{id: id}) when id in @redundant_morale_category_rows, do: 0.0
+  defp percentage(effect), do: float(Map.get(effect, :dataBits02, 0))
 
   # Build 16042 tooltip 733241 and row 220114 agree on Support Power, not raw rating.
   # Other property auras with parameter 13 do not share this verified interpretation.
@@ -117,10 +170,14 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
   # above 1 and a property modifier); `:off` turns it off for the buff too.
   @trailblazing 46_279
 
-  # Build 16042 tooltip 550776 specifies a flat critical severity bonus per Empower stack.
-  defp stacked(%{effect_id: 147_730, modifier: modifier, stacks: stacks})
-       when is_integer(stacks) and stacks > 1,
+  defp stacked(%{effect_id: id, modifier: modifier, stacks: stacks})
+       when id in @verified_stack_flats and is_integer(stacks) and stacks > 1,
        do: %{modifier | flat: modifier.flat * stacks}
+
+  # Add the percentage bonus, not the whole multiplier.
+  defp stacked(%{effect_id: id, modifier: modifier, stacks: stacks})
+       when id in @verified_stack_multipliers and is_integer(stacks) and stacks > 1,
+       do: %{modifier | percentage: 1.0 + (modifier.percentage - 1.0) * stacks}
 
   defp stacked(%{modifier: m} = aura) do
     n = Map.get(aura, :stacks, 1) || 1

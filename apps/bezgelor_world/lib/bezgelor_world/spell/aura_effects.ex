@@ -494,18 +494,18 @@ defmodule BezgelorWorld.Spell.AuraEffects do
 
   @force_remove_selectors %{1 => :spell_group, 2 => :spell4, 3 => :spell4_base}
 
-  defp run(@effect_spell_force_remove, effect, effect_id, t, index, spell4, _caster, acc) do
-    case Map.fetch(@force_remove_selectors, Map.get(effect, :dataBits00, 0)) do
-      {:ok, kind} ->
+  defp run(@effect_spell_force_remove, effect, effect_id, t, index, spell4, caster, acc) do
+    case {Map.fetch(@force_remove_selectors, Map.get(effect, :dataBits00, 0)),
+          force_remove_opts(effect, caster)} do
+      {{:ok, kind}, opts} when is_list(opts) ->
         selector = {kind, Map.get(effect, :dataBits01, 0)}
+        opts = Keyword.merge(BezgelorWorld.Spell.Illusion.removal_opts(spell4, selector), opts)
 
         acc
         |> listed(t, index, effect, effect_id)
-        |> add_action(
-          {:remove_auras, t.unit.guid, selector, :removed, BezgelorWorld.Spell.Illusion.removal_opts(spell4, selector)}
-        )
+        |> add_action({:remove_auras, t.unit.guid, selector, :removed, opts})
 
-      :error ->
+      _ ->
         acc
     end
   end
@@ -696,6 +696,20 @@ defmodule BezgelorWorld.Spell.AuraEffects do
 
   defp run(_type, _effect, _effect_id, _t, _index, _spell4, _caster, acc), do: acc
 
+  @doc "The prerequisite an effect must still meet when forcing off an aura, if known."
+  @spec force_remove_prerequisite(map()) :: pos_integer() | nil
+  def force_remove_prerequisite(%{id: 217_947, dataBits04: 1}), do: 38_758
+  def force_remove_prerequisite(_effect), do: nil
+
+  # The off helper takes one stack of Rage. Recheck its gate so a tick already
+  # due when Augmented Blade turns back on cannot take another stack.
+  defp force_remove_opts(effect, caster) do
+    case force_remove_prerequisite(effect) do
+      nil -> []
+      gate -> if(Prerequisite.met?(gate, caster, caster), do: [stacks: effect.dataBits04], else: :blocked)
+    end
+  end
+
   # -- helpers ------------------------------------------------------------------
 
   defp lasting(effect, effect_id, t, index, spell4, caster, acc, extra) do
@@ -726,6 +740,9 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   # A lasting effect whose caster-persistence prerequisite the caster doesn't
   # meet doesn't land (Power Charge's 903: a Medic's builder builds only "if
   # used while in combat").
+  defp caster_persistence_holds?(%{id: 217_944, prerequisiteIdCasterPersistence: id}, caster),
+    do: Prerequisite.met?(id, caster, caster)
+
   defp caster_persistence_holds?(effect, caster_unit) do
     if lasting?(effect),
       do:

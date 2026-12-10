@@ -96,8 +96,21 @@ defmodule BezgelorWorld.Spell.Auras do
 
   defp add_application(auras, aura, stack_count) do
     rule = rule(aura.spell4_id)
-    candidates = scope(auras, aura, rule)
 
+    # A new cast must not inherit or compete with stacks that have already
+    # expired, even if the zone has not run its next expiry sweep.
+    {expired, candidates} =
+      auras |> scope(aura, rule) |> Enum.split_with(&(rule.cap > 1 and expired?(&1, aura.applied_at)))
+
+    # The zone ticks before expiring an aura. Retain any periodic action due
+    # by its deadline for that sweep, without letting it compete for a slot.
+    expired = Enum.reject(expired, &pending_tick?/1)
+    {auras, expired_events} = drop(auras, expired, :expired)
+    {auras, events} = add_application(auras, aura, stack_count, rule, candidates)
+    {auras, expired_events ++ events}
+  end
+
+  defp add_application(auras, aura, stack_count, rule, candidates) do
     # Every ranked Bolster cast takes its own slot, with its own tick and
     # expiry timers. Only the effects of that cast share the application.
     {same, others} =
@@ -116,7 +129,11 @@ defmodule BezgelorWorld.Spell.Auras do
               else: 1
 
         {auras, removed} = drop(auras, same, :replaced)
-        aura = keep_waiting_tick(%{aura | stacks: stacks}, same)
+        aura =
+          %{aura | stacks: stacks}
+          |> keep_waiting_tick(same)
+          |> preserve_rage_drain(same)
+
         events = removed ++ [{:added, aura}] ++ stack_event(aura, stacks)
         {Map.put(auras, aura.effect_unique_id, aura), events}
 
@@ -154,6 +171,23 @@ defmodule BezgelorWorld.Spell.Auras do
   end
 
   defp keep_waiting_tick(aura, _replaced), do: aura
+
+  defp pending_tick?(%{periodic: %{tick_ms: _}, next_tick_at: next, expires_at: deadline})
+       when is_integer(next) and is_integer(deadline) and next <= deadline,
+       do: true
+
+  defp pending_tick?(_aura), do: false
+
+  # Rage's drain is the first effect of the application. Growing the stack
+  # does not postpone the pending 250 ms tick.
+  defp preserve_rage_drain(%{effect_id: 210_337} = aura, previous) do
+    case Enum.find(previous, &(&1.effect_id == aura.effect_id)) do
+      %{next_tick_at: at} when is_integer(at) -> %{aura | next_tick_at: at}
+      _ -> aura
+    end
+  end
+
+  defp preserve_rage_drain(aura, _previous), do: aura
 
   defp stack_event(aura, stacks) when is_integer(stacks) and stacks > 1,
     do: [{:stacks, aura, stacks}]
@@ -234,6 +268,9 @@ defmodule BezgelorWorld.Spell.Auras do
   With `whole_application: true` (default) every aura of an application one
   selected aura belongs to goes too, so the client's buff (one per cast)
   goes away cleanly.
+
+  `stacks: n` subtracts that many stacks per selected application, removing
+  the application only if no stacks remain.
   """
   @spec remove(t(), (aura() -> boolean()) | term(), atom(), keyword()) :: {t(), [event()]}
   def remove(auras, fun, reason, opts \\ []) do
@@ -256,32 +293,40 @@ defmodule BezgelorWorld.Spell.Auras do
           selected
       end
 
-    # `one_stack: true` takes one stack and keeps an aura that has more (`Spell.Illusion`).
-    {fewer, selected} =
-      if Keyword.get(opts, :one_stack, false),
-        do: Enum.split_with(selected, &(&1.stacks > 1)),
-        else: {[], selected}
+    stacks = Keyword.get(opts, :stacks, if(opts[:one_stack], do: 1))
 
-    {auras, removed} = drop(auras, selected, reason)
-    fewer = Enum.map(fewer, &%{&1 | stacks: &1.stacks - 1})
-    auras = Enum.reduce(fewer, auras, &Map.put(&2, &1.effect_unique_id, &1))
-    counts = for app <- applications(fewer), do: {:stacks, hd(app), hd(app).stacks}
+    case stacks do
+      n when is_integer(n) and n > 0 -> remove_stacks(auras, selected, n, reason)
+      _ -> drop(auras, selected, reason)
+    end
+  end
 
-    {auras, removed ++ counts}
+  defp remove_stacks(auras, selected, count, reason) do
+    Enum.reduce(applications(selected), {auras, []}, fn [first | _] = app, {auras, events} ->
+      remaining = Enum.max_by(app, & &1.stacks).stacks - count
+
+      if remaining > 0 do
+        auras = Enum.reduce(app, auras, &Map.put(&2, &1.effect_unique_id, %{&1 | stacks: remaining}))
+        {auras, events ++ [{:stacks, %{first | stacks: remaining}, remaining}]}
+      else
+        {auras, removed} = drop(auras, app, reason)
+        {auras, events ++ removed}
+      end
+    end)
   end
 
   @doc """
   The stack count of each Spell4 in the container, applications summed:
   `%{spell4_id => stacks}` (SpellStack prerequisites, `Spell.Prerequisite`
-  type 59, read Power Charge's stacks off the holder).
+  type 59, read Power Charge's stacks off the holder). Several effect rows
+  of a single application contribute one count.
   """
   @spec stack_counts(t()) :: %{non_neg_integer() => non_neg_integer()}
   def stack_counts(auras) do
     auras
-    |> Map.values()
-    |> Enum.group_by(& &1.spell4_id)
-    |> Map.new(fn {spell4_id, applications} ->
-      {spell4_id, applications |> Enum.map(&Map.get(&1, :stacks, 1)) |> Enum.sum()}
+    |> caster_stacks()
+    |> Enum.reduce(%{}, fn {{spell4_id, _caster}, count}, counts ->
+      Map.update(counts, spell4_id, count, &(&1 + count))
     end)
   end
 

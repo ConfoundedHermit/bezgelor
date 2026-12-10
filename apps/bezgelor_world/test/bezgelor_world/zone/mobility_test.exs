@@ -52,6 +52,15 @@ defmodule BezgelorWorld.Zone.MobilityTest do
       assert {_, []} = Mobility.request(down, ctx, {:knockdown_break, 9})
     end
 
+    test "knockdown can be broken before expiry but not while an expired aura awaits cleanup" do
+      down = info([aura(1, %{cc_state: 8, applied_at: 0, expires_at: 1_000})])
+
+      assert {_, [{:cast, 28_772}]} =
+               Mobility.request(down, Map.put(@fight, :now, 999), {:knockdown_break, 1})
+
+      assert {_, []} = Mobility.request(down, Map.put(@fight, :now, 1_000), {:knockdown_break, 1})
+    end
+
     test "each dive costs a dash and its break removes Knockdown, not Disarm" do
       for spell <- 28_770..28_773 do
         assert [%{vital: 16, amount: 100}] = Vital.costs(spell)

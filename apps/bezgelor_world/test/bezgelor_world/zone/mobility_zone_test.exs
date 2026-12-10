@@ -11,9 +11,11 @@ defmodule BezgelorWorld.Zone.MobilityZoneTest do
   import Bitwise
 
   alias BezgelorCore.{AI, Entity, EntityId}
-  alias BezgelorProtocol.{ClientOracle, MapEntry, PacketWriter}
+  alias BezgelorProtocol.{ClientOracle, MapEntry, PacketReader, PacketWriter}
+  alias BezgelorProtocol.Handler.{DashHandler, KnockdownBreakHandler}
   alias BezgelorProtocol.Packets.World.{ServerEntityCreate, ServerEntityPropertiesUpdate}
   alias BezgelorWorld.{CreatureManager, CreatureViewers}
+  alias BezgelorWorld.Spell.{Auras, Vital}
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
   @guid EntityId.player(91)
@@ -131,6 +133,17 @@ defmodule BezgelorWorld.Zone.MobilityZoneTest do
 
   defp vital(zone, vital), do: state(zone, :vitals)[vital]
 
+  # Compare each spend with the prior published value, including any refill
+  # packets that interleaved with the inputs while the oracle was parsing.
+  defp collect_dash_spend(previous) do
+    sent = collect_until(&stat_is?(&1, @stat_dash, fn value -> value < previous end))
+    amounts = for packet <- sent, {@guid, @stat_dash, value} <- [stat(packet)], do: value
+    [current, before_spend | _] = Enum.reverse([previous | amounts])
+    assert_in_delta before_spend - current, 100.0, 0.001
+    assert Keyword.has_key?(sent, :server_spell_start)
+    current
+  end
+
   test "the player enters with full Endurance (500) and Dash (200)", %{zone: zone} do
     # Its own ServerEntityCreate carries them (MapEntry.entity_spawn).
     spawn = MapEntry.entity_spawn(@character, %{position: @pos, rotation: {0.0, 0.0, 0.0}}, [])
@@ -153,19 +166,18 @@ defmodule BezgelorWorld.Zone.MobilityZoneTest do
     collect_until(&stat_is?(&1, @stat_dash, fn v -> v == 200.0 end))
 
     Instance.mobility(zone, @guid, {:dash, 1})
-    sent = collect_until(&stat_is?(&1, @stat_dash, fn v -> v == 100.0 end))
-    assert :server_spell_start in Enum.map(sent, &elem(&1, 0))
+    assert collect_dash_spend(200.0) == 100.0
 
     Instance.mobility(zone, @guid, {:dash, 3})
-    collect_until(&stat_is?(&1, @stat_dash, fn v -> v == 0.0 end))
+    remaining = collect_dash_spend(100.0)
 
     # No charge left: the cast is refused (CastResult CasterVitalCostResource7).
     Instance.mobility(zone, @guid, {:dash, 2})
     collect_until(&match?({:server_spell_cast_result, _}, &1))
 
     # 4.5% of 200 per second: the meter climbs again.
-    collect_until(&stat_is?(&1, @stat_dash, fn v -> v > 0.0 end), 4_000)
-    assert vital(zone, 16) > 0.0
+    collect_until(&stat_is?(&1, @stat_dash, fn value -> value > remaining end), 4_000)
+    assert vital(zone, 16) > remaining
   end
 
   test "a ClientDash grants no movement allowance by itself (only the zone's start does)" do
@@ -179,17 +191,105 @@ defmodule BezgelorWorld.Zone.MobilityZoneTest do
     collect_until(&stat_is?(&1, @stat_dash, fn v -> v == 200.0 end))
 
     Instance.mobility(zone, @guid, {:dash, 1})
-    collect_until(&stat_is?(&1, @stat_dash, fn v -> v == 100.0 end))
+    assert collect_dash_spend(200.0) == 100.0
     assert_receive :dash_granted, 1_000
 
     Instance.mobility(zone, @guid, {:dash, 3})
-    collect_until(&stat_is?(&1, @stat_dash, fn v -> v == 0.0 end))
+    collect_dash_spend(100.0)
     assert_receive :dash_granted, 1_000
 
     # Out of Dash: the cast is refused, and the refused dash grants no movement.
     Instance.mobility(zone, @guid, {:dash, 2})
     collect_until(&match?({:server_spell_cast_result, _}, &1))
     refute_receive :dash_granted, 300
+  end
+
+  test "a normal dash respects its Stun block without spending Dash", %{zone: zone} do
+    enter(zone, connection())
+    set_mobility_cc(zone, [{0, 30_436}])
+
+    press_direction(zone, DashHandler)
+
+    assert_mobility_refused(25_295, 73)
+    assert vital(zone, Vital.dash()) == 200.0
+  end
+
+  test "Root blocks the knockdown dive without spending Dash or ending Knockdown", %{zone: zone} do
+    enter(zone, connection())
+    set_mobility_cc(zone, [{2, 1}, {8, 58_591}])
+
+    press_direction(zone, KnockdownBreakHandler)
+
+    assert_mobility_refused(28_772, 77)
+    assert vital(zone, Vital.dash()) == 200.0
+    assert has_aura?(zone, 58_591)
+  end
+
+  test "the knockdown dive still spends Dash and ends Knockdown when it can cast", %{zone: zone} do
+    enter(zone, connection())
+    set_mobility_cc(zone, [{8, 58_591}])
+
+    press_direction(zone, KnockdownBreakHandler)
+
+    sent = collect_until(&stat_is?(&1, @stat_dash, fn v -> v == 100.0 end))
+
+    unless Keyword.has_key?(sent, :server_entity_cc_state_remove),
+      do: collect_until(&match?({:server_entity_cc_state_remove, _}, &1))
+
+    assert_receive :dash_granted, 1_000
+    refute has_aura?(zone, 58_591)
+  end
+
+  test "a knockdown dive without enough Dash does not end Knockdown", %{zone: zone} do
+    enter(zone, connection())
+    set_mobility_cc(zone, [{8, 58_591}], 50.0)
+
+    press_direction(zone, KnockdownBreakHandler)
+
+    assert_mobility_refused(28_772, Vital.cast_result(Vital.dash(), @character.class))
+    assert has_aura?(zone, 58_591)
+  end
+
+  defp set_mobility_cc({world_id, instance_id}, states, dash \\ 200.0) do
+    :sys.replace_state(Instance.via_tuple(world_id, instance_id), fn state ->
+      # Make each aura active, with the knockdown lockout already elapsed.
+      applied_at = System.monotonic_time(:millisecond) - 1_000
+
+      update_in(state.player_info[@guid], fn info ->
+        auras =
+          Enum.reduce(states, Map.get(info, :auras, %{}), fn {cc, spell}, auras ->
+            aura = %{
+              effect_unique_id: 1_000_000 + cc,
+              spell4_id: spell,
+              caster_guid: @guid,
+              duration: 10_000,
+              cc_state: cc
+            }
+
+            {auras, _} = Auras.add(auras, aura, applied_at)
+            auras
+          end)
+
+        info
+        |> Map.put(:auras, auras)
+        |> put_in([:vitals, Vital.dash()], dash)
+      end)
+    end)
+  end
+
+  defp press_direction({world_id, instance_id}, handler) do
+    payload = PacketWriter.new() |> PacketWriter.write_bits(1, 3) |> PacketWriter.to_binary()
+    state = %{session_data: %{world_id: world_id, instance_id: instance_id, entity_guid: @guid}}
+    assert {:ok, ^state} = handler.handle(payload, state)
+  end
+
+  defp assert_mobility_refused(spell, result) do
+    sent = collect_until(fn {op, _} -> op in [:server_spell_start, :server_spell_cast_result] end)
+    assert {:server_spell_cast_result, payload} = List.last(sent)
+    assert {:ok, 0, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+    assert {:ok, ^spell, reader} = PacketReader.read_bits(reader, 18)
+    assert {:ok, ^result, _} = PacketReader.read_bits(reader, 9)
+    refute_receive :dash_granted
   end
 
   test "out of combat: Sprint mode sprints for free; the sprint key in Run mode too", %{zone: zone} do

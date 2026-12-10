@@ -28,10 +28,27 @@ defmodule BezgelorWorld.Combat.ClassKitsTest do
   # Spell Power, Focus.
   @resources [{6, 1_000}, {8, 100}, {9, 100}, {15, 1_000}]
 
-  # Breaching Strikes readiness, Atomize readiness, and Combat Stealth.
-  @cast_auras %{32_353 => 54_378, 41_496 => 54_913, 38_803 => 39_407}
+  # Readiness for Atomic Spear, Breaching Strikes, Quick Burst, Atomize and Feedback, plus Combat Stealth.
+  @cast_auras %{
+    32_129 => 50_150,
+    32_353 => 54_378,
+    38_803 => 39_407,
+    41_477 => 58_451,
+    41_496 => 54_913,
+    41_864 => 70_459
+  }
 
   setup do
+    previous = Application.fetch_env(:bezgelor_world, :innate_passives)
+    Application.put_env(:bezgelor_world, :innate_passives, false)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:bezgelor_world, :innate_passives, value)
+        :error -> Application.delete_env(:bezgelor_world, :innate_passives)
+      end
+    end)
+
     packet_log()
     {zone, world_id} = start_zone()
     {:ok, zone: zone, world_id: world_id}
@@ -116,6 +133,10 @@ defmodule BezgelorWorld.Combat.ClassKitsTest do
   defp sweep(ctx, class, id) do
     yaw = 0.0
     player = enter_player(ctx.zone, id, class: class, level: 15, position: @pos, yaw: yaw, health: 1_000_000)
+
+    # Supply readiness explicitly while still exercising each cast requirement.
+    Application.put_env(:bezgelor_world, :innate_passives, true)
+
     creature = spawn_creature(ctx.world_id, ahead(@pos, yaw, 4.0), health: 50_000_000, level: 10)
     view(creature, zone_state(ctx.zone).player_info[player].connection)
     Instance.set_target(ctx.zone, player, creature)

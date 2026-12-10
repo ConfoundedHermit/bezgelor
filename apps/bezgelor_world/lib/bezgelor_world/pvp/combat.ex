@@ -10,8 +10,8 @@ defmodule BezgelorWorld.Pvp.Combat do
   opposite teams of a running match can. A player's pets and minions count as
   their owner's.
 
-  PvP Power and PvP Defense (UnitProperty2 48 and 49) change damage and healing
-  between players of a match (`Pvp.Rules.power_factor/3`, designed).
+  PvP Power and PvP Defense ratings and percentage offsets change damage and
+  healing between players of a match (`Pvp.Rules.power_factor/4`, designed).
   """
 
   alias BezgelorWorld.Pvp.Rules
@@ -19,6 +19,8 @@ defmodule BezgelorWorld.Pvp.Combat do
   # UnitProperty2 PvPOffensiveRating, PvPDefensiveRating.
   @offense 48
   @defense 49
+  @offense_offset 166
+  @defense_offset 167
 
   @doc "May `caster` hurt `victim`? Both in a running match, on opposite teams."
   @spec hostile?(map(), map()) :: boolean()
@@ -41,7 +43,14 @@ defmodule BezgelorWorld.Pvp.Combat do
   @spec damage_factor(map(), map()) :: float()
   def damage_factor(attacker, victim) do
     if hostile?(victim, attacker) do
-      Rules.power_factor(property(attacker, @offense), property(victim, @defense), level(attacker))
+      offsets = {property(attacker, @offense_offset), property(victim, @defense_offset)}
+
+      Rules.power_factor(
+        property(attacker, @offense),
+        property(victim, @defense),
+        level(attacker),
+        offsets
+      )
     else
       1.0
     end
@@ -50,9 +59,14 @@ defmodule BezgelorWorld.Pvp.Combat do
   @doc "The factor for a heal from `caster` on `target` (PvP Power adds to healing in a match)."
   @spec heal_factor(map(), map()) :: float()
   def heal_factor(caster, target) do
-    if Map.get(caster, :pvp_team) != nil and Map.get(caster, :pvp_team) == Map.get(target, :pvp_team),
-      do: Rules.heal_factor(property(caster, @offense), level(caster)),
-      else: 1.0
+    team = Map.get(caster, :pvp_team)
+
+    if team != nil and team == Map.get(target, :pvp_team) do
+      offset = property(caster, @offense_offset)
+      Rules.heal_factor(property(caster, @offense), level(caster), offset)
+    else
+      1.0
+    end
   end
 
   defp property(unit, id), do: unit |> Map.get(:properties, %{}) |> Map.get(id, 0)
