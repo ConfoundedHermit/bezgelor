@@ -28,6 +28,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   alias BezgelorCore.Entity
   alias BezgelorData.{Abilities, Amps, Store}
+  alias BezgelorData.Paths, as: PathData
   alias BezgelorProtocol.{AbilityPackets, Connection}
 
   alias BezgelorProtocol.Packets.World.{
@@ -46,7 +47,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   alias BezgelorWorld.Ability.{Loadout, Persistence, Result, Wallet}
   alias BezgelorWorld.ItemUse
-  alias BezgelorWorld.Zone.PlayerResources
+  alias BezgelorWorld.Zone.{PlayerPaths, PlayerResources}
 
   require Logger
 
@@ -216,15 +217,41 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     %{
       level: entity.level || 1,
       class: Map.get(info.character, :class),
-      known: info.spells.abilities,
+      known: AbilityPackets.present(info.spells.abilities),
       alive?: info.ghost == nil and (entity.health || 0) > 0,
       in_combat?: MapSet.member?(state.players_in_combat, guid),
       now: DateTime.utc_now()
     }
   end
 
+  defp active_path_bases(%{path: %{active: path}} = info), do: path_bases(info, path)
+  defp active_path_bases(_info), do: []
+
+  defp inactive_path_base?(%{path: %{active: active, entries: entries}} = info, base) do
+    Enum.any?(entries, fn
+      {path, %{unlocked: true}} when path != active -> base in path_bases(info, path)
+      _ -> false
+    end)
+  end
+
+  defp inactive_path_base?(_info, _base), do: false
+
+  defp path_bases(info, path) do
+    path
+    |> PathData.ability_spells(PlayerPaths.level(info, path))
+    |> Enum.map(&AbilityPackets.spell4_base/1)
+    |> Enum.reject(&is_nil/1)
+  end
+
   # ClientRequestActionSetChanges
   defp handle(state, guid, info, spec, ctx, {:changes, %ClientRequestActionSetChanges{} = packet}) do
+    ctx =
+      Map.merge(ctx, %{
+        gadget_base: fn -> AbilityPackets.equipped_gadget_base(info.character) end,
+        path_bases: active_path_bases(info),
+        inactive_path_base?: fn base -> inactive_path_base?(info, base) end
+      })
+
     request = %{
       spec: packet.action_set_index,
       actions: packet.actions,
@@ -335,7 +362,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     with true <- type != :invalid or {:error, :invalid_respec_type},
          {:ok, new, changes} <- Loadout.respec_amps(spec, ctx, packet.spec_index, type),
          {:ok, new, wallet_packets} <- save_spec(state, guid, info, new, changes.price) do
-      state = put_spec(state, guid, info, new)
+      state = put_spec(state, guid, info, new, packet.spec_index)
       send_money(info, wallet_packets)
 
       send_all(info, [
@@ -375,7 +402,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   defp handle(state, guid, info, spec, ctx, {:commit_amps, %ClientCommitAmpSpec{amps: amps}}) do
     with {:ok, new, changes} <- Loadout.commit_amps(spec, ctx, amps),
          {:ok, new, wallet_packets} <- save_spec(state, guid, info, new, changes.price) do
-      state = put_spec(state, guid, info, new)
+      state = put_spec(state, guid, info, new, new.active)
       send_money(info, wallet_packets)
       send_all(info, [AbilityPackets.amp_list_packet(new, new.active)])
       # An ability the AMPs just granted may be one with charges.
@@ -410,10 +437,18 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   end
 
   # ClientNonSpellActionSetChanges
-  defp handle(state, guid, info, spec, _ctx, {:shortcut, %ClientNonSpellActionSetChanges{} = packet}) do
+  defp handle(
+         state,
+         guid,
+         info,
+         spec,
+         ctx,
+         {:shortcut, %ClientNonSpellActionSetChanges{} = packet}
+       ) do
     result =
       Loadout.set_shortcut(
         spec,
+        ctx,
         packet.spec_index,
         packet.action_bar_index,
         packet.shortcut_type,
@@ -627,11 +662,14 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   def admin(state, guid, action) do
     with %{spec: spec} = info <- state.player_info[guid],
          %Entity{} = entity <- state.entities[guid],
-         {:ok, new, []} <- save_spec(state, guid, info, admin_change(spec, action)) do
+         :ok <- admin_storage_available(info),
+         character = character_at(state, guid, info),
+         {:ok, saved} <- persist_admin_change(character, action) do
       level = entity.level || 1
+      new = live_admin_build(character, spec, saved, action)
       state = put_spec(state, guid, info, new)
       info = state.player_info[guid]
-      send_all(info, refresh_packets(info.character, new, level))
+      send_all(info, refresh_packets(character, info.spells.abilities, new, level))
       send_charges(state, guid)
       Logger.info("[Ability] admin change #{inspect(action)} on #{name(info)}", character_id: info.character.id)
       telemetry(:admin, %{}, state)
@@ -642,38 +680,99 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     end
   end
 
-  @doc "The state after an administrator's change (offline characters use this directly)."
-  @spec admin_change(BezgelorDb.ActionSets.state(), term()) :: BezgelorDb.ActionSets.state()
-  def admin_change(spec, {:reset, what}), do: Loadout.reset(spec, what)
+  @doc "Apply an administrator's change to an offline character's saved build."
+  @spec admin_offline(map(), term()) :: :ok | {:error, atom()}
+  def admin_offline(character, action) do
+    with {:ok, _saved} <- persist_admin_change(character, action), do: :ok
+  end
 
-  def admin_change(spec, {:unlock_spec, index}) do
+  # As for player edits, a session that loaded fallback defaults is read-only.
+  defp admin_storage_available(%{spells: %{spec_available?: false}}),
+    do: {:error, :storage_unavailable}
+
+  defp admin_storage_available(_info), do: :ok
+
+  defp live_admin_build(character, _live, saved, {:reset, :sets}),
+    do: AbilityPackets.with_defaults(saved, character)
+
+  # A Path switch adds to the session's book without removing the old Path's spells.
+  # Apply the edit to those live bars rather than pruning them as if the player relogged.
+  defp live_admin_build(character, live, saved, action) do
+    build = drop_lost(character, live, admin_change(live, action))
+    %{saved | sets: build.sets}
+  end
+
+  defp persist_admin_change(character, {:reset, :sets}) do
+    with {:ok, saved} <- Persistence.fetch_saved(character),
+         :ok <- Persistence.reset_sets(character.id) do
+      {:ok, Loadout.reset(saved, :sets)}
+    end
+  end
+
+  defp persist_admin_change(character, action) do
+    with {:ok, saved} <- Persistence.fetch_saved(character),
+         proposed = admin_change(saved, action),
+         :ok <- check_admin_budget(saved, proposed, character.level) do
+      new = drop_lost(character, saved, proposed)
+      changed_sets = Map.reject(new.sets, fn {index, set} -> saved.sets[index] == set end)
+
+      with :ok <- Persistence.save_partial(character.id, %{new | sets: changed_sets}),
+           do: {:ok, new}
+    end
+  end
+
+  defp check_admin_budget(old, new, level) do
+    power_reduced? = new.bonus_power < old.bonus_power
+    tiers_reduced? = new.bonus_tier_points < old.bonus_tier_points
+
+    if Enum.any?(Map.keys(new.sets), fn index ->
+         (power_reduced? and Loadout.available_power(new, index, level) < 0) or
+           (tiers_reduced? and Loadout.available_tier_points(new, index, level) < 0)
+       end) do
+      {:error, :ability_budget_exceeded}
+    else
+      :ok
+    end
+  end
+
+  defp admin_change(spec, {:reset, what}), do: Loadout.reset(spec, what)
+
+  defp admin_change(spec, {:unlock_spec, index}) do
     case Loadout.unlock_spec(spec, index) do
       {:ok, new} -> new
       :unchanged -> spec
     end
   end
 
-  def admin_change(spec, {:lock_spec, index}) when index in 1..3,
-    do: %{spec | unlocked_specs: List.delete(spec.unlocked_specs, index), active: if(spec.active == index, do: 0, else: spec.active)}
+  defp admin_change(spec, {:lock_spec, index}) when index in 1..3,
+    do: %{
+      spec
+      | unlocked_specs: List.delete(spec.unlocked_specs, index),
+        active: if(spec.active == index, do: 0, else: spec.active)
+    }
 
-  def admin_change(spec, {:bonus, power, points}) when is_integer(power) and power >= 0 and is_integer(points) and points >= 0,
-    do: %{spec | bonus_power: power, bonus_tier_points: points}
+  defp admin_change(spec, {:bonus, power, points})
+       when is_integer(power) and power >= 0 and is_integer(points) and points >= 0,
+       do: %{spec | bonus_power: power, bonus_tier_points: points}
 
-  def admin_change(spec, {:bonus_power, n}) when is_integer(n) and n >= 0, do: %{spec | bonus_power: n}
-  def admin_change(spec, {:bonus_tier_points, n}) when is_integer(n) and n >= 0, do: %{spec | bonus_tier_points: n}
+  defp admin_change(spec, {:bonus_power, n}) when is_integer(n) and n >= 0,
+    do: %{spec | bonus_power: n}
 
-  def admin_change(spec, {:unlock_amp, id}) do
+  defp admin_change(spec, {:bonus_tier_points, n}) when is_integer(n) and n >= 0,
+    do: %{spec | bonus_tier_points: n}
+
+  defp admin_change(spec, {:unlock_amp, id}) do
     case Loadout.unlock_amp(spec, id) do
       {:ok, new} -> new
       :unchanged -> spec
     end
   end
 
-  def admin_change(spec, _other), do: spec
+  defp admin_change(spec, _other), do: spec
 
   # Everything the client shows of a state, re-sent (an administrator's change).
-  defp refresh_packets(character, spec, level) do
-    known = AbilityPackets.abilities(character, Loadout.amps(spec))
+  defp refresh_packets(character, slots, spec, level) do
+    known = AbilityPackets.present(slots)
 
     for(index <- 0..(Abilities.max_specs() - 1), do: AbilityPackets.action_set_packet(spec, index, level)) ++
       for(index <- 0..(Abilities.max_specs() - 1), do: AbilityPackets.amp_list_packet(spec, index)) ++
@@ -723,8 +822,9 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # what stays on that set's bar: an ability leaves a set when that set's AMPs stop granting it
   # (drop_lost/3), as the login does (with_defaults), before the state is saved; a switch of the
   # active set changes no set's AMPs, so every set keeps its abilities and their tiers.
-  defp put_spec(state, guid, info, new) do
-    old_amps = Loadout.amps(info.spec)
+  defp put_spec(state, guid, info, new, amp_edit_index \\ nil) do
+    old = info.spec
+    old_amps = Loadout.amps(old)
     new_amps = Loadout.amps(new)
     amps_changed? = old_amps != new_amps
     character = character_at(state, guid, info)
@@ -746,7 +846,24 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
     info = if amps_changed?, do: sync_amp_abilities(guid, info, character, gone), else: info
 
+    if is_integer(amp_edit_index) do
+      refresh_amp_edit(info, old, amp_edit_index, character.level, gone == [])
+    end
+
     put_in(state.player_info[guid], info)
+  end
+
+  defp refresh_amp_edit(%{spec: new} = info, old, index, level, refresh_bar?) do
+    # A global book removal already resends all bars. An inactive edit can prune a bar without one.
+    if refresh_bar? and Loadout.set(old, index).slots != Loadout.set(new, index).slots do
+      send_all(info, [AbilityPackets.action_set_packet(new, index, level)])
+    end
+
+    # This packet has no set index. An inactive set's balance is sent when it becomes active.
+    if index == new.active do
+      points = AbilityPackets.ability_points_packet(new, level)
+      if points != AbilityPackets.ability_points_packet(old, level), do: send_all(info, [points])
+    end
   end
 
   defp character_at(state, guid, info) do
@@ -792,11 +909,8 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     %{new | sets: sets}
   end
 
-  # The zone's list of abilities (`info.spells.abilities`, removed slots as nil) follows the
-  # active AMPs: the gated abilities that left are emptied out of it and out of the client's
-  # Ability slots (ServerAbilityRemove), the ones that joined are added at the next slots
-  # (ServerItemAdd, ServerSpellUpdate), and the ability book and action sets are re-sent. The
-  # connection's copy of the list follows (`{:abilities_removed, ...}`, `{:abilities_added, ...}`).
+  # Removed abilities keep their slot reserved for a later regrant of the same spell.
+  # The connection applies the slot list and its ordered packets only on this map entry.
   defp sync_amp_abilities(guid, info, character, gone) do
     known = info.spells.abilities
     spec = info.spec
@@ -804,35 +918,27 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
     positions = for {base, index} <- Enum.with_index(known), base in gone, do: {index, base}
     kept = AbilityPackets.drop_abilities(known, gone)
-    added = AbilityPackets.abilities(character, info.spells.amp_ids) -- kept
-
-    for {opcode, data} <-
-          AbilityPackets.removal_packets(character, positions) ++
-            AbilityPackets.added_packets(character, length(kept), added),
-        do: Connection.send_packet(info.connection, opcode, data)
+    wanted = AbilityPackets.abilities(character, info.spells.amp_ids)
+    {slots, added, packets} = AbilityPackets.grant_abilities(character, kept, wanted)
 
     if gone != [] or added != [] do
-      book = AbilityPackets.book_packet(character, AbilityPackets.present(kept ++ added), spec)
-      send_all(info, [book])
-    end
+      book = AbilityPackets.book_packet(character, AbilityPackets.present(slots), spec)
 
-    if gone != [] do
-      send_all(
-        info,
-        for(
-          index <- 0..(Abilities.max_specs() - 1),
-          do: AbilityPackets.action_set_packet(spec, index, level)
-        )
-      )
+      bars =
+        if gone == [] do
+          []
+        else
+          for index <- 0..(Abilities.max_specs() - 1),
+              do: AbilityPackets.action_set_packet(spec, index, level)
+        end
 
-      if is_pid(info.connection), do: send(info.connection, {:abilities_removed, gone})
-      send(self(), {:spec_auras, guid, gated_spell4s(character, gone), []})
-    end
+      packets =
+        AbilityPackets.removal_packets(character, positions) ++ packets ++ Enum.map([book | bars], &AbilityPackets.encode/1)
 
-    if is_pid(info.connection) and added != [],
-      do: send(info.connection, {:abilities_added, added})
+      Connection.update_ability_slots(info.connection, info[:map_entry_ref], slots, packets)
 
-    if gone != [] or added != [] do
+      if gone != [], do: send(self(), {:spec_auras, guid, gated_spell4s(character, gone), []})
+
       Logger.info(
         "[Ability] #{name(info)} AMPs changed: #{length(added)} ability(ies) added #{inspect(added)}, " <>
           "#{length(gone)} removed #{inspect(gone)}",
@@ -840,7 +946,7 @@ defmodule BezgelorWorld.Zone.SpecHooks do
       )
     end
 
-    put_in(info.spells.abilities, kept ++ added)
+    put_in(info.spells.abilities, slots)
   end
 
   # The Spell4 ids of the gated SpellLevel rows of these abilities (their own lasting spells, if any, go).
@@ -872,17 +978,18 @@ defmodule BezgelorWorld.Zone.SpecHooks do
     state
   end
 
-  defp send_money(info, structs), do: send_all(info, structs)
+  defp send_money(info, structs), do: send_packets(info.connection, Enum.map(structs, &AbilityPackets.encode/1))
 
   defp spell_update(base, tier, spec),
     do: %ServerSpellUpdate{spell4_base_id: base, tier_index: tier, spec_index: spec, activated: true}
 
-  defp send_all(info, packets) do
-    Enum.each(packets, fn packet ->
-      {opcode, data} = AbilityPackets.encode(packet)
-      Connection.send_packet(info.connection, opcode, data)
-    end)
-  end
+  defp send_all(%{map_entry_ref: ref, connection: connection}, packets) when is_reference(ref),
+    do: Connection.update_ability_slots(connection, ref, nil, Enum.map(packets, &AbilityPackets.encode/1))
+
+  defp send_all(info, packets), do: send_packets(info.connection, Enum.map(packets, &AbilityPackets.encode/1))
+
+  defp send_packets(connection, packets),
+    do: Enum.each(packets, fn {opcode, data} -> Connection.send_packet(connection, opcode, data) end)
 
   # The charges of the abilities that have them at the tier now held (PlayerResources.charge_packets/1):
   # after a tier change or a switch of action set the client shows none until it is told.

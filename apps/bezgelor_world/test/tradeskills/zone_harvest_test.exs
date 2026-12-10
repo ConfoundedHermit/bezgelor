@@ -10,7 +10,8 @@ defmodule BezgelorWorld.Tradeskills.ZoneHarvestTest do
   import BezgelorWorld.MailFixtures, only: [player: 2]
 
   alias BezgelorCore.{Entity, EntityId}
-  alias BezgelorProtocol.ClientOracle
+  alias BezgelorData.Store
+  alias BezgelorProtocol.{AbilityPackets, ClientOracle}
   alias BezgelorWorld.{CreatureManager, Inventory, SupplySatchel, Tradeskills}
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
@@ -47,7 +48,11 @@ defmodule BezgelorWorld.Tradeskills.ZoneHarvestTest do
     spawn_link(fn ->
       loop = fn loop ->
         receive do
-          {:"$gen_cast", {:send_packet, opcode, data}} -> send(test, {:sent, tag, opcode, data})
+          {:"$gen_cast", {:send_packet, opcode, data}} ->
+            send(test, {:sent, tag, opcode, data})
+
+          {:ability_slots_changed, ref, slots, packets} ->
+            send(test, {:ability_slots_changed, tag, ref, slots, packets})
         end
 
         loop.(loop)
@@ -57,7 +62,7 @@ defmodule BezgelorWorld.Tradeskills.ZoneHarvestTest do
     end)
   end
 
-  defp join(zone, p, tag) do
+  defp join(zone, p, tag, map_entry_ref \\ nil) do
     c = p.character
     conn = connection(tag)
 
@@ -78,7 +83,7 @@ defmodule BezgelorWorld.Tradeskills.ZoneHarvestTest do
       | race: 1, level: 10, total_xp: 0, faction_id: 167, active_path: 0, world_id: elem(zone, 0), world_zone_id: 0, title: 0
     }
 
-    :ok = Instance.enter(zone, entity, character, conn)
+    :ok = Instance.enter(zone, entity, character, conn, %{}, map_entry_ref)
     %{guid: entity.guid, cid: c.id, conn: conn, tag: tag, name: c.name, character: character}
   end
 
@@ -103,6 +108,64 @@ defmodule BezgelorWorld.Tradeskills.ZoneHarvestTest do
     item = cid |> BezgelorDb.Inventory.get_items(:bag) |> Enum.find(&(&1.item_id == item_id))
     assert item, "learning the tradeskill should have granted item #{item_id}"
     {:ok, _} = BezgelorDb.Inventory.move_item(item, :equipped, 0, 6)
+  end
+
+  test "refreshed harvest abilities reclaim their own cast slots", ctx do
+    ref = make_ref()
+    a = join(ctx.zone, player("Miner", level: 10), :miner, ref)
+    known = :sys.get_state(ctx.pid).player_info[a.guid].spells.abilities
+
+    # Use an isolated row to vary eligibility independently of profession rules.
+    assert %{id: spell_id, base_spell_id: base} =
+             Enum.find(Store.list(:spells), fn
+               %{base_spell_id: id} -> id in [13_852, 19_770, 21_373] and id not in known
+               _ -> false
+             end)
+
+    table = :bezgelor_data_spell_levels
+    id = 4_000_000_000 + System.unique_integer([:positive])
+
+    row = %{
+      id: id,
+      classId: a.character.class,
+      characterLevel: 10,
+      spell4Id: spell_id,
+      prerequisiteId: 0
+    }
+
+    on_exit(fn -> :ets.delete(table, id) end)
+
+    granted = known ++ [base]
+    :ets.insert(table, {id, row})
+    :ok = Instance.tradeskills_changed(ctx.zone, a.guid)
+
+    assert_receive {:ability_slots_changed, :miner, ^ref, ^granted,
+                    [{:server_item_add, item} | _]},
+                   2_000
+
+    vacant = known ++ [{:vacant, base}]
+
+    [{:server_ability_remove, removal} | _] =
+      AbilityPackets.removal_packets(a.character, [{length(known), base}])
+
+    :ets.delete(table, id)
+    :ok = Instance.tradeskills_changed(ctx.zone, a.guid)
+
+    assert_receive {:ability_slots_changed, :miner, ^ref, ^vacant,
+                    [{:server_ability_remove, ^removal} | packets]},
+                   2_000
+
+    assert Keyword.has_key?(packets, :server_ability_book)
+    assert Keyword.has_key?(packets, :server_action_set)
+
+    :ets.insert(table, {id, row})
+    :ok = Instance.tradeskills_changed(ctx.zone, a.guid)
+
+    assert_receive {:ability_slots_changed, :miner, ^ref, ^granted,
+                    [{:server_item_add, ^item} | _]},
+                   2_000
+
+    assert :sys.get_state(ctx.pid).player_info[a.guid].spells.abilities == granted
   end
 
   test "without Mining the iron node stays; with it, it is gathered into pinatas, the satchel and XP", ctx do

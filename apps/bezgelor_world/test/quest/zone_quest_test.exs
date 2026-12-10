@@ -73,7 +73,11 @@ defmodule BezgelorWorld.Quest.ZoneQuestTest do
     spawn_link(fn ->
       loop = fn loop ->
         receive do
-          {:"$gen_cast", {:send_packet, opcode, data}} -> send(test, {:sent, opcode, data})
+          {:"$gen_cast", {:send_packet, opcode, data}} ->
+            send(test, {:sent, opcode, data})
+
+          {:ability_slots_changed, _ref, _slots, packets} ->
+            Enum.each(packets, fn {opcode, data} -> send(test, {:sent, opcode, data}) end)
         end
 
         loop.(loop)
