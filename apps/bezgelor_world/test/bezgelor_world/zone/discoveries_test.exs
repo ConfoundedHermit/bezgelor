@@ -332,6 +332,36 @@ defmodule BezgelorWorld.Zone.DiscoveriesTest do
     assert Discoveries.spent_ms() == 3_600_000
   end
 
+  test "the zone's record of uncovered indicators keeps only what is still spent" do
+    by_player = %{1 => %{7 => 2_000, 8 => 500}, 2 => %{9 => 900}}
+    # A player whose hours are all up has no place in it.
+    assert Discoveries.prune(by_player, 1_000) == %{1 => %{7 => 2_000}}
+    assert Discoveries.prune(nil, 1_000) == %{}
+  end
+
+  test "an uncovering drops from the zone's record what is no longer spent, for every player",
+       %{id: id, zone: {world_id, instance_id} = zone} do
+    instance = GenServer.whereis(Instance.via_tuple(world_id, instance_id))
+    # A player gone since, whose hour is up: their entry stayed for as long as the zone ran.
+    gone = player_guid(id + 1)
+    up = System.monotonic_time(:millisecond) - 1
+    :sys.replace_state(instance, &Map.put(&1, :uncovered_discoveries, %{gone => %{1 => up}}))
+
+    guid =
+      enter(zone, quiet_connection(),
+        id: id,
+        position: @beside,
+        character: [level: 5, active_path: @soldier],
+        health: 10_000
+      )
+
+    unit = uncover(zone, guid)
+    await_stash(zone)
+
+    assert %{^guid => %{^unit => _}} = record = :sys.get_state(instance).uncovered_discoveries
+    assert Map.keys(record) == [guid]
+  end
+
   test "the stash by the player's level, its loot profile and the designed values" do
     assert Discoveries.tier(11_254) == 1 and Discoveries.tier(11_257) == 4 and
              Discoveries.tier(1) == nil
