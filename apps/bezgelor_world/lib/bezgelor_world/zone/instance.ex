@@ -4713,8 +4713,10 @@ defmodule BezgelorWorld.Zone.Instance do
       packets = BezgelorProtocol.CreatureView.packets_for(creature)
 
       # (Not to a player it is kept from, `unseen_units/1`: an uncovered discovery that respawned
-      # came back into the view of the player who uncovered it.)
+      # came back into the view of the player who uncovered it. Not to another player than the one a
+      # unit is for, `CreatureView.shown_to?/2`.)
       for {player_guid, %{connection: connection} = info} <- state.player_info,
+          BezgelorProtocol.CreatureView.shown_to?(creature, player_guid),
           connection not in viewers,
           not unseen?(info, guid),
           %Entity{position: player_position} <- [state.entities[player_guid]],
@@ -7937,12 +7939,13 @@ defmodule BezgelorWorld.Zone.Instance do
       by_player = Map.put(Map.get(state, :uncovered_discoveries, %{}), guid, record)
       state = Map.put(state, :uncovered_discoveries, by_player)
 
+      # The stash is the uncovering player's alone (`only_for`): no other player is sent it.
       {state, stash} =
         ScriptHooks.spawn_unit(
           state,
           Discoveries.stash(Map.get(character, :level)),
           position,
-          %{yaw: yaw, entity_type: Discoveries.entity_type()},
+          %{yaw: yaw, entity_type: Discoveries.entity_type(), only_for: guid},
           &script_effect/2
         )
 

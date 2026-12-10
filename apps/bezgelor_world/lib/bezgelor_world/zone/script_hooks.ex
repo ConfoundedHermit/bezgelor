@@ -2173,6 +2173,8 @@ defmodule BezgelorWorld.Zone.ScriptHooks do
             Map.take(opts, [:entity_type, :display_info, :outfit_info, :birth, :active_prop_id])
           )
         )
+        # `only_for`: the player the unit is for, shown to no one else (`CreatureView.shown_to?/2`).
+        |> then(&if(opts[:only_for], do: Map.put(&1, :only_for, opts[:only_for]), else: &1))
         |> then(
           &if(
             l =
