@@ -126,16 +126,102 @@ defmodule BezgelorWorld.Zone.PlayerAurasTest do
     {set, id, unit}
   end
 
-  test "an absorb aura's removal says the shield is gone" do
-    {info, _, _} = PlayerAuras.apply(info(), @guid, aura(32823, 1, %{absorb: true}), 0)
-    {_info, _out, changes} = PlayerAuras.expire(info, @guid, 5_000)
-    assert changes.absorb_gone
+  test "weak absorb expiry or dispel leaves the stronger pool in either cast order" do
+    strong = aura(32_823, 1, %{absorb: 500})
+    weak = aura(32_823, 2, %{absorb: 200, caster_guid: @guid + 1, duration: 1_000})
+
+    for [first, second] <- [[strong, weak], [weak, strong]] do
+      {info, _, _} = PlayerAuras.apply(info(), @guid, first, 0)
+      {info, _, _} = PlayerAuras.apply(info, @guid, second, 100)
+      assert %{1 => _, 2 => _} = info.auras
+      assert %{effect_unique_id: 1} = PlayerResources.active_absorb(info, 100)
+      assert PlayerResources.absorb_left(info, 100) == 500
+
+      {expired, _, _} = PlayerAuras.expire(info, @guid, 1_100)
+      {dispelled, _, _} = PlayerAuras.remove(info, @guid, {:effect_unique_id, 2}, :dispelled)
+
+      for remaining <- [expired, dispelled] do
+        assert Map.keys(remaining.auras) == [1]
+        assert %{effect_unique_id: 1} = PlayerResources.active_absorb(remaining, 1_100)
+        assert PlayerResources.absorb_left(remaining, 1_100) == 500
+      end
+
+      {owner_dispelled, _, _} =
+        PlayerAuras.remove(info, @guid, {:effect_unique_id, 1}, :dispelled)
+
+      assert Map.keys(owner_dispelled.auras) == [2]
+
+      assert %{effect_unique_id: 2, amount: 200} =
+               PlayerResources.active_absorb(owner_dispelled, 100)
+    end
   end
 
-  test "a re-cast absorb replaces its aura without saying the shield is gone" do
-    {info, _, _} = PlayerAuras.apply(info(), @guid, aura(32823, 1, %{absorb: true}), 0)
-    {_info, _out, changes} = PlayerAuras.apply(info, @guid, aura(32823, 2, %{absorb: true}), 100)
-    refute Map.get(changes, :absorb_gone)
+  test "a recast rebinds its retained pool or replaces it if stronger" do
+    {info, _, _} = PlayerAuras.apply(info(), @guid, aura(32_823, 1, %{absorb: 500}), 0)
+    info = PlayerResources.consume_absorb(info, 80, 50)
+
+    weak = aura(32_823, 2, %{absorb: 100, duration: 7_000})
+    {weak_recast, _, _} = PlayerAuras.apply(info, @guid, weak, 100)
+    assert Map.keys(weak_recast.auras) == [2]
+    assert %{effect_unique_id: 2} = PlayerResources.active_absorb(weak_recast, 100)
+    assert PlayerResources.absorb_left(weak_recast, 4_999) == 420
+    assert PlayerResources.absorb_left(weak_recast, 5_000) == 0
+
+    {dispelled, _, _} = PlayerAuras.remove(weak_recast, @guid, {:effect_unique_id, 2}, :dispelled)
+    assert PlayerResources.absorb_left(dispelled, 100) == 0
+
+    strong = aura(32_823, 3, %{absorb: 600, duration: 6_000})
+    {strong_recast, _, _} = PlayerAuras.apply(weak_recast, @guid, strong, 200)
+    assert Map.keys(strong_recast.auras) == [3]
+    assert %{effect_unique_id: 3} = PlayerResources.active_absorb(strong_recast, 200)
+    assert PlayerResources.absorb_left(strong_recast, 6_199) == 600
+
+    {expired, _, _} = PlayerAuras.expire(strong_recast, @guid, 6_200)
+    assert PlayerResources.active_absorb(expired, 6_200) == nil
+    assert expired.auras == %{}
+  end
+
+  test "an expired owner yields to the survivor's unspent remainder before aura cleanup" do
+    weak = aura(32_823, 1, %{absorb: 500})
+    strong = aura(32_823, 2, %{absorb: 600, caster_guid: @guid + 1, duration: 1_000})
+
+    {info, _, _} = PlayerAuras.apply(info(), @guid, weak, 0)
+    info = PlayerResources.consume_absorb(info, 100, 50)
+    {info, _, _} = PlayerAuras.apply(info, @guid, strong, 100)
+    info = PlayerResources.consume_absorb(info, 250, 150)
+
+    assert %{effect_unique_id: 2, amount: 350} = PlayerResources.active_absorb(info, 1_099)
+    assert %{effect_unique_id: 1, amount: 400} = PlayerResources.active_absorb(info, 1_100)
+
+    # A hit can arrive before the zone processes the expired aura.
+    info = PlayerResources.consume_absorb(info, 100, 1_100)
+    {info, _, _} = PlayerAuras.expire(info, @guid, 1_100)
+    assert Map.keys(info.auras) == [1]
+    assert %{effect_unique_id: 1, amount: 300} = PlayerResources.active_absorb(info, 1_100)
+    assert PlayerResources.absorb_left(info, 5_000) == 0
+  end
+
+  test "successive strikes only see one absorb per surviving application" do
+    grants = [
+      aura(32_823, 1, %{absorb: 500}),
+      aura(32_823, 2, %{absorb: 400, cast_id: 1, effect_id: 2}),
+      aura(32_823, 3, %{absorb: 200, caster_guid: @guid + 1}),
+      aura(32_823, 4, %{absorb: 300, caster_guid: @guid + 1, cast_id: 3, effect_id: 2}),
+      aura(32_823, 5, %{absorb: 100, caster_guid: @guid + 2})
+    ]
+
+    info =
+      Enum.reduce(grants, info(), fn grant, info ->
+        {info, _, _} = PlayerAuras.apply(info, @guid, grant, 0)
+        info
+      end)
+
+    info = PlayerResources.consume_absorb(info, 250, 50)
+    assert PlayerResources.absorb_pools(info, 50) == [250, 300, 100]
+
+    info = PlayerResources.consume_absorb(info, 250, 100)
+    {info, _, _} = PlayerAuras.remove(info, @guid, {:effect_unique_id, 1}, :consumed)
+    assert PlayerResources.absorb_pools(info, 100) == [300, 100]
   end
 
   test "persistence: Spell Surge's buff goes below 25 Spell Power" do

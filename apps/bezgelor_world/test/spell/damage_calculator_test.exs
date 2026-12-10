@@ -1,7 +1,8 @@
 defmodule BezgelorWorld.Spell.DamageCalculatorTest do
   use ExUnit.Case, async: true
 
-  alias BezgelorWorld.Spell.DamageCalculator
+  alias BezgelorWorld.Spell.{Caster, DamageCalculator}
+  alias BezgelorWorld.Test.SpellPacketDecode
 
   # Kick's damage effect (Spell4Effects 140383): multiplier 1.0 (dataBits00 =
   # 1.0f), AssaultPower x 0.0656 + SupportPower x 0.0656 + PerLevel x 4.16.
@@ -121,6 +122,61 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
     {:hit, d} = DamageCalculator.calculate(@player, shielded, @kick_damage, random: fixed())
     assert d.shield_absorb_amount == 5
     assert d.adjusted_damage == 7
+  end
+
+  test "a delayed roll spends only the impact shield and absorb before reporting damage" do
+    caster = Map.merge(@player, %{guid: 1, type: :player})
+    target = Map.merge(@mob, %{guid: 2, type: :player, shield: 100, properties: %{175 => 1.0}})
+    effect = %{@kick_damage | parameterValue02: 100.0}
+
+    assert {:hit, %{adjusted_damage: 300, shield_absorb_amount: 0} = roll} =
+             DamageCalculator.calculate(caster, target, effect,
+               random: fixed(),
+               defer_shield: true
+             )
+
+    hit = %{
+      roll: roll,
+      caster: caster,
+      effect: effect,
+      spell4: %{id: effect.spellId},
+      source: %{spell4_id: effect.spellId, root_spell4_id: 0},
+      announce_cast_id: 17
+    }
+
+    # The launch shield is gone for the first hit. For the second, the live
+    # shield takes 25% and PvP scaling affects the remainder, not its debit.
+    for {live_shield, share, pvp_factor, absorb, shield_used, dealt} <- [
+          {0, 1.0, 1.0, 200, 0, 100},
+          {200, 0.25, 1.2, 80, 75, 190}
+        ] do
+      target =
+        Map.merge(target, %{shield: live_shield, properties: %{175 => share}, absorb: absorb})
+
+      actions = Caster.resolve_hit(target, Map.put(hit, :pvp_factor, pvp_factor))
+
+      assert [{:to_all, :server_spell_effect_result_announce, packet}] =
+               Enum.filter(
+                 actions,
+                 &match?({:to_all, :server_spell_effect_result_announce, _}, &1)
+               )
+
+      assert %{
+               results: [
+                 %{
+                   adjusted_damage: ^dealt,
+                   shield_absorb_amount: ^shield_used,
+                   absorbed_amount: ^absorb
+                 }
+               ]
+             } = SpellPacketDecode.effect_result_announce(packet)
+
+      assert {:consume_absorb, 2, absorb} in actions
+      assert {:damage, 2, dealt, hit.source} in actions
+
+      assert for({:consume_shield, 2, amount} <- actions, do: amount) ==
+               if(shield_used > 0, do: [shield_used], else: [])
+    end
   end
 
   test "effects without a damage multiplier deal only their stat damage" do

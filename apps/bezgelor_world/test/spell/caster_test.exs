@@ -255,7 +255,11 @@ defmodule BezgelorWorld.Spell.CasterTest do
                  Enum.find(actions, &match?({:remove_auras, _, _, _, _}, &1))
 
         assert Bitwise.band(mask, Bitwise.bsl(1, state)) != 0
-        assert Enum.any?(actions, &match?({:absorb, ^guid, amount, 10_000} when amount > 0, &1))
+
+        assert Enum.any?(actions, fn
+                 {:apply_aura, ^guid, %{absorb: amount, duration: 10_000}} -> amount > 0
+                 _ -> false
+               end)
       end
     end
 

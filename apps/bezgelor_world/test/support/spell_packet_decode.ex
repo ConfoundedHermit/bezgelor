@@ -1,9 +1,8 @@
 defmodule BezgelorWorld.Test.SpellPacketDecode do
   @moduledoc """
   Reads back the cast packets the server writes (ServerSpellStart, ServerSpellConfirmCast,
-  ServerSpellGo), for tests that check where a cast was placed. Layouts as the writers in
-  `BezgelorProtocol.Packets.World` (`ServerSpellStart`, `ServerSpellConfirmCast`, `ServerSpellGo`,
-  `SpellPositions`, `SpellTargetInfo`).
+  ServerSpellGo, ServerSpellEffectResultAnnounce), for tests that check casts and their results.
+  Layouts as the writers in `BezgelorProtocol.Packets.World`.
   """
 
   alias BezgelorProtocol.PacketReader
@@ -64,7 +63,7 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
   @doc """
   ServerSpellGo: `%{server_unique_id, primary_destination, target_ids, targets, initial_positions,
   telegraphs}` (`targets`: `%{unit_id, flags, effects}` in order; `effects`:
-  `%{spell4_effect_id, delay_time}`).
+  `%{spell4_effect_id, delay_time, damage}`).
   """
   def go(bin) do
     r = PacketReader.new(bin)
@@ -89,6 +88,24 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
       targets: targets,
       initial_positions: initial,
       telegraphs: telegraphs
+    }
+  end
+
+  @doc "ServerSpellEffectResultAnnounce with its cast, effect, target and damage results."
+  def effect_result_announce(bin) do
+    r = PacketReader.new(bin)
+    {:ok, cast_id, r} = PacketReader.read_uint32(r)
+    {:ok, effect_id, r} = PacketReader.read_bits(r, 19)
+    {:ok, target_id, r} = PacketReader.read_uint32(r)
+    {:ok, count, r} = PacketReader.read_bits(r, 8)
+    {results, _r} =
+      Enum.map_reduce(List.duplicate(nil, count), r, fn _, reader -> effect_result(reader) end)
+
+    %{
+      server_unique_id: cast_id,
+      spell4_effect_id: effect_id,
+      target_id: target_id,
+      results: results
     }
   end
 
@@ -183,44 +200,68 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
     effect = %{spell4_effect_id: effect_id, delay_time: delay}
 
     if kind == 1 do
-      {amounts, r} = amounts(r)
-      {:ok, killed, r} = PacketReader.read_bits(r, 1)
-      {:ok, _result, r} = PacketReader.read_bits(r, 4)
-      {:ok, _type, r} = PacketReader.read_bits(r, 3)
-      {:ok, extra, r} = PacketReader.read_bits(r, 8)
-      amounts = Map.put(amounts, :killed, killed == 1)
-
-      # A Multi-Hit's additional results: the seven amounts and a 3-bit result each.
-      {extras, r} =
-        Enum.reduce(List.duplicate(nil, extra), {[], r}, fn _, {acc, r} ->
-          {a, r} = amounts(r)
-          {:ok, _result, r} = PacketReader.read_bits(r, 3)
-          {acc ++ [a], r}
-        end)
-
-      {Map.merge(effect, %{damage: amounts, additional: extras}), r}
+      {damage, r} = effect_result(r)
+      amounts = Map.put(go_amounts(damage), :killed, damage.killed)
+      additional = Enum.map(damage.additional_results, &go_amounts/1)
+      {Map.merge(effect, %{damage: amounts, additional: additional}), r}
     else
       {:ok, _, r} = PacketReader.read_bits(r, 1)
-      {effect, r}
+      {Map.put(effect, :damage, nil), r}
     end
   end
 
-  # SpellEffectResult's amounts: raw, raw scaled, absorbed, shield, adjusted (landed), overkill, glance.
-  defp amounts(r) do
-    {[raw, _scaled, absorbed, shield, adjusted, overkill, _glance], r} =
-      Enum.reduce(1..7, {[], r}, fn _, {acc, r} ->
-        {:ok, v, r} = PacketReader.read_uint32(r)
-        {acc ++ [v], r}
+  defp effect_result(r) do
+    {amounts, r} = damage_amounts(r)
+    {:ok, killed, r} = PacketReader.read_bits(r, 1)
+    {:ok, _result, r} = PacketReader.read_bits(r, 4)
+    {:ok, _type, r} = PacketReader.read_bits(r, 3)
+    {:ok, count, r} = PacketReader.read_bits(r, 8)
+
+    {additional, r} =
+      Enum.map_reduce(List.duplicate(nil, count), r, fn _, reader ->
+        {amounts, reader} = damage_amounts(reader)
+        {:ok, _result, reader} = PacketReader.read_bits(reader, 3)
+        {amounts, reader}
       end)
 
-    {%{raw: raw, absorbed: absorbed, shield: shield, adjusted: adjusted, overkill: overkill}, r}
+    {Map.merge(amounts, %{killed: killed == 1, additional_results: additional}), r}
+  end
+
+  defp damage_amounts(r) do
+    fields = [
+      :raw_damage,
+      :raw_scaled_damage,
+      :absorbed_amount,
+      :shield_absorb_amount,
+      :adjusted_damage,
+      :overkill_amount,
+      :glance
+    ]
+
+    {values, r} =
+      Enum.map_reduce(fields, r, fn _, reader ->
+        {:ok, value, reader} = PacketReader.read_uint32(reader)
+        {value, reader}
+      end)
+
+    {Map.new(Enum.zip(fields, values)), r}
+  end
+
+  defp go_amounts(damage) do
+    %{
+      raw: damage.raw_damage,
+      absorbed: damage.absorbed_amount,
+      shield: damage.shield_absorb_amount,
+      adjusted: damage.adjusted_damage,
+      overkill: damage.overkill_amount
+    }
   end
 
   @doc """
   The hits a client was shown in `packets`, as `{caster, target, spell4, amount}` (amount: landed plus
   absorbed plus shield): each ServerSpellGo damage result, its caster and spell from the cast's
-  ServerSpellStart (a Multi-Hit's extra hit is in the effect's `additional`). A direct hit's result rides in
-  the Go, and the client logs it from there (a damage tick has its ServerCombatLog entry instead).
+  ServerSpellStart (a Multi-Hit's extra hit is in the effect's `additional`). Deferred hits can
+  supply their damage through ServerSpellEffectResultAnnounce instead.
 
   A player's own press has no ServerSpellStart (its caster is sent a ServerSpellConfirmCast instead): pass
   `{caster, spell4}` as `own` to name the cast that a ServerSpellConfirmCast in `packets` opened.
@@ -245,8 +286,8 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
         go = go(bin),
         %{caster_id: caster, spell4_id: spell4} <- [Map.get(casts, go.server_unique_id, %{caster_id: nil, spell4_id: nil})],
         t <- go.targets,
-        %{damage: d} <- t.effects,
-        do: {caster, t.unit_id, spell4, d.adjusted + d.absorbed + d.shield}
+        %{damage: %{adjusted: adjusted, absorbed: absorbed, shield: shield}} <- t.effects,
+        do: {caster, t.unit_id, spell4, adjusted + absorbed + shield}
   end
 
   defp initial_positions(r) do

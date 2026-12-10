@@ -3,7 +3,10 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
 
   alias BezgelorData.Store
   alias BezgelorProtocol.PacketReader
-  alias BezgelorWorld.Zone.{CreatureCombat, PlayerResources}
+  alias BezgelorWorld.CombatCase
+  alias BezgelorWorld.Spell.{AuraEffects, Unit}
+  alias BezgelorWorld.Test.SpellPacketDecode
+  alias BezgelorWorld.Zone.{CreatureCombat, Duels, PlayerAuras, PlayerResources, PvpHooks}
 
   defmodule Hit do
     use BezgelorWorld.Script, map: 1
@@ -17,6 +20,10 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
   @phantasmal_armor 32_823
   @pistol_shot 435
   @ignite 34_756
+  # Additional Nature Over Time, a primary-target damage tick without a direct hit.
+  @npc_dot 25_206
+  @mind_burst_base 19_019
+  @mind_burst 32_809
 
   test "enemy health damage admits Spectral Form and Fixation in battleground combat" do
     zone = start_zone(scripts: [{:map, :all, Hit, nil}])
@@ -137,6 +144,490 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
     end
   end
 
+  test "Ignite spends the absorb seen at tick start even if it expires during the tick" do
+    {zone, esper, enemy, ally, strong} = overlapping_absorbs()
+    %{effect_unique_id: owner} = absorb_aura(zone, esper, esper)
+    %{effect_unique_id: backup} = absorb_aura(zone, esper, ally)
+
+    :ok = Instance.update_entity_position(zone, esper, {0.0, 0.0, -3.0})
+    cast(zone, enemy, @ignite, esper)
+
+    ignite_tick? = fn aura -> match?(%{caster_guid: ^enemy, next_tick_at: _}, aura) end
+
+    assert eventually(
+             fn ->
+               Enum.any?(Map.values(zone_state(zone).player_info[esper].auras), ignite_tick?)
+             end,
+             2_000
+           )
+
+    probe = make_ref()
+
+    # The creature span starts after the zone captures the tick time. Hold this
+    # one tick there until the owning pool has expired in monotonic time.
+    :ok =
+      :telemetry.attach(
+        probe,
+        [:bezgelor, :zone, :creature_tick, :start],
+        fn _, _, _, key ->
+          if expiry = Process.delete(key) do
+            Process.sleep(max(expiry - System.monotonic_time(:millisecond) + 1, 0))
+          end
+        end,
+        probe
+      )
+
+    on_exit(fn -> :telemetry.detach(probe) end)
+
+    state =
+      :sys.replace_state(via(zone), fn state ->
+        %{effect_unique_id: ignite} =
+          Enum.find(Map.values(state.player_info[esper].auras), ignite_tick?)
+
+        now = System.monotonic_time(:millisecond)
+        expiry = now + 250
+
+        state =
+          state
+          |> put_in([:player_info, esper, :auras, ignite, :next_tick_at], now)
+          |> put_in([:player_info, esper, :auras, owner, :expires_at], expiry)
+          |> put_in([:player_info, esper, :absorbs, owner, :expires_at], expiry)
+          |> put_in([:player_info, esper, :absorbs, backup, :amount], 1)
+
+        Process.put(probe, expiry)
+        {:noreply, state} = Instance.handle_info({:creature_tick, 1}, state)
+        state
+      end)
+
+    assert %{^owner => %{amount: remaining}, ^backup => %{amount: 1}} =
+             state.player_info[esper].absorbs
+
+    assert remaining < strong
+  end
+
+  test "a same-faction duel Ignite tick spends the absorb it reports" do
+    zone = start_zone()
+    esper = periodic_defender(zone, 167)
+    enemy = enter(zone, connection(), id: 2, character: [class: 7, level: 4, faction_id: 167])
+
+    Instance.set_target(zone, enemy, esper)
+    Instance.duel(zone, enemy, :initiate)
+    await_packet(:server_duel_challenge)
+    Instance.duel(zone, esper, :accept)
+    await_packet(:server_duel_countdown)
+
+    duel = Duels.duel_of(zone_state(zone).duels, enemy)
+    send(GenServer.whereis(via(zone)), {:duel_timer, duel.id, :countdown})
+    await_packet(:server_duel_start)
+
+    establish_pool(zone, esper, :absorb)
+    initial_absorb = pool_left(zone, esper, :absorb)
+    assert {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+    cast(zone, enemy, @ignite, esper)
+
+    assert_periodic_absorb_debit(zone, esper, initial_absorb, health)
+  end
+
+  test "an NPC damage-over-time tick spends the absorb it reports outside PvP" do
+    zone = start_zone()
+    esper = periodic_defender(zone, 167)
+    {:ok, enemy} = Instance.spawn_creature(zone, 1, {0.0, 0.0, 0.0})
+
+    :ok =
+      Instance.update_creature(zone, enemy, fn creature ->
+        creature
+        |> Map.put(:spawn_def, %{faction1: 170, faction2: 170, entity_type: 0})
+        |> Map.put(:script_flags, %{passive: true})
+      end)
+
+    establish_pool(zone, esper, :absorb)
+    initial_absorb = pool_left(zone, esper, :absorb)
+    assert {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+
+    {:ok, spell4} = Store.get(:spells, @npc_dot)
+    [effect] = Store.get_spell4_effects(@npc_dot)
+    caster = Unit.from_creature(Instance.get_creature(zone, enemy))
+
+    aura =
+      AuraEffects.aura(effect, System.unique_integer([:positive]), spell4, caster, %{
+        periodic: %{effect: effect, spell4: spell4, caster: caster, tick_ms: effect.tickTime}
+      })
+
+    # Install an already-due tick so this exercises the zone's NPC damage path
+    # independently of creature cast admission.
+    :sys.replace_state(via(zone), fn state ->
+      now = System.monotonic_time(:millisecond)
+
+      {info, _, _} = PlayerAuras.apply(state.player_info[esper], esper, aura, now - effect.tickTime)
+      state = put_in(state.player_info[esper], info)
+      {:noreply, state} = Instance.handle_info({:creature_tick, 1}, state)
+      state
+    end)
+
+    assert {0, 0, absorbed} = await_damage_log(enemy, esper, @npc_dot, 3)
+    assert absorbed > 0
+    assert pool_left(zone, esper, :absorb) == initial_absorb - absorbed
+    assert {:ok, %{health: ^health}} = Instance.get_entity(zone, esper)
+  end
+
+  test "an existing Ignite tick cannot spend an absorb during a battleground truce" do
+    zone = start_zone()
+    esper = periodic_defender(zone)
+    enemy = enter(zone, connection(), id: 2, character: [class: 7, level: 4, faction_id: 167])
+
+    set_up_match(zone)
+    establish_pool(zone, esper, :absorb)
+    Instance.pvp(zone, {:state, :in_progress})
+    assert {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+    cast(zone, enemy, @ignite, esper)
+
+    tick = fn state ->
+      Enum.find(Map.values(state.player_info[esper].auras), fn aura ->
+        match?(%{caster_guid: ^enemy, next_tick_at: _}, aura)
+      end)
+    end
+
+    assert eventually(fn -> tick.(zone_state(zone)) != nil end, 2_000)
+    test = self()
+
+    state =
+      :sys.replace_state(via(zone), fn state ->
+        %{effect_unique_id: id} = tick.(state)
+        now = System.monotonic_time(:millisecond)
+
+        state =
+          state
+          |> PvpHooks.set_truce(true)
+          |> put_in([:player_info, esper, :auras, id, :next_tick_at], now)
+
+        send(test, {:truce_tick, now, state.player_info[esper].absorbs})
+        {:noreply, after_tick} = Instance.handle_info({:creature_tick, 1}, state)
+        after_tick
+      end)
+
+    assert_received {:truce_tick, now, absorbs}
+    assert tick.(state).next_tick_at > now
+    assert state.player_info[esper].absorbs == absorbs
+    assert state.entities[esper].health == health
+  end
+
+  defp periodic_defender(zone, faction \\ 166) do
+    enter(zone, connection(),
+      id: 1,
+      luck: false,
+      position: {0.0, 0.0, -3.0},
+      character: [class: 3, level: 20, faction_id: faction]
+    )
+  end
+
+  defp assert_periodic_absorb_debit(zone, esper, initial_absorb, health) do
+    impact = await_packet(:server_spell_effect_result_announce, 5_000)
+
+    assert %{target_id: ^esper, results: [%{adjusted_damage: 0, absorbed_amount: absorbed}]} =
+             SpellPacketDecode.effect_result_announce(impact)
+
+    assert absorbed > 0
+    assert pool_left(zone, esper, :absorb) == initial_absorb - absorbed
+    assert {:ok, %{health: ^health}} = Instance.get_entity(zone, esper)
+  end
+
+  test "a Multi-Hit spends the surviving absorb after its primary strike depletes the active one" do
+    {zone, esper, enemy, ally, strong} = overlapping_absorbs()
+    weak = absorb_aura(zone, esper, ally)
+    spend_absorb(zone, esper, strong - 1)
+    :ok = set_multi_hit(zone, enemy, 1.0)
+
+    {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+    cast(zone, enemy, @pistol_shot, esper)
+
+    impact = await_packet(:server_spell_effect_result_announce)
+
+    assert %{
+             target_id: ^esper,
+             results: [
+               %{
+                 adjusted_damage: lost,
+                 absorbed_amount: 1,
+                 shield_absorb_amount: 0,
+                 additional_results: []
+               }
+             ]
+           } = SpellPacketDecode.effect_result_announce(impact)
+
+    assert {0, 0, paid} = await_damage_log(enemy, esper, @pistol_shot, 6)
+    assert lost > 0 and paid > 0
+    assert absorb_aura(zone, esper, esper) == nil
+    assert absorb_aura(zone, esper, ally) != nil
+    assert pool_left(zone, esper, :absorb) == weak.absorb - paid
+    assert {:ok, %{health: health_after}} = Instance.get_entity(zone, esper)
+    assert health_after == health - lost
+    assert %{stats: %{1 => %{damage_received: ^lost}, 2 => %{damage: ^lost}}} = Instance.pvp_info(zone)
+  end
+
+  test "cancelling a weaker absorb leaves the stronger pool to protect against a hit" do
+    {zone, esper, enemy, ally, strong} = overlapping_absorbs()
+
+    Instance.cancel_effect(zone, esper, absorb_aura(zone, esper, ally).cast_id)
+    assert absorb_aura(zone, esper, ally) == nil
+    assert pool_left(zone, esper, :absorb) == strong
+
+    {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+    shield = pool_left(zone, esper, :shield)
+    fully_absorbed_shot(zone, esper, enemy, :absorb)
+    assert_no_health_damage(zone, esper, health)
+    assert pool_left(zone, esper, :shield) == shield
+  end
+
+  test "cancelling the stronger absorb leaves the weaker pool to protect against a hit" do
+    {zone, esper, enemy, ally, _strong} = overlapping_absorbs()
+    weak = absorb_aura(zone, esper, ally)
+
+    Instance.cancel_effect(zone, esper, absorb_aura(zone, esper, esper).cast_id)
+    assert absorb_aura(zone, esper, esper) == nil
+    assert absorb_aura(zone, esper, ally) != nil
+    assert weak.absorb > 0
+    assert pool_left(zone, esper, :absorb) == weak.absorb
+
+    {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+    shield = pool_left(zone, esper, :shield)
+    fully_absorbed_shot(zone, esper, enemy, :absorb)
+    assert_no_health_damage(zone, esper, health)
+    assert pool_left(zone, esper, :shield) == shield
+  end
+
+  test "depleting an absorb removes its owner and activates the surviving absorb" do
+    {zone, esper, enemy, ally, strong} = overlapping_absorbs()
+    weak = absorb_aura(zone, esper, ally)
+    spend_absorb(zone, esper, strong - 1)
+    :ok = set_multi_hit(zone, enemy, 0.0)
+
+    cast(zone, enemy, @pistol_shot, esper)
+    assert eventually(fn -> absorb_aura(zone, esper, esper) == nil end, 2_000)
+    assert absorb_aura(zone, esper, ally) != nil
+    assert weak.absorb > 0
+    assert pool_left(zone, esper, :absorb) == weak.absorb
+  end
+
+  test "Mind Burst announces only the damage settled against the surviving absorb at impact" do
+    # Observe Go directly, without waiting for the packet oracle before cancelling in flight.
+    {zone, esper, enemy, ally, strong} = overlapping_absorbs(3, CombatCase.connection(:mind_burst))
+    weak = absorb_aura(zone, esper, ally)
+    owner = absorb_aura(zone, esper, esper)
+
+    :sys.replace_state(via(zone), fn state ->
+      put_in(state.player_info[esper].absorbs[weak.effect_unique_id].amount, 1)
+    end)
+
+    assert {:ok, %{health: before}} = Instance.get_entity(zone, esper)
+    {cast_id, go} = launch_mind_burst(zone, enemy, esper)
+    assert %{effects: effects} = Enum.find(go.targets, &(&1.unit_id == esper))
+
+    damage_rows = for %{effectType: 8, id: id} <- Store.get_spell4_effects(@mind_burst), do: id
+
+    assert [%{spell4_effect_id: damage_row, damage: nil}] =
+             Enum.filter(effects, &(&1.spell4_effect_id in damage_rows))
+
+    assert pool_left(zone, esper, :absorb) == strong
+
+    Instance.cancel_effect(zone, esper, owner.cast_id)
+    assert pool_left(zone, esper, :absorb) == 1
+
+    # The client can only attach the result while the Go's cast still exists.
+    assert_receive {:sent, :mind_burst, opcode, <<^cast_id::little-32, _::binary>> = impact}
+                   when opcode in [:server_spell_effect_result_announce, :server_spell_finish],
+                   3_000
+
+    assert opcode == :server_spell_effect_result_announce
+
+    assert %{
+             server_unique_id: ^cast_id,
+             spell4_effect_id: ^damage_row,
+             target_id: ^esper,
+             results: [
+               %{
+                 adjusted_damage: damage,
+                 absorbed_amount: 1,
+                 shield_absorb_amount: 0,
+                 overkill_amount: 0,
+                 additional_results: []
+               }
+             ]
+           } = SpellPacketDecode.effect_result_announce(impact)
+
+    assert damage > 0
+    assert {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+    assert health == before - damage
+    assert pool_left(zone, esper, :absorb) == 0
+
+    assert_receive {:sent, :mind_burst, :server_spell_finish, <<^cast_id::little-32>>}, 2_000
+
+    refute_received {:sent, :mind_burst, :server_spell_effect_result_announce,
+                     <<^cast_id::little-32, _::binary>>}
+
+    # The announce already supplies the primary damage log line (type 3, low six bits).
+    refute_received {:sent, :mind_burst, :server_combat_log, <<_::2, 3::6, _::binary>>}
+  end
+
+  test "Mind Burst uses the defenses present at impact, not a shield broken in flight" do
+    {zone, esper, enemy, _ally} = mind_burst_battleground()
+    establish_pool(zone, esper, :shield)
+    shield = pool_left(zone, esper, :shield)
+    assert shield > 0
+    assert pool_left(zone, esper, :absorb) == 0
+    assert {:ok, %{health: before}} = Instance.get_entity(zone, esper)
+
+    {cast_id, _go} = launch_mind_burst(zone, enemy, esper)
+    assert pool_left(zone, esper, :shield) == shield
+
+    :sys.replace_state(via(zone), fn state ->
+      update_in(state.player_info[esper], fn info ->
+        {info, _out} =
+          PlayerResources.consume_shield(info, esper, shield, System.monotonic_time(:millisecond))
+
+        info
+      end)
+    end)
+
+    establish_pool(zone, esper, :absorb)
+    spend_absorb(zone, esper, pool_left(zone, esper, :absorb) - 5)
+    assert pool_left(zone, esper, :shield) == 0
+
+    assert_receive {:sent, :mind_burst, :server_spell_effect_result_announce,
+                    <<^cast_id::little-32, _::binary>> = impact},
+                   3_000
+
+    assert %{
+             target_id: ^esper,
+             results: [%{adjusted_damage: damage, absorbed_amount: 5, shield_absorb_amount: 0}]
+           } =
+             SpellPacketDecode.effect_result_announce(impact)
+
+    assert damage > 0
+    assert pool_left(zone, esper, :absorb) == 0
+    assert {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+    assert health == before - damage
+  end
+
+  test "a battleground truce stops an in-flight hit before it reports damage or spends fresh defenses" do
+    {zone, esper, enemy, _ally} = mind_burst_battleground()
+    assert pool_left(zone, esper, :absorb) == 0
+    assert {:ok, %{health: health}} = Instance.get_entity(zone, esper)
+
+    {cast_id, _go} = launch_mind_burst(zone, enemy, esper)
+    :sys.replace_state(via(zone), &PvpHooks.set_truce(&1, true))
+    establish_pool(zone, esper, :absorb)
+    fresh = absorb_aura(zone, esper, esper).absorb
+
+    assert_receive {:sent, :mind_burst, :server_spell_finish, <<^cast_id::little-32>>}, 3_000
+
+    refute_received {:sent, :mind_burst, :server_spell_effect_result_announce,
+                     <<^cast_id::little-32, _::binary>>}
+
+    refute_received {:sent, :mind_burst, :server_combat_log, <<_::2, 3::6, _::binary>>}
+    assert pool_left(zone, esper, :absorb) == fresh
+    assert_no_health_damage(zone, esper, health)
+  end
+
+  defp mind_burst_battleground do
+    {zone, _, _, _} = players = participants(3, CombatCase.connection(:mind_burst))
+    set_up_match(zone)
+    Instance.pvp(zone, {:state, :in_progress})
+    players
+  end
+
+  defp launch_mind_burst(zone, enemy, esper) do
+    :ok = set_multi_hit(zone, enemy, 0.0)
+    :ok = Instance.update_entity_position(zone, esper, {0.0, 0.0, -15.0})
+    Instance.change_vital(zone, enemy, 6, 1)
+    assert %{vitals: %{6 => psi}} = Instance.spell_state(zone, enemy)
+    assert psi >= 1
+
+    Instance.cast_spell(zone, enemy, %{
+      spell4_base_id: @mind_burst_base,
+      target_id: esper,
+      client_cast_id: @mind_burst,
+      confirm_cast: true
+    })
+
+    assert_receive {:sent, :mind_burst, :server_spell_confirm_cast,
+                    <<@mind_burst::little-32, cast_id::little-32, _::binary>>},
+                   2_000
+
+    assert_receive {:sent, :mind_burst, :server_spell_go,
+                    <<^cast_id::little-32, _::binary>> = go},
+                   2_000
+
+    go = SpellPacketDecode.go(go)
+    assert esper in go.target_ids
+    {cast_id, go}
+  end
+
+  defp await_damage_log(caster, target, spell, type) do
+    reader = PacketReader.new(await_packet(:server_combat_log))
+
+    with {:ok, ^type, reader} <- PacketReader.read_bits(reader, 6),
+         {:ok, damage, reader} <- PacketReader.read_uint32(reader),
+         {:ok, _raw, reader} <- PacketReader.read_uint32(reader),
+         {:ok, shield, reader} <- PacketReader.read_uint32(reader),
+         {:ok, absorbed, reader} <- PacketReader.read_uint32(reader),
+         {:ok, _overkill, reader} <- PacketReader.read_uint32(reader),
+         {:ok, _glance, reader} <- PacketReader.read_uint32(reader),
+         {:ok, _flags_and_types, reader} <- PacketReader.read_bits(reader, 14),
+         {:ok, ^caster, reader} <- PacketReader.read_uint32(reader),
+         {:ok, ^target, reader} <- PacketReader.read_uint32(reader),
+         {:ok, ^spell, _reader} <- PacketReader.read_bits(reader, 18) do
+      {damage, shield, absorbed}
+    else
+      _ -> await_damage_log(caster, target, spell, type)
+    end
+  end
+
+  defp overlapping_absorbs(enemy_class \\ 7, enemy_connection \\ nil) do
+    {zone, esper, enemy, ally} = participants(enemy_class, enemy_connection)
+
+    :sys.replace_state(via(zone), fn state ->
+      put_in(state.player_info[esper].properties[36], 5_000.0)
+    end)
+
+    set_up_match(zone)
+    establish_pool(zone, esper, :absorb)
+    strong = pool_left(zone, esper, :absorb)
+
+    cast(zone, ally, @phantasmal_armor, esper)
+    assert eventually(fn -> absorb_aura(zone, esper, ally) != nil end, 2_000)
+    assert pool_left(zone, esper, :absorb) == strong
+
+    Instance.pvp(zone, {:state, :in_progress})
+    {zone, esper, enemy, ally, strong}
+  end
+
+  defp participants(enemy_class, enemy_connection) do
+    zone = start_zone()
+
+    esper =
+      enter(zone, connection(),
+        id: 1,
+        luck: false,
+        position: {3.0, 0.0, 0.0},
+        character: [class: 3, level: 20, faction_id: 166]
+      )
+
+    enemy =
+      enter(zone, enemy_connection || connection(),
+        id: 2,
+        character: [class: enemy_class, faction_id: 167]
+      )
+
+    ally = enter(zone, connection(), id: 3, character: [class: 3, level: 20, faction_id: 166])
+    {zone, esper, enemy, ally}
+  end
+
+  defp absorb_aura(zone, target, caster) do
+    zone_state(zone).player_info[target].auras
+    |> Map.values()
+    |> Enum.find(&(&1.type == 29 and &1.caster_guid == caster))
+  end
+
   defp set_up_match(zone) do
     Instance.pvp(zone, {
       :setup,
@@ -196,13 +687,27 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
 
   defp disable_multi_hit_for_shield(zone, enemy, :shield) do
     # Multi-Hit bypasses shields. Zero its rating and base chance for this fixture.
-    Instance.update_entity(zone, enemy, fn entity ->
-      properties = Map.merge(Map.get(entity, :properties) || %{}, %{29 => 0.0, 154 => 0.0})
+    set_multi_hit(zone, enemy, 0.0)
+  end
+
+  defp disable_multi_hit_for_shield(_zone, _enemy, :absorb), do: :ok
+
+  defp set_multi_hit(zone, unit, chance) do
+    Instance.update_entity(zone, unit, fn entity ->
+      properties =
+        Map.merge(Map.get(entity, :properties) || %{}, %{29 => 0.0, 60 => 0.0, 112 => 0.5, 154 => chance})
+
       Map.put(entity, :properties, properties)
     end)
   end
 
-  defp disable_multi_hit_for_shield(_zone, _enemy, :absorb), do: :ok
+  defp spend_absorb(zone, player, amount) do
+    :sys.replace_state(via(zone), fn state ->
+      update_in(state.player_info[player], fn info ->
+        PlayerResources.consume_absorb(info, amount, System.monotonic_time(:millisecond))
+      end)
+    end)
+  end
 
   defp establish_pool(zone, esper, :absorb) do
     cast(zone, esper, @phantasmal_armor)

@@ -161,6 +161,9 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   `fn low, high -> integer end` with C# `Random.Next` semantics (high
   exclusive); tests pass a fixed one.
 
+  `opts[:defer_shield]` leaves the rolled damage unsplit for a delayed hit.
+  Apply `apply_shield/2` to the target's snapshot at impact.
+
   `opts[:exact]` lands the effect's own value (times `opts[:share]`), rounded
   up, and nothing else: no deflect, spread, armor, taken multiplier,
   vulnerability, Multi-Hit, crit, glance or shield share. For a gathering
@@ -224,26 +227,32 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
       {damage, result} = crit(attacker, victim, damage, random)
       {damage, glance} = glance(victim, damage, random)
 
-      # ShieldMitigationMax is a share of the hit: kept within 0-100%, so a
-      # debuffed (negative) or over-stacked value never adds damage or takes
-      # more than the hit (found by the damage property tests).
-      share = property(victim, @shield_mitigation_max) |> max(0.0) |> min(1.0)
-      shielded = min(max(field(victim, :shield), 0), trunc(damage * share))
+      d = %{
+        damage_type: damage_type,
+        combat_result: result,
+        raw_damage: base,
+        raw_scaled_damage: base,
+        adjusted_damage: damage,
+        shield_absorb_amount: 0,
+        absorbed_amount: 0,
+        glance_amount: glance,
+        target_vulnerable: vulnerable?
+      }
 
-      {:hit,
-       %{
-         damage_type: damage_type,
-         combat_result: result,
-         raw_damage: base,
-         raw_scaled_damage: base,
-         adjusted_damage: damage - shielded,
-         shield_absorb_amount: shielded,
-         absorbed_amount: 0,
-         glance_amount: glance,
-         target_vulnerable: vulnerable?
-       }
-       |> then(&if(multi, do: Map.put(&1, :multi_hit, multi), else: &1))}
+      d = if multi, do: Map.put(d, :multi_hit, multi), else: d
+      {:hit, if(opts[:defer_shield], do: d, else: apply_shield(victim, d))}
     end
+  end
+
+  @doc "Split an unsplit main roll between the victim's ordinary shield and the remaining damage."
+  @spec apply_shield(unit(), description()) :: description()
+  def apply_shield(victim, d) do
+    # ShieldMitigationMax stays within 0-100% so a debuff cannot add damage or
+    # a stacked modifier take more than the hit. Multi-Hit bypasses this shield.
+    share = property(victim, @shield_mitigation_max) |> max(0.0) |> min(1.0)
+    shielded = min(max(field(victim, :shield), 0), trunc(d.adjusted_damage * share))
+
+    %{d | adjusted_damage: d.adjusted_damage - shielded, shield_absorb_amount: shielded}
   end
 
   @doc """
@@ -290,10 +299,24 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @spec vulnerable?(map()) :: boolean()
   def vulnerable?(unit), do: @cc_vulnerability in (Map.get(unit, :cc_states) || [])
 
+  @doc "The active absorb pool followed by the pools that can replace it."
+  @spec absorb_pools(map()) :: [pos_integer()]
+  def absorb_pools(%{absorb_pools: pools}), do: pools
+  def absorb_pools(%{absorb: amount}) when is_integer(amount) and amount > 0, do: [amount]
+  def absorb_pools(_victim), do: []
+
+  @doc "Debit only the active absorb for this strike, exposing the next pool if depleted."
+  @spec spend_absorb([pos_integer()], non_neg_integer()) :: {non_neg_integer(), [pos_integer()]}
+  def spend_absorb([left | reserves], amount) when amount < left,
+    do: {amount, [left - amount | reserves]}
+
+  def spend_absorb([left | reserves], _amount), do: {left, reserves}
+  def spend_absorb([], _amount), do: {0, []}
+
   @doc """
-  What a hit (`calculate/4`'s description) does to `victim`: an absorb
-  shield (`victim.absorb`, Spell.SupportEffects' Absorption) takes the damage
-  first, then health takes what is left, never more than the victim has.
+  What a hit (`calculate/4`'s description) does to `victim`: the active absorb
+  takes its part, then health takes what is left, never more than the victim has.
+  A Multi-Hit is a separate strike and may use the next absorb pool.
 
   Returns `{description, dealt}`: the description with `adjusted_damage` after
   the absorb, `absorbed_amount`, `overkill_amount` (damage beyond the health
@@ -302,9 +325,8 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   """
   @spec land(map(), description()) :: {map(), non_neg_integer()}
   def land(victim, d) do
-    absorb = max(Map.get(victim, :absorb, 0) || 0, 0)
+    {absorbed, pools} = spend_absorb(absorb_pools(victim), d.adjusted_damage)
     health = max(Map.get(victim, :health, 0) || 0, 0)
-    absorbed = min(absorb, d.adjusted_damage)
     adjusted = d.adjusted_damage - absorbed
     dealt = min(adjusted, health)
 
@@ -316,15 +338,15 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
         killed_target: health > 0 and adjusted >= health
       })
 
-    land_multi_hit(d, dealt, absorb - absorbed, health - dealt)
+    land_multi_hit(d, dealt, pools, health - dealt)
   end
 
   # The Multi-Hit lands after the hit, on what the absorb and health have left: `dealt`
   # counts both, and the extra hit carries its own amounts after the absorb. It does not
   # use the shield and does not glance (designed).
-  defp land_multi_hit(%{multi_hit: %{raw_scaled_damage: m} = multi} = d, dealt, absorb, health)
+  defp land_multi_hit(%{multi_hit: %{raw_scaled_damage: m} = multi} = d, dealt, pools, health)
        when m > 0 do
-    absorbed = min(absorb, m)
+    {absorbed, _pools} = spend_absorb(pools, m)
     left = m - absorbed
     multi_dealt = min(left, health)
 
@@ -343,7 +365,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
      }, dealt + multi_dealt}
   end
 
-  defp land_multi_hit(d, dealt, _absorb, _health), do: {d, dealt}
+  defp land_multi_hit(d, dealt, _pools, _health), do: {d, dealt}
 
   # DamageType Heal (NexusForever DamageType.Heal = 4).
   @heal_damage_type 4

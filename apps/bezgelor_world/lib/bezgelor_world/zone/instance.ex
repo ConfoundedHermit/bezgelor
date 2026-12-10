@@ -3477,7 +3477,7 @@ defmodule BezgelorWorld.Zone.Instance do
         _ -> state
       end
 
-    {:noreply, state}
+    {:noreply, complete_impact_results(state, guid, landed, &update_caster/3)}
   end
 
   # A creature's missile reached its target: as for a player's, from a creature still in the zone.
@@ -3492,7 +3492,7 @@ defmodule BezgelorWorld.Zone.Instance do
           ),
         else: state
 
-    {:noreply, state}
+    {:noreply, complete_impact_results(state, guid, landed, &update_creature_caster/3)}
   end
 
   # The lasting spells of a player's action sets: the augment spells of the
@@ -4208,7 +4208,6 @@ defmodule BezgelorWorld.Zone.Instance do
   defp state_action?({:appearance_effect, _, _, _}), do: true
   defp state_action?({:heal, _, _}), do: true
   defp state_action?({:heal_threat, _, _, _}), do: true
-  defp state_action?({:absorb, _, _, _}), do: true
   defp state_action?({:consume_absorb, _, _}), do: true
   defp state_action?({:forced_move, _, _}), do: true
   defp state_action?({:carry_unit, _, _, _}), do: true
@@ -4469,33 +4468,11 @@ defmodule BezgelorWorld.Zone.Instance do
   defp apply_state_action(state, _guid, {:heal_threat, healer, target, threat}),
     do: HealThreat.apply(state, healer, target, threat)
 
-  defp apply_state_action(state, _guid, {:absorb, target, amount, duration}),
-    do:
-      update_player_info(state, target, &PlayerResources.add_absorb(&1, amount, duration, now()))
+  defp apply_state_action(state, guid, {:consume_absorb, target, {:at, at, damage}}),
+    do: apply_absorb_spend(state, guid, target, damage, at)
 
-  defp apply_state_action(state, guid, {:consume_absorb, target, amount}) do
-    at = now()
-    spent = pvp_pool_spent(state, target, amount, &PlayerResources.absorb_left(&1, at))
-
-    state =
-      state
-      |> update_player_info(target, &PlayerResources.consume_absorb(&1, amount, at))
-      |> absorbed_pvp_hit(target, guid, spent)
-
-    # The shield used up: its buff goes (Spell.AuraEffects absorb aura).
-    case state.player_info[target] do
-      %{} = info ->
-        if PlayerResources.absorb_left(info, at) == 0,
-          do:
-            change_player_auras(state, target, fn info ->
-              PlayerAuras.remove(info, target, &Map.get(&1, :absorb, false), :consumed)
-            end),
-          else: state
-
-      nil ->
-        state
-    end
-  end
+  defp apply_state_action(state, guid, {:consume_absorb, target, damage}),
+    do: apply_absorb_spend(state, guid, target, damage, now())
 
   # The player's activate spell succeeded on a unit (an Activate effect, or the cast of a
   # ClientSideInteraction answered yes): the activation counts.
@@ -4787,6 +4764,46 @@ defmodule BezgelorWorld.Zone.Instance do
         state = damage_procs(state, guid, target_guid, source)
         ServiceHooks.dealt_hit(state, guid)
     end
+  end
+
+  # A primary and its Multi-Hit use one impact time and report engagement
+  # together, but a depleted application is removed before spending the extra strike.
+  defp apply_absorb_spend(state, guid, target, strikes, at) when is_list(strikes) do
+    {state, spent} =
+      Enum.reduce(strikes, {state, 0}, fn amount, {state, total} ->
+        {state, spent, depleted} = debit_absorb(state, target, amount, at)
+        {remove_spent_absorb(state, target, depleted), total + spent}
+      end)
+
+    absorbed_pvp_hit(state, target, guid, spent)
+  end
+
+  defp apply_absorb_spend(state, guid, target, amount, at) do
+    {state, spent, depleted} = debit_absorb(state, target, amount, at)
+
+    state
+    |> absorbed_pvp_hit(target, guid, spent)
+    |> remove_spent_absorb(target, depleted)
+  end
+
+  defp debit_absorb(state, target, amount, at) do
+    case PlayerResources.active_absorb(Map.get(state.player_info, target, %{}), at) do
+      %{amount: left, effect_unique_id: owner} ->
+        spent = pvp_pool_spent(state, target, amount, fn _info -> left end)
+        state = update_player_info(state, target, &PlayerResources.consume_absorb(&1, amount, at))
+        {state, spent, if(amount >= left, do: owner)}
+
+      nil ->
+        {state, 0, nil}
+    end
+  end
+
+  defp remove_spent_absorb(state, _target, nil), do: state
+
+  defp remove_spent_absorb(state, target, owner) do
+    change_player_auras(state, target, fn info ->
+      PlayerAuras.remove(info, target, {:effect_unique_id, owner}, :consumed)
+    end)
   end
 
   # A creature takes damage; if it dies, its killers get quest credit. A gathering node is
@@ -5098,9 +5115,38 @@ defmodule BezgelorWorld.Zone.Instance do
   # `Spell.Caster.targeted_hit?/2`) whose line from the caster to the target the terrain now
   # covers (BezgelorWorld.Sight.clear?/3, where both stand now), `blocked` instead: the hit
   # misses. Telegraph hits have no check. A unit no longer found counts as clear.
-  defp impact_actions(_state, _caster, _target, landed, nil), do: landed
-
   defp impact_actions(state, caster, target, landed, blocked) do
+    if damage_impact_allowed?(state, caster, target, landed),
+      do: impact_in_sight(state, caster, target, landed, blocked),
+      else: []
+  end
+
+  # Admission at launch does not protect an in-flight attack from a truce,
+  # team change, or ended duel. Use the same gate as the player's health debit
+  # before settling the hit, announcing it, or spending either defense.
+  defp damage_impact_allowed?(state, caster, target, landed) do
+    hostile_hit? =
+      Enum.any?(landed, fn
+        {:resolve_hit, ^target, _hit} -> true
+        {:damage, ^target, _amount, _source} -> true
+        {:avoided, ^target, _attacker, _source} -> true
+        _ -> false
+      end)
+
+    case {hostile_hit?, Map.get(state.player_info, target), Map.get(state.entities, target)} do
+      {true, %{}, %Entity{health: health}} ->
+        attacker = Pets.owner(state, caster) || caster
+        DuelHooks.health_after_hit(state, target, attacker, health) != :drop
+
+      _ ->
+        true
+    end
+  end
+
+  defp impact_in_sight(state, _caster, _target, landed, nil),
+    do: resolve_impact_hits(state, landed)
+
+  defp impact_in_sight(state, caster, target, landed, blocked) do
     with {_, _, _} = from <- unit_position(state, caster),
          {_, _, _} = to <- unit_position(state, target),
          false <- BezgelorWorld.Sight.clear?(state.zone_id, from, to) do
@@ -5110,8 +5156,39 @@ defmodule BezgelorWorld.Zone.Instance do
 
       blocked
     else
-      _ -> landed
+      _ -> resolve_impact_hits(state, landed)
     end
+  end
+
+  defp resolve_impact_hits(state, landed) do
+    Enum.flat_map(landed, fn
+      {:resolve_hit, target, hit} ->
+        at = now()
+
+        case unit_of(state, target, at) do
+          nil ->
+            []
+
+          victim ->
+            victim
+            |> Caster.resolve_hit(hit)
+            |> Enum.map(fn
+              {:consume_absorb, guid, damage} -> {:consume_absorb, guid, {:at, at, damage}}
+              action -> action
+            end)
+        end
+
+      action ->
+        [action]
+    end)
+  end
+
+  # An impact must release its hold even if the target died, left, or was
+  # blocked. If it landed, its result packet has already been queued.
+  defp complete_impact_results(state, guid, landed, update) do
+    Enum.reduce(Caster.impact_result_ids(landed), state, fn cast_id, state ->
+      update.(state, guid, fn caster -> Caster.finish_impact_result(caster, cast_id) end)
+    end)
   end
 
   # A missile's target is still there to be hit: a player of the zone with health, or a creature
@@ -5250,7 +5327,10 @@ defmodule BezgelorWorld.Zone.Instance do
         caster = Map.get(state.creature_casters, guid) || Caster.new()
 
         {caster, actions} =
-          fun.(caster, creature |> Unit.from_creature() |> with_owner_power(state, guid))
+          case Function.info(fun, :arity) do
+            {:arity, 1} -> fun.(caster)
+            {:arity, 2} -> fun.(caster, creature |> Unit.from_creature() |> with_owner_power(state, guid))
+          end
 
         state = %{state | creature_casters: Map.put(state.creature_casters, guid, caster)}
         perform_creature_actions(state, guid, actions)
@@ -5466,13 +5546,15 @@ defmodule BezgelorWorld.Zone.Instance do
             Map.has_key?(state.player_info, aura.caster_guid) or
               unit_of(state, aura.caster_guid, now) != nil
 
+          attacker = periodic_attacker(state, victim, aura)
+
           Enum.reduce(Caster.periodic_tick(aura, victim, caster_present: present?), state, fn
             {:to_all, opcode, data}, state ->
               send_near_unit(state, guid, opcode, data)
               state
 
             {:damage, _target, _amount, _source} = damage, state ->
-              apply_state_action(state, aura.caster_guid, damage)
+              apply_state_action(state, attacker, damage)
 
             # A player or a friendly creature (a HoT on M.A.C. of the Combat Training Room).
             {:heal, _target, _amount} = heal, state ->
@@ -5494,12 +5576,11 @@ defmodule BezgelorWorld.Zone.Instance do
             {:consume_shield, _target, _amount} = action, state ->
               aura_action(state, aura.caster_guid, action)
 
-            {:consume_absorb, target, _amount} = action, state ->
-              attacker = Pets.owner(state, aura.caster_guid) || aura.caster_guid
+            {:consume_absorb, target, amount}, state ->
+              action = {:consume_absorb, target, {:at, now, amount}}
 
-              # A lingering DoT must not drain a PvP absorb during a truce or
-              # after its caster leaves the match.
-              if PvpHooks.hit_allowed?(state, target, attacker),
+              # Debit the pool the tick saw only if the hit can also reach health.
+              if DuelHooks.health_after_hit(state, target, attacker, victim.health) != :drop,
                 do: apply_state_action(state, attacker, action),
                 else: state
 
@@ -5520,6 +5601,16 @@ defmodule BezgelorWorld.Zone.Instance do
     end)
   end
 
+  # Against a player, a lingering pet aura still uses the owner's damage rules after despawn.
+  defp periodic_attacker(state, %{type: :player}, aura) do
+    case Pets.owner(state, aura.caster_guid) || get_in(aura, [:periodic, :caster, :owner_guid]) do
+      owner when is_integer(owner) and owner > 0 -> owner
+      _ -> aura.caster_guid
+    end
+  end
+
+  defp periodic_attacker(_state, _victim, aura), do: aura.caster_guid
+
   # A unit (player or creature) as spells see it, or nil.
   defp unit_of(state, guid, now) do
     case Map.get(state.player_info, guid) do
@@ -5528,7 +5619,7 @@ defmodule BezgelorWorld.Zone.Instance do
              do: Unit.from_creature(c)
 
       info ->
-        with %Entity{} = entity <- state.entities[guid], do: player_unit(entity, info)
+        with %Entity{} = entity <- state.entities[guid], do: player_unit(entity, info, now)
     end
   end
 
@@ -5597,7 +5688,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
   # Run a Zone.PlayerAuras change on a player's info: store it, send its
   # packets and act on what changed (properties, interrupt armor, stealth,
-  # absorb, crowd control).
+  # crowd control).
   defp change_player_auras(state, guid, fun) do
     case Map.get(state.player_info, guid) do
       nil ->
@@ -5641,11 +5732,6 @@ defmodule BezgelorWorld.Zone.Instance do
         type: aura.type
       })
     end
-
-    state =
-      if Map.get(changes, :absorb_gone),
-        do: update_player_info(state, guid, &Map.put(&1, :absorb, nil)),
-        else: state
 
     state =
       case Map.get(changes, :stealth) do
@@ -7188,7 +7274,7 @@ defmodule BezgelorWorld.Zone.Instance do
     |> Map.merge(BezgelorWorld.Zone.PublicEvents.unit_view(state, entity.guid))
   end
 
-  defp player_unit(entity, info) do
+  defp player_unit(entity, info, at \\ now()) do
     own = info |> Map.get(:auras, %{}) |> Map.values()
     held = MapSet.new(own, & &1.spell4_id)
     # The riding modifiers count once (as auras once their casts landed).
@@ -7228,6 +7314,7 @@ defmodule BezgelorWorld.Zone.Instance do
       else
         PlayerResources.shield_values(info)
       end
+    absorb_pools = PlayerResources.absorb_pools(info, at)
 
     entity
     |> Unit.from_player(info.character, properties, info.spells, info.vitals, extra)
@@ -7267,7 +7354,8 @@ defmodule BezgelorWorld.Zone.Instance do
       :spell_immunities,
       BezgelorWorld.Spell.Auras.spell_immunities(Map.get(info, :auras, %{}))
     )
-    |> Map.put(:absorb, PlayerResources.absorb_left(info, now()))
+    |> Map.put(:absorb, List.first(absorb_pools, 0))
+    |> Map.put(:absorb_pools, absorb_pools)
     |> Map.put(:duel_opponent, info[:duel_opponent])
     # The creatures its client is not shown (BezgelorWorld.Sight.in_view?/3).
     |> Map.put(:unseen, unseen_units(info))

@@ -18,10 +18,9 @@ defmodule BezgelorWorld.Zone.PlayerResources do
       the player's properties with its aura modifiers
       (`effective_properties/1`: a Walatiki carrier's -200 Dash maximum), and
       `clamp/2` lowers a resource whose maximum dropped.
-    * Absorb shields (`add_absorb/4`, `consume_absorb/3`, `absorb_left/2`):
-      one pool per player, the largest unexpired grant (refreshing Phantasmal
-      Armor replaces rather than stacks; WildStar absorbs from one spell don't
-      stack).
+    * Absorb shields (`add_absorb/3`, `consume_absorb/3`, `absorb_left/2`):
+      one active pool at a time. Each surviving aura keeps its own remainder
+      and deadline if another grant takes over.
   """
 
   alias BezgelorData.Store
@@ -45,7 +44,15 @@ defmodule BezgelorWorld.Zone.PlayerResources do
 
     charges = charge_packets(info)
 
-    info = Map.merge(info, %{vitals: vitals, absorb: nil, shield: nil, shield_hit_at: nil})
+    info =
+      Map.merge(info, %{
+        vitals: vitals,
+        absorbs: %{},
+        absorb_owner: nil,
+        shield: nil,
+        shield_hit_at: nil
+      })
+
     shield = if shield_max(info) > 0, do: [shield_stat(guid, shield_max(info))], else: []
     {info, stats ++ shield ++ charges}
   end
@@ -260,40 +267,132 @@ defmodule BezgelorWorld.Zone.PlayerResources do
     end
   end
 
-  @doc "Grant an absorb shield of `amount` for `duration_ms` (0: until used)."
-  @spec add_absorb(map(), non_neg_integer(), non_neg_integer(), integer()) :: map()
-  def add_absorb(info, amount, duration_ms, now) do
-    expires_at = if duration_ms > 0, do: now + duration_ms
+  @doc "Keep an admitted aura's grant and make it active if it beats the current remainder."
+  @spec add_absorb(map(), map(), integer()) :: map()
+  def add_absorb(info, %{absorb: amount}, _now) when amount <= 0, do: info
 
-    case absorb_left(info, now) do
-      left when left >= amount -> info
-      _ -> Map.put(info, :absorb, %{amount: amount, expires_at: expires_at})
+  def add_absorb(info, %{absorb: amount, effect_unique_id: id, expires_at: expires_at}, now) do
+    pools = absorbs(info)
+
+    grant =
+      case live_absorb(pools[id], now) do
+        %{amount: left} = previous when left >= amount -> previous
+        _ -> %{amount: amount, expires_at: expires_at, effect_unique_id: id}
+      end
+
+    owner =
+      case active_absorb(info, now) do
+        %{amount: left, effect_unique_id: owner} when left >= grant.amount -> owner
+        _ -> id
+      end
+
+    put_absorbs(info, Map.put(pools, id, grant), owner)
+  end
+
+  @doc "Carry a recast aura's existing remainder and deadline to the new effect id."
+  def rebind_absorb(info, from, to) do
+    case Map.pop(absorbs(info), from) do
+      {nil, _} ->
+        info
+
+      {pool, pools} ->
+        owner = if info[:absorb_owner] == from, do: to, else: info[:absorb_owner]
+        put_absorbs(info, Map.put(pools, to, %{pool | effect_unique_id: to}), owner)
     end
   end
 
-  @doc "Damage the shield took."
+  @doc "Discard absorb grants whose auras were removed."
+  def retain_absorbs(%{absorbs: pools} = info, auras) when map_size(pools) > 0 do
+    pools = Map.filter(pools, fn {id, _pool} -> is_map_key(auras, id) end)
+    owner = if is_map_key(pools, info[:absorb_owner]), do: info[:absorb_owner]
+    put_absorbs(info, pools, owner)
+  end
+
+  def retain_absorbs(info, _auras), do: info
+
+  @doc "Spend only the current pool. A surviving grant can protect against the next hit."
   @spec consume_absorb(map(), non_neg_integer(), integer()) :: map()
   def consume_absorb(info, amount, now) do
-    case Map.get(info, :absorb) do
-      %{amount: left} = absorb ->
-        if absorb_left(info, now) > amount,
-          do: Map.put(info, :absorb, %{absorb | amount: left - amount}),
-          else: Map.put(info, :absorb, nil)
+    case active_absorb(info, now) do
+      %{amount: left, effect_unique_id: id} = pool when left > amount ->
+        put_absorbs(info, Map.put(absorbs(info), id, %{pool | amount: left - amount}), id)
 
-      _ ->
+      %{effect_unique_id: id} ->
+        put_absorbs(info, Map.delete(absorbs(info), id), nil)
+
+      nil ->
         info
     end
   end
 
-  @doc "The shield left at `now` (0 without one, or once expired)."
-  @spec absorb_left(map(), integer()) :: non_neg_integer()
-  def absorb_left(info, now) do
-    case Map.get(info, :absorb) do
-      %{amount: amount, expires_at: nil} -> amount
-      %{amount: amount, expires_at: expires_at} when expires_at > now -> amount
-      _ -> 0
+  @doc "The active absorb at `now`, falling back to the largest unexpired survivor."
+  @spec active_absorb(map(), integer()) :: map() | nil
+  def active_absorb(%{absorbs: pools} = info, now) when map_size(pools) > 0 do
+    live_absorb(pools[info[:absorb_owner]], now) ||
+      pools
+      |> Map.values()
+      |> Enum.filter(&live_absorb(&1, now))
+      |> Enum.max_by(&{&1.amount, -&1.effect_unique_id}, fn -> nil end)
+  end
+
+  def active_absorb(_info, _now), do: nil
+
+  @doc "A spell snapshot of the active pool, then the pools available after each break."
+  @spec absorb_pools(map(), integer()) :: [pos_integer()]
+  def absorb_pools(info, now) do
+    pools = absorbs(info)
+
+    case active_absorb(info, now) do
+      nil ->
+        []
+
+      %{amount: amount} when map_size(pools) == 1 ->
+        [amount]
+
+      %{amount: amount, effect_unique_id: owner} ->
+        auras = info[:auras] || %{}
+        application = fn pool -> absorb_application(auras, pool.effect_unique_id) end
+        owner_application = absorb_application(auras, owner)
+
+        survivors =
+          pools
+          |> Map.values()
+          |> Enum.filter(&(live_absorb(&1, now) && application.(&1) != owner_application))
+          |> Enum.sort_by(&{-&1.amount, &1.effect_unique_id})
+          |> Enum.uniq_by(application)
+          |> Enum.map(& &1.amount)
+
+        [amount | survivors]
     end
   end
+
+  @doc "The amount the active absorb has left at `now`, or 0."
+  @spec absorb_left(map(), integer()) :: non_neg_integer()
+  def absorb_left(info, now) do
+    case active_absorb(info, now) do
+      %{amount: amount} -> amount
+      nil -> 0
+    end
+  end
+
+  defp absorbs(info), do: Map.get(info, :absorbs, %{})
+
+  # Depleting a pool removes its application, including any sibling absorb rows.
+  defp absorb_application(auras, id) do
+    case auras[id] do
+      %{cast_key: cast, spell4_id: spell} -> {cast, spell}
+      _ -> id
+    end
+  end
+
+  defp put_absorbs(info, pools, owner),
+    do: Map.merge(info, %{absorbs: pools, absorb_owner: owner})
+
+  defp live_absorb(%{amount: amount, expires_at: expires_at} = pool, now)
+       when amount > 0 and (is_nil(expires_at) or expires_at > now),
+       do: pool
+
+  defp live_absorb(_pool, _now), do: nil
 
   # -- shields --------------------------------------------------------------------
   #
