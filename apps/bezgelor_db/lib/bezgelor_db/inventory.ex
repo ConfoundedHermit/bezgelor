@@ -19,7 +19,7 @@ defmodule BezgelorDb.Inventory do
   """
 
   import Ecto.Query
-  alias BezgelorDb.{Repo, WriteBehind}
+  alias BezgelorDb.{Characters, Repo, WriteBehind}
   alias BezgelorDb.Schema.{Bag, InventoryItem}
   alias BezgelorDb.WornCache
 
@@ -94,10 +94,15 @@ defmodule BezgelorDb.Inventory do
 
   @doc "Get all items in character inventory."
   @spec get_items(integer()) :: [InventoryItem.t()]
-  def get_items(character_id) do
-    # Queued loot written first (BezgelorDb.WriteBehind; nothing to wait for
-    # unless the character has a write-behind commit in flight).
-    WriteBehind.flush(character_id, [:inventory])
+  def get_items(character_id), do: get_items(character_id, [])
+
+  @doc """
+  Get the character's items, optionally restricted to one container.
+  Pass `flush_pending: false` if the caller drained its writer before locking.
+  """
+  @spec get_items(integer(), atom() | keyword()) :: [InventoryItem.t()]
+  def get_items(character_id, opts) when is_list(opts) do
+    if Keyword.get(opts, :flush_pending, true), do: WriteBehind.flush(character_id, [:inventory])
 
     InventoryItem
     |> where([i], i.character_id == ^character_id)
@@ -105,8 +110,6 @@ defmodule BezgelorDb.Inventory do
     |> Repo.all()
   end
 
-  @doc "Get items in a specific container."
-  @spec get_items(integer(), atom()) :: [InventoryItem.t()]
   def get_items(character_id, container_type) do
     WriteBehind.flush(character_id, [:inventory])
 
@@ -423,10 +426,22 @@ defmodule BezgelorDb.Inventory do
     Repo.get_by(InventoryItem, character_id: character_id, id: id)
   end
 
+  @doc "Read and lock an owned item for the current transaction. Flush pending inventory first."
+  @spec get_item_for_update(integer(), integer()) :: InventoryItem.t() | nil
+  def get_item_for_update(character_id, id) do
+    Repo.one(
+      from(i in InventoryItem,
+        where: i.character_id == ^character_id and i.id == ^id,
+        lock: "FOR UPDATE"
+      )
+    )
+  end
+
   @doc """
   Apply a set of inventory changes atomically.
 
   Changes, applied in order:
+    * `{:check_stack, item}` - lock and verify an original stack count before any writes
     * `{:place, item, container_type, slot}` - the item ends at that location
     * `{:quantity, item, n}` - new stack count
     * `{:max_stack, item, n}` - for an equipped bag, its size (MaxStackCount)
@@ -441,55 +456,58 @@ defmodule BezgelorDb.Inventory do
   """
   @spec apply_changes([tuple()]) :: {:ok, [InventoryItem.t()]} | {:error, term()}
   def apply_changes(changes) do
+    {checks, changes} = Enum.split_with(changes, &match?({:check_stack, _}, &1))
+
     result =
       Repo.transaction(fn ->
-      for {:place, item, _, _} <- changes do
-        set_location!(item.id, item.container_type, -item.id)
-      end
+        # Opposite moves must acquire their source and destination in the same order.
+        checks
+        |> Enum.sort_by(fn {:check_stack, item} -> item.id end)
+        |> Enum.each(fn {:check_stack, item} -> check_stack!(item) end)
 
-      changes
-      |> Enum.reduce([], fn
-        {:place, item, container_type, slot}, acc ->
-          set_location!(item.id, container_type, slot)
-          acc
+        for {:place, item, _, _} <- changes do
+          set_location!(item.id, item.container_type, -item.id)
+        end
 
-        {:quantity, item, n}, acc ->
-          item = Repo.get!(InventoryItem, item.id)
+        changes
+        |> Enum.reduce([], fn
+          {:place, item, container_type, slot}, acc ->
+            set_location!(item.id, container_type, slot)
+            acc
 
-          case item |> InventoryItem.stack_changeset(%{quantity: n}) |> Repo.update() do
-            {:ok, _} -> acc
-            {:error, reason} -> Repo.rollback(reason)
-          end
+          {:quantity, item, n}, acc ->
+            set_quantity!(Repo.get!(InventoryItem, item.id), n)
+            acc
 
-        {:max_stack, item, n}, acc ->
-          {1, _} =
-            InventoryItem |> where([i], i.id == ^item.id) |> Repo.update_all(set: [max_stack: n])
+          {:max_stack, item, n}, acc ->
+            {1, _} =
+              InventoryItem |> where([i], i.id == ^item.id) |> Repo.update_all(set: [max_stack: n])
 
-          acc
+            acc
 
-        {:durability, item, n}, acc ->
-          {1, _} =
-            InventoryItem |> where([i], i.id == ^item.id) |> Repo.update_all(set: [durability: n])
+          {:durability, item, n}, acc ->
+            {1, _} =
+              InventoryItem |> where([i], i.id == ^item.id) |> Repo.update_all(set: [durability: n])
 
-          acc
+            acc
 
-        {:attrs, item, attrs}, acc ->
-          {1, _} = InventoryItem |> where([i], i.id == ^item.id) |> Repo.update_all(set: Map.to_list(attrs))
-          acc
+          {:attrs, item, attrs}, acc ->
+            {1, _} = InventoryItem |> where([i], i.id == ^item.id) |> Repo.update_all(set: Map.to_list(attrs))
+            acc
 
-        {:delete, item}, acc ->
-          {1, _} = InventoryItem |> where([i], i.id == ^item.id) |> Repo.delete_all()
-          acc
+          {:delete, item}, acc ->
+            {1, _} = InventoryItem |> where([i], i.id == ^item.id) |> Repo.delete_all()
+            acc
 
-        # `id` when the caller reserved it (`reserve_item_ids/1`): the client already has it.
-        {:insert, attrs}, acc ->
-          case %InventoryItem{id: Map.get(attrs, :id)} |> InventoryItem.changeset(attrs) |> Repo.insert() do
-            {:ok, item} -> [item | acc]
-            {:error, reason} -> Repo.rollback(reason)
-          end
+          # `id` when the caller reserved it (`reserve_item_ids/1`): the client already has it.
+          {:insert, attrs}, acc ->
+            case %InventoryItem{id: Map.get(attrs, :id)} |> InventoryItem.changeset(attrs) |> Repo.insert() do
+              {:ok, item} -> [item | acc]
+              {:error, reason} -> Repo.rollback(reason)
+            end
+        end)
+        |> Enum.reverse()
       end)
-      |> Enum.reverse()
-    end)
 
     for character_id <- changes |> Enum.map(&wearer/1) |> Enum.uniq(),
         do: WornCache.invalidate(character_id, :equipped)
@@ -510,6 +528,26 @@ defmodule BezgelorDb.Inventory do
   defp worn_changed(result, character_id, containers) do
     if :equipped in containers, do: WornCache.invalidate(character_id, :equipped)
     result
+  end
+
+  defp check_stack!(item) do
+    query =
+      from(i in InventoryItem,
+        where:
+          i.id == ^item.id and i.character_id == ^item.character_id and
+            i.quantity == ^item.quantity,
+        select: i.id,
+        lock: "FOR NO KEY UPDATE"
+      )
+
+    if Repo.one(query) == nil, do: Repo.rollback(:stale_stack)
+  end
+
+  defp set_quantity!(item, n) do
+    case item |> InventoryItem.stack_changeset(%{quantity: n}) |> Repo.update() do
+      {:ok, _} -> :ok
+      {:error, reason} -> Repo.rollback(reason)
+    end
   end
 
   @doc """
@@ -679,11 +717,11 @@ defmodule BezgelorDb.Inventory do
   @doc """
   A character's money by NexusForever CurrencyType id (`%{1 => credits, ...}`),
   only for currencies the client knows. Empty when the character has no
-  currency row.
+  currency row. Pass `flush_pending: false` after draining the writer before taking locks.
   """
-  @spec money(integer()) :: %{pos_integer() => non_neg_integer()}
-  def money(character_id) do
-    WriteBehind.flush(character_id, [:currency])
+  @spec money(integer(), keyword()) :: %{pos_integer() => non_neg_integer()}
+  def money(character_id, opts \\ []) do
+    if Keyword.get(opts, :flush_pending, true), do: WriteBehind.flush(character_id, [:currency])
 
     case Repo.get_by(CharacterCurrency, character_id: character_id) do
       nil -> %{}
@@ -750,19 +788,26 @@ defmodule BezgelorDb.Inventory do
   - `{:ok, currency}` on success
   - `{:error, :insufficient_funds}` if trying to remove more than available
   - `{:error, :invalid_currency}` if currency type is invalid
-  """
-  @spec modify_currency(integer(), atom(), integer()) ::
-          {:ok, CharacterCurrency.t()} | {:error, atom()}
-  def modify_currency(character_id, currency_type, amount) when is_atom(currency_type) do
-    if currency_type in CharacterCurrency.currency_fields() do
-      # Every earlier gain written first (`add_currency_behind/3`): the check and
-      # the new total see them.
-      WriteBehind.flush(character_id, [:currency])
-      currency = get_or_create_currency(character_id)
+  - `{:error, :character_not_found}` if the character no longer exists
 
-      case CharacterCurrency.modify_changeset(currency, currency_type, amount) do
-        {:ok, changeset} -> Repo.update(changeset)
-        {:error, reason} -> {:error, reason}
+  Pass `flush_pending: false` only when the caller drained the writer before
+  taking its locks and does not wait on the writer again while holding them.
+  """
+  @spec modify_currency(integer(), atom() | integer(), integer(), keyword()) ::
+          {:ok, CharacterCurrency.t()} | {:error, term()}
+  def modify_currency(character_id, currency_type, amount, opts \\ [])
+
+  def modify_currency(character_id, currency_type, amount, opts) when is_atom(currency_type) do
+    if currency_type in CharacterCurrency.currency_fields() do
+      # Drain queued gains before taking the wallet, even inside a transaction.
+      if Keyword.get(opts, :flush_pending, true), do: WriteBehind.flush(character_id, [:currency])
+
+      with {:ok, result} <-
+             Repo.transaction(fn ->
+               with :ok <- Characters.lock_for_write(character_id),
+                    do: modify_wallet(character_id, currency_type, amount)
+             end) do
+        result
       end
     else
       {:error, :invalid_currency}
@@ -770,7 +815,7 @@ defmodule BezgelorDb.Inventory do
   end
 
   # Support integer currency_id for backwards compatibility
-  def modify_currency(character_id, currency_id, amount) when is_integer(currency_id) do
+  def modify_currency(character_id, currency_id, amount, opts) when is_integer(currency_id) do
     # Map legacy integer IDs to currency types
     currency_type =
       case currency_id do
@@ -787,9 +832,38 @@ defmodule BezgelorDb.Inventory do
       end
 
     if currency_type do
-      modify_currency(character_id, currency_type, amount)
+      modify_currency(character_id, currency_type, amount, opts)
     else
       {:error, :invalid_currency}
+    end
+  end
+
+  defp modify_wallet(character_id, currency_type, amount) do
+    with {:ok, currency} <- lock_currency(character_id),
+         {:ok, changeset} <- CharacterCurrency.modify_changeset(currency, currency_type, amount) do
+      Repo.update(changeset)
+    end
+  end
+
+  # Read the current total after waiting for any concurrent debit or credit.
+  defp lock_currency(character_id) do
+    query =
+      from(c in CharacterCurrency,
+        where: c.character_id == ^character_id,
+        lock: "FOR NO KEY UPDATE"
+      )
+
+    case Repo.one(query) do
+      nil ->
+        with {:ok, _} <-
+               %CharacterCurrency{}
+               |> CharacterCurrency.changeset(%{character_id: character_id})
+               |> Repo.insert(on_conflict: :nothing, conflict_target: [:character_id]) do
+          {:ok, Repo.one!(query)}
+        end
+
+      currency ->
+        {:ok, currency}
     end
   end
 
@@ -840,7 +914,13 @@ defmodule BezgelorDb.Inventory do
         WriteBehind.enqueue(
           character_id,
           :currency,
-          fn -> modify_currency(character_id, currency_type, amount) end,
+          fn ->
+            # The writer already has a transaction. A queued gain must not take the
+            # character lock and block inventory jobs a foreground holder may be flushing.
+            if WriteBehind.writer?(),
+              do: modify_wallet(character_id, currency_type, amount),
+              else: modify_currency(character_id, currency_type, amount)
+          end,
           what: "#{currency_type} +#{amount}",
           after: fn _ -> WriteBehind.clear_overlay(character_id, key, token) end
         )

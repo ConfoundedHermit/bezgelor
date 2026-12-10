@@ -137,6 +137,11 @@ defmodule BezgelorWorld.InventoryTest do
       assert {:ignore, _} = move(tester(), {1, 0}, {1, 1})
     end
 
+    test "moving a stack to its own slot does not merge it with itself" do
+      model = tester([stored(10, @stackable, :bag, 0, 5)])
+      assert {:ok, ^model} = move(model, {1, 0}, {1, 0})
+    end
+
     test "stacks merge, deleting the emptied stack" do
       model = tester([stored(10, @stackable, :bag, 0, 5), stored(11, @stackable, :bag, 1, 7)])
       assert {:ok, model} = move(model, {1, 0}, {1, 1})
@@ -148,6 +153,8 @@ defmodule BezgelorWorld.InventoryTest do
 
       assert Enum.sort(Inventory.changes(model)) ==
                Enum.sort([
+                 {:check_stack, stored(10, @stackable, :bag, 0, 5)},
+                 {:check_stack, stored(11, @stackable, :bag, 1, 7)},
                  {:delete, stored(10, @stackable, :bag, 0, 5)},
                  {:quantity, stored(11, @stackable, :bag, 1, 7), 12}
                ])
@@ -161,6 +168,14 @@ defmodule BezgelorWorld.InventoryTest do
                %ServerItemStackCountUpdate{guid: 11, stack_count: 20},
                %ServerItemStackCountUpdate{guid: 10, stack_count: 13}
              ]
+
+      assert Enum.sort(Inventory.changes(model)) ==
+               Enum.sort([
+                 {:check_stack, stored(10, @stackable, :bag, 0, 15)},
+                 {:check_stack, stored(11, @stackable, :bag, 1, 18)},
+                 {:quantity, stored(10, @stackable, :bag, 0, 15), 13},
+                 {:quantity, stored(11, @stackable, :bag, 1, 18), 20}
+               ])
     end
 
     test "a full inventory still allows swaps" do
@@ -255,8 +270,11 @@ defmodule BezgelorWorld.InventoryTest do
       assert [{:item_add, ref, :no_reason}, %ServerItemStackCountUpdate{guid: 10, stack_count: 7}] =
                model.packets
 
-      assert [{:quantity, _, 7}, {:insert, %{slot: 6, quantity: 5, item_id: @stackable}}] =
-               Inventory.changes(model)
+      assert [
+               {:check_stack, %{id: 10, quantity: 12}},
+               {:quantity, _, 7},
+               {:insert, %{slot: 6, quantity: 5, item_id: @stackable}}
+             ] = Inventory.changes(model)
 
       assert {:new, _} = ref
     end

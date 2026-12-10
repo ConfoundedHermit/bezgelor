@@ -874,12 +874,39 @@ defmodule BezgelorWorld.Zone.Instance do
   def spec_grant({zone_id, instance_id}, guid, grant),
     do: GenServer.cast(via_tuple(zone_id, instance_id), {:spec_grant, guid, grant})
 
-  @doc "An administrator's change to a player's action sets (`SpecHooks.admin/3`); `{:error, :not_found}` when it is not here."
+  @doc "An administrator's change to a player's action sets (`SpecHooks.admin/3`)."
   @spec spec_admin({non_neg_integer(), instance_id()}, non_neg_integer(), term()) ::
-          :ok | {:error, :not_found}
-  def spec_admin({zone_id, instance_id}, guid, action),
-    do:
-      GenServer.call(via_tuple(zone_id, instance_id), {:spec_admin, guid, action}, @call_timeout)
+          :ok | {:error, term()}
+  def spec_admin({zone_id, instance_id}, guid, action) do
+    # The queue timeout and the zone compete to claim the pending request (0).
+    # Once the zone has started (1), wait for the result so a committed edit is audited.
+    claim = :atomics.new(1, [])
+
+    request =
+      :gen_server.send_request(
+        via_tuple(zone_id, instance_id),
+        {:spec_admin, guid, action, claim}
+      )
+
+    case :gen_server.wait_response(request, @call_timeout) do
+      :timeout ->
+        case :atomics.compare_exchange(claim, 1, 0, 2) do
+          :ok ->
+            # Cancelled before the zone started. Discard any eventual reply.
+            :gen_server.receive_response(request, 0)
+            {:error, :zone_unavailable}
+
+          1 ->
+            spec_admin_reply(:gen_server.receive_response(request, :infinity))
+        end
+
+      response ->
+        spec_admin_reply(response)
+    end
+  end
+
+  defp spec_admin_reply({:reply, reply}), do: reply
+  defp spec_admin_reply({:error, _}), do: {:error, :zone_unavailable}
 
   @doc """
   A player activated (used) a unit: ClientActivateUnitCast (`:cast`, credits
@@ -2378,6 +2405,10 @@ defmodule BezgelorWorld.Zone.Instance do
         not BezgelorWorld.Spell.Prerequisite.met?(prerequisite_id, unit) ->
           {:reply, :prerequisite, state}
 
+        not SpecHooks.item_point_cap_met?(Map.get(info, :spec), Map.get(request, :spell4_id)) ->
+          refuse_cast(state, guid, request, @cast_result_spell_prerequisites)
+          {:reply, :refused, state}
+
         true ->
           now = System.monotonic_time(:millisecond)
           state = dismount_player(state, guid)
@@ -2398,10 +2429,15 @@ defmodule BezgelorWorld.Zone.Instance do
   end
 
   @impl true
-  def handle_call({:spec_admin, guid, action}, _from, state) do
-    if Map.has_key?(state.player_info, guid),
-      do: {:reply, :ok, SpecHooks.admin(state, guid, action)},
-      else: {:reply, {:error, :not_found}, state}
+  def handle_call({:spec_admin, guid, action, claim}, _from, state) do
+    case :atomics.compare_exchange(claim, 1, 0, 1) do
+      :ok ->
+        {reply, state} = SpecHooks.admin(state, guid, action)
+        {:reply, reply, state}
+
+      2 ->
+        {:reply, {:error, :zone_unavailable}, state}
+    end
   end
 
   @impl true
@@ -3591,6 +3627,8 @@ defmodule BezgelorWorld.Zone.Instance do
         end
 
       all_actions = actions
+      {state, actions} = complete_progression_item(state, guid, actions)
+
       # A ground cast's field unit (Spell.FieldUnit) is in the world before its ServerSpellStart.
       {spawns, actions} = Enum.split_with(actions, &match?({:spawn_field_unit, _}, &1))
 
@@ -3601,10 +3639,39 @@ defmodule BezgelorWorld.Zone.Instance do
 
       {state_actions, actions} = Enum.split_with(actions, &state_action?/1)
       Enum.each(actions, &perform_spell_action(state, guid, info, &1))
-      state = %{state | player_info: Map.put(state.player_info, guid, %{info | caster: caster})}
+      state = put_in(state.player_info[guid].caster, caster)
       {Enum.reduce(state_actions, state, &apply_state_action(&2, guid, &1)), all_actions}
     else
       _ -> {state, nil}
+    end
+  end
+
+  # Unlike an ordinary consumable, a progression item has not executed
+  # successfully until both the inventory and the ability state are saved.
+  defp complete_progression_item(state, guid, actions) do
+    case List.keytake(actions, :progression_item_used, 0) do
+      {{:progression_item_used, use, grant, request}, actions} ->
+        case SpecHooks.grant_from_item(state, guid, use, grant) do
+          {:ok, state} ->
+            {state, actions}
+
+          {:error, reason} ->
+            Logger.warning("[ItemUse] progression item #{use.item_id} refused: #{inspect(reason)}")
+            refuse_cast(state, guid, request, Caster.cast_results().spell_unknown)
+
+            # Keep its normal cast cleanup, but do not report an executed spell.
+            actions =
+              Enum.reject(actions, fn
+                {:to_all, :server_spell_go, _} -> true
+                {:spell_success, _, _} -> true
+                _ -> false
+              end)
+
+            {state, actions}
+        end
+
+      nil ->
+        {state, actions}
     end
   end
 

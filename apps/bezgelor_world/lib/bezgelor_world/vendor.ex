@@ -600,25 +600,34 @@ defmodule BezgelorWorld.Vendor do
   a currency would go negative.
   """
   def apply_currency(character_id, deltas, reason \\ :vendor) do
-    Enum.flat_map(deltas, fn {type, delta} ->
-      case Db.currency_field(type) do
-        nil ->
-          Logger.warning("[Vendor] currency #{inspect(type)} isn't stored, skipped")
-          []
+    {packets, changes} = stage_currency(character_id, deltas)
+    publish_currency(character_id, changes, reason)
+    packets
+  end
 
-        field ->
-          {:ok, currency} = Db.modify_currency(character_id, field, delta)
-          # currency.changed with its source or sink (the event stream).
-          BezgelorWorld.EconomyEvents.currency(
-            character_id,
-            type,
-            delta,
-            Map.fetch!(currency, field),
-            reason
-          )
+  @doc "Apply deltas and return client packets and event data without emitting it yet."
+  def stage_currency(character_id, deltas, opts \\ []) do
+    changes =
+      Enum.flat_map(deltas, fn {type, delta} ->
+        case Db.currency_field(type) do
+          nil ->
+            Logger.warning("[Vendor] currency #{inspect(type)} isn't stored, skipped")
+            []
 
-          [ServerCombatReward.currency(type, Map.fetch!(currency, field))]
-      end
+          field ->
+            {:ok, currency} = Db.modify_currency(character_id, field, delta, opts)
+            [{type, delta, Map.fetch!(currency, field)}]
+        end
+      end)
+
+    {Enum.map(changes, fn {type, _delta, total} -> ServerCombatReward.currency(type, total) end),
+     changes}
+  end
+
+  @doc "Emit the currency events for a committed vendor operation."
+  def publish_currency(character_id, changes, reason) do
+    Enum.each(changes, fn {type, delta, total} ->
+      BezgelorWorld.EconomyEvents.currency(character_id, type, delta, total, reason)
     end)
   end
 end
