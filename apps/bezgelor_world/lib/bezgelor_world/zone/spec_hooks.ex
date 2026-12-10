@@ -19,8 +19,8 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   What a character's sets give it while it plays is a set of spells that must
   be on it: the augment spell of each AMP of the active set
   (`EldanAugmentation.spell4IdAugment`) and the passive of the chosen stance
-  (`Class.spell4IdInnateAbilityPassive0N`), and for a Warrior, Engineer, Medic or
-  Spellslinger the class's "On Start" passive (`class_start_passive?/1`). A change is reconciled by removing
+  (`Class.spell4IdInnateAbilityPassive0N`), and for supported classes the class's
+  "On Start" passive (`class_start_passive?/1`). A change is reconciled by removing
   the spells that left the set and casting the ones that joined it (as the
   player, not user initiated) through a `{:spec_auras, ...}` message to the
   zone, which runs them with its own aura and caster code.
@@ -110,9 +110,10 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # Burst's Crit Fluff 69706 on a group-333 critical while Flame Burst is on the action set, which the
   # ability's cast prerequisite (29143) asks for (reports 1354, 1469, 1588, 1635); its rows on
   # trigger 214 do not fire (`Spell.Procs`). `config :bezgelor_world, :spellslinger_on_start,
-  # false` leaves it out. Esper 75261 and Stalker 70634 are not cast.
+  # false` leaves it out. Stalker's row 179699 resets slotted Decimate on a
+  # deflect, once every three seconds. Esper 75261 is not cast.
   # Designed values: "Class On Start passives".
-  @class_start %{1 => 46_707, 2 => 58_450, 4 => 52_081, 7 => 69_704}
+  @class_start %{1 => 46_707, 2 => 58_450, 4 => 52_081, 5 => 70_634, 7 => 69_704}
 
   @doc "Whether the Spellslinger's On Start passive is enabled."
   @spec spellslinger_on_start_enabled?() :: boolean()

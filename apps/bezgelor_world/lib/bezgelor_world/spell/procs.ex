@@ -49,7 +49,7 @@ defmodule BezgelorWorld.Spell.Procs do
   | 20 | the holder landed a heal (on itself or another unit; a tick of a heal over time too) | the item specials named "On Heal Other ..." (8798-8845, their spells cast at the healed unit, target 4); the AMPs' tooltips: "When healing, you have a chance to summon a Companion" (Companion), "Landing a direct heal grants Savior to the target" (Savior, target 12), "Landing a heal grants ..." (Scalpel! Forceps!), "Your heals have a chance to grant a Defense" (Hard to Hit); "direct" ones name group 248 (Emission, Triage, Runic Healing; not Mending Probes' heal over time) |
   | 44 | the holder left combat | "On Exit Combat: Stealth - Cooldown" (63366) |
   | 51 | the holder avoided (deflected) an attack | Nano Skin: Evasive's "Deflect Addition" (87860) |
-  | 145 | the holder landed a critical hit or heal | the item specials that act "on critical" (Probing Strike, Pyropulse, Staggering, Vampirism; their tooltips count critical heals); the Warrior's "On Start" 46707 gives Breaching Strikes' Fluff 54378, which its cast needs. Direct hits and heals only: periodic ticks do not fire it |
+  | 145 | the holder landed a critical hit or heal | the item specials that act "on critical" (Probing Strike, Pyropulse, Staggering, Vampirism; their tooltips count critical heals); the Warrior's "On Start" 46707 gives Breaching Strikes' Fluff 54378, which its cast needs. Direct hits and heals, with a separate periodic listener for The Power! (row 208461, Telekinetic Storm group 607) |
   | 249 | an attack on the holder glanced (target 12: the attacker) | the tooltips: Feedback and Atomic Spear are "Usable after Glancing an attack" (369389, 231502; lit by the On Start rows), Plasma Wall's "Glancing an attack deals ... damage to the attacker" (311216). Direct hits only. `config :bezgelor_world, :glance_procs, false` fires none |
   | 217 / 218 | the holder entered / left stealth | Nano Skin stances' "Stealth Buff" / "Remove Stealth Buff" |
   | 11 / 214 | the holder moved / stood still again (fired for the Esper's Tactician only, `Spell.EsperProcs`) | Tactician (57745): trigger 11 force-removes its buff "while standing still" (text 500957), trigger 214 casts the "Standing still for 1s" proxy again (text 500944); "Remove if moving" rows (31317) carry trigger 11 |
@@ -136,7 +136,7 @@ defmodule BezgelorWorld.Spell.Procs do
   @player_death_rows 231_582..231_590
 
   # These always-present passives expose only selected rows (Zone.SpecHooks).
-  # The Medic's Dual Shock row is gated separately by effect in enabled?/2.
+  # The Medic's Dual Shock and Stalker's Decimate rows are gated separately by effect.
   @only_triggers %{
     58_450 => [@dealt_multi_hit, @glanced],
     52_081 => [@dealt_multi_hit],
@@ -144,15 +144,18 @@ defmodule BezgelorWorld.Spell.Procs do
   }
 
   # Only the verified On Start rows listen. Other sources use their generic Glance rows.
-  # Engineer On Start also has a separate Feedback Tier 4 modifier on 249.
   @glance_start_spells [46_707, 58_450]
-  @glance_readiness_rows [119_202, 178_862]
+  @glance_start_rows [119_202, 178_862, 204_049]
 
-  # Medic On Start: the table filters this Dual Shock listener by source group and active bar.
-  @multi_heal_readiness_rows [141_665]
+  # The Power! has separate critical listeners for groups 333 and 607.
+  # Only its Telekinetic Storm row listens to critical periodic ticks.
+  @storm_crit_proc_row 208_461
 
-  # Only Augmented Blade's verified automatic shutoff listens for this event.
-  @vital_changed_rows [210_339]
+  # Dual Shock readiness and the Medic's Armor Coating AMP use the direct Multi-Heal event.
+  @multi_heal_rows [141_665, 141_551]
+
+  # Only verified automatic shutoffs listen for this event.
+  @vital_changed_rows [210_339, 210_455, 210_642]
 
   # Whirlwind's Empower tooltip excludes Whirlwind itself from the direct
   # hits that consume it. The cast and its ordinary damage proxy have
@@ -170,6 +173,7 @@ defmodule BezgelorWorld.Spell.Procs do
       avoided: @avoided,
       vital_changed: @vital_changed,
       dealt_crit: @dealt_crit,
+      dealt_periodic_crit: @dealt_crit,
       dealt_multi_hit: @dealt_multi_hit,
       glanced: @glanced,
       dealt_multi_heal: @dealt_multi_heal,
@@ -215,6 +219,9 @@ defmodule BezgelorWorld.Spell.Procs do
     auras
     |> Auras.procs(id)
     |> filter_player_death(id, holder, now, Keyword.get(opts, :player_death_caster_alive?))
+    |> Enum.filter(
+      &(trigger != :dealt_periodic_crit or Map.get(&1, :effect_id) == @storm_crit_proc_row)
+    )
     |> Enum.filter(&enabled?(&1, id))
     |> Enum.filter(&only_spell?(id, Map.get(&1, :spell4_id)))
     |> Enum.filter(&(Auras.proc_ready?(&1, now) and set_off?(&1.proc, source)))
@@ -300,10 +307,13 @@ defmodule BezgelorWorld.Spell.Procs do
 
   defp enabled?(%{spell4_id: spell4_id, effect_id: effect_id}, @glanced)
        when spell4_id in @glance_start_spells,
-       do: effect_id in @glance_readiness_rows
+       do: effect_id in @glance_start_rows
+
+  defp enabled?(%{spell4_id: 70_634} = aura, id),
+    do: id == @avoided and Map.get(aura, :effect_id) == 179_699
 
   defp enabled?(aura, @dealt_multi_heal),
-    do: Map.get(aura, :effect_id) in @multi_heal_readiness_rows
+    do: Map.get(aura, :effect_id) in @multi_heal_rows
 
   defp enabled?(aura, @vital_changed), do: Map.get(aura, :effect_id) in @vital_changed_rows
   defp enabled?(aura, id), do: id in Map.get(@only_triggers, Map.get(aura, :spell4_id), [id])

@@ -281,6 +281,25 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
     assert Enum.sort(hit) == Enum.sort([burrow.guid, near.guid])
   end
 
+  test "a Stalker Soldier's delayed Burrow Buster hit closes a Canimid Burrow" do
+    soldier = player(0x2000_0001, 5, @pos)
+    base = creature(0x4000_0021, at(8.0, 0.0), 219)
+    burrow = %{base | creature_id: 20_627}
+    guid = burrow.guid
+
+    hits =
+      for {:impact, ms, ^guid, landed, _blocked} <-
+            channel(28_564, soldier, [burrow], guid),
+          ms > 0,
+          {:resolve_hit, ^guid, hit} <- landed,
+          do: hit
+
+    assert [hit] = hits
+    victim = Unit.damage_impact_fields(%{entity: burrow})
+    actions = Caster.resolve_hit(victim, hit)
+    assert [burrow.health] == for({:damage, ^guid, amount, _} <- actions, do: amount)
+  end
+
   # The real burrow (creature 20627, faction 219, a quest objective unit), not a hostile stand-in.
   test "the Burrow Buster Grenade (28564) hits a real Canimid Burrow (20627)" do
     soldier = player(0x2000_0001, 1, @pos)

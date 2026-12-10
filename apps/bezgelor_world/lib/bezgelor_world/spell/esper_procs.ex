@@ -15,7 +15,8 @@ defmodule BezgelorWorld.Spell.EsperProcs do
       `config :bezgelor_world, :mental_overflow_use, false`.
     * B-I-N-G-O (41579; report 593) and Quick Response (61006; report 590): trigger 49, read as
       "the holder landed a critical hit". Their rows name the builders (group 235) and the damage
-      finishers (252), as their tooltips do (texts 364171, 530840).
+      finishers (252), as their tooltips do (texts 364171, 530840). Damage ticks can qualify when
+      their source belongs to the listener's group.
     * Follow Through (56992; report 179): trigger 27, a hit of the assault finishers (group 608;
       text 531416).
     * True Sight (57786; report 583): trigger 95, a Resource1 point gained (the client's unused
@@ -78,11 +79,19 @@ defmodule BezgelorWorld.Spell.EsperProcs do
       Application.get_env(:bezgelor_world, :esper_amp_procs, true)
   end
 
-  @doc "The trigger an Esper AMP's proc takes from a hit (`:dealt_damage`, `:dealt_crit`), or nil."
+  @doc "The trigger an Esper AMP's proc takes from a hit, or nil."
   @spec hit_trigger(atom()) :: atom() | nil
   def hit_trigger(hit) do
     if Application.get_env(:bezgelor_world, :esper_amp_procs, true),
-      do: Map.get(%{dealt_damage: :spell_landed, dealt_crit: :crit_landed}, hit)
+      do:
+        Map.get(
+          %{
+            dealt_damage: :spell_landed,
+            dealt_crit: :crit_landed,
+            dealt_periodic_crit: :crit_landed
+          },
+          hit
+        )
   end
 
   @doc "Is the proc on the Esper's casts (Mental Overflow's) switched on?"

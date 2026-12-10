@@ -246,6 +246,20 @@ Within each area the most gameplay-relevant entries come first.
   pierce cuts mitigation as `1 - resist x (1 - pierce)`.** Basis: Reloaded
   "Deep Dive: Combat Stat Revamp" (reference) and a 2017 player damage model
   (greenyneko, reference, medium). Where: `calculate/4`. Status: reference.
+- **Verified spell rows add their armor pierce to the attacker's total.**
+  Build 16042's Damage rows carry the share as a float in `dataBits04`.
+  Breaching Strikes (tooltip 235617) pierces 20% on both base hits.
+  Surged Charged Shot (269506), True Shot (289995), surged Wild Barrage
+  (308188), Telekinetic Storm (553616), Blade Dance (507897), Shred (510470),
+  Impale (510597), Savage Strikes (517754), Flak Cannon (491265) and the
+  Warrior gadget Bellow (473258) establish specific fractional rows.
+  The eligible Risen Murder Rune DoT (228151,
+  tooltip 759933) pierces 100%. Unassigned fractions and 1.0 values, including
+  retired effects, retain their previous behavior. For the verified rows,
+  add the share to rating-based pierce and excess Strikethrough and cap
+  at 100%. This composition has not been verified against retail damage.
+  Where: `spell/damage_calculator.ex`. Status: client (identified rows),
+  designed (composition).
 - **Vigor scales rolled damage by `1 + health_fraction × vigor_bonus`.**
   Build 16042's `GetVigor` (`0x14064b820`) gets a multiplier from GameFormula
   1244, RatingVigor (57) and BaseVigor (196), then displays its difference
@@ -506,8 +520,11 @@ Within each area the most gameplay-relevant entries come first.
   the client shows the settled amount and generates the primary log itself.
   Periodic heals, including instant descendants of periodic proxies, do not
   roll Multi-Heal. Shield heals and life drains are also excluded. The separate
-  proc trigger 253 is scoped to Dual Shock's readiness row.
-  Basis: Spell4Effects 141665 and the client's CombatLogMultiHeal layout.
+  proc trigger 253 is scoped to Dual Shock readiness (141665) and Armor
+  Coating (141551). Armor Coating applies its six-second mitigation to the
+  healed unit at most once every two seconds.
+  Basis: those Spell4Effects rows, tooltip 534839 and the client's
+  CombatLogMultiHeal layout.
   Where: `Spell.DamageCalculator`, `Spell.SupportEffects`, `Spell.Procs` and
   `ServerCombatLog`. Status: designed (the heal calculation and dispatch
   scope), client (the event entry layout and readiness row).
@@ -698,14 +715,14 @@ Within each area the most gameplay-relevant entries come first.
   apply the healing rows. Exhausted keeps 85% of damage on Normal or
   70% on Veteran before rounding. Separate modifiers such as Kinetic Rage
   still apply.
-- **Augmented Blade stops below 250 Kinetic Energy outside Overdrive.**
-  Its Blade-on proc (210339) is the only enabled vital-change listener.
-  Its prerequisite (37374) checks the strict energy limit and Overdrive
-  aura before casting the ordinary off helper (57357). Energy changes
-  and the periodic resource pass check the listener, including when
-  Overdrive expires at zero energy. Pending Blade-on ticks cannot add
-  stacks once the cutoff holds. The off helper lets existing Rage stacks
-  decay normally. Basis: build 16042 rows and the related #550 fix.
+- **Augmented Blade and Power Link stop below 250 Kinetic Energy outside
+  Overdrive.** Their On-state procs (210339, 210455 and 210642) use the same
+  strict energy and Overdrive prerequisite (37374) before casting their
+  ordinary off helpers (57357 and 79789). Energy changes and the periodic
+  resource pass check the listeners, including when Overdrive expires at zero
+  energy. Power Link's helper removes the caster's toggle and periodic auras.
+  Pending Blade-on ticks cannot add stacks once the cutoff holds, and existing
+  Rage stacks decay normally. Basis: build 16042 rows and the related #550 fix.
 - **A stack is carried by the newest cast:** the old application's buff is
   removed (ServerSpellBuffRemove) and the new one gets the count
   (ServerSpellBuffsUpdate). Where: `spell/auras.ex`, `spell/aura_packets.ex`.
@@ -816,7 +833,8 @@ Within each area the most gameplay-relevant entries come first.
 - **Proc triggers** (Spell4Effects 14 dataBits00): 0 holder died, 12 dealt
   damage, 16 took damage, 20 landed a heal (on itself or another, a heal over
   time's ticks too, even at full health: designed), 44 left combat, 51 avoided an attack, 145 landed a
-  critical hit or heal (direct ones: periodic ticks do not fire it), 217 / 218
+  critical hit or heal (direct ones, plus The Power!'s explicit periodic row
+  208461 for critical Telekinetic Storm ticks in group 607), 217 / 218
   entered / left stealth; other triggers never fire. Target dataBits03 4 and
   12 are the event's other unit, else the holder; dataBits02 chance. Basis:
   proc and target spell names (see `spell/procs.ex`; for 12 the AMP tooltips,
@@ -825,7 +843,9 @@ Within each area the most gameplay-relevant entries come first.
   Armor: "critical hit or heal"). Where: `spell/procs.ex`. Status: designed.
 - **How often a proc fires**: at most dataBits05 times (at least once) in a
   window of dataBits04 ms that opens at its first firing; 0xFFFFFFFF is no
-  window and no limit; a proc is never used up. Basis: the client's tooltips
+  window and no limit. The count does not consume the listener. One-use
+  effects can consume a marker or a stack in the child cast, as Whirlwind
+  Empower and Mental Overflow do. Basis: the client's tooltips
   ("This can only occur $(eff=91364.data05rawint) times every
   $(eff=91364.data04ms)s", "Can occur ... data05 times every ... data04"; 334
   print dataBits04 alone as "Can only occur every Ns"); no row has a dataBits05
@@ -861,9 +881,10 @@ Within each area the most gameplay-relevant entries come first.
   `spell/procs.ex` `from_proc?/2`, `zone/instance.ex` `damage_procs/4`. Status:
   designed.
 - **Class On Start passives: the Warrior's (46707), selected rows of the
-  Engineer's (58450) and the Medic's (52081), and the Spellslinger's
-  critical-hit row (69704)**, on world entry with the AMP and stance passives
-  (their procs, as every proc, are never used up).
+  Engineer's (58450) and Medic's (52081), the Stalker's deflect row
+  (70634), and the Spellslinger's critical-hit row (69704)**, on world
+  entry with the AMP and stance passives. Their activation counts reset
+  per window.
   The Warrior's trigger-145 row gives Breaching Strikes' Fluff 54378, which
   the ability's cast prerequisite 22726 asks for. The Medic's trigger-251 row
   (130893) gives Atomize's Fluff 54913 (prerequisite 22952) while Atomize is
@@ -875,10 +896,18 @@ Within each area the most gameplay-relevant entries come first.
   (caster prerequisite 36529).
   Glanced direct attacks trigger Warrior row 119202
   and Engineer row 178862 to ready slotted Atomic Spear and Feedback.
-  The separate Feedback tier modifier remains disabled. Other Glance sources,
-  such as Plasma Wall, remain eligible. The other Engineer and Medic rows do not fire
-  (Gamma Rays' tier-8 actuator names only its spells and no holder condition). Esper 75261 and
-  Stalker 70634 have no trigger-251 row and are not cast. The Spellslinger's
+  The separate Feedback Tier 4 row 204049 shortens a running Feedback cooldown
+  by 500 ms at most once per second (build 16042 tooltip 491709 and effect
+  204043). The ability must be slotted with a selected rank of at least 5
+  (displayed Tier 4), as required by prerequisite 36465. A Glance without a
+  running Feedback cooldown does not start the modifier's window.
+  Plasma Wall's own Glance row can deal damage to the attacker. The
+  remaining Engineer and Medic startup rows stay disabled. Gamma Rays'
+  tier-8 actuator, for example, names its spells but has no rank condition.
+  Stalker row 179699 checks that Decimate is slotted when the Stalker
+  deflects. It resets Decimate's cooldown at most once every three seconds
+  (build 16042 tooltip 451641 and effects 179699 and 231551). Esper 75261
+  is not cast. The Spellslinger's
   69704 is cast for its trigger-145 row (175756) only (2026-12-08, reports
   1354, 1469, 1588, 1635: "Flame Burst never becomes usable after a crit"): it
   gives Flame Burst's Crit Fluff 69706 (5 s), which the ability's cast
@@ -897,7 +926,7 @@ Within each area the most gameplay-relevant entries come first.
   cast them on entry is not shown by any table or capture (first proposed in
   #460, "retail packet data", not supplied). Where: `zone/spec_hooks.ex`
   `@class_start`, `spell/procs.ex` `@only_triggers` and
-  `@glance_readiness_rows` and `@multi_heal_readiness_rows`. Status: designed.
+  `@glance_start_rows` and `@multi_heal_rows`. Status: designed.
 - **ForcedMove kinds (dataBits00):** 0, 1, 3 along the caster's facing; 4, 12
   away (the caster backwards, others away from the caster); 9, 10 to the
   primary target (the caster) or pulled to the caster (others); 8, 13 pulled;
@@ -14063,11 +14092,12 @@ Eldan Teleporters (`docs/research/2026-10-14-exo-lab-teleporters.md`). Where:
   dealt to the Medic reduced", Nerve Induction); 6, 7, 8 the damage the caster deals to the holder ("increasing all
   damage you deal to them", Analyze Weakness: 6, 7 and 8; "All technology damage you deal to foes inside the field",
   Nerve Induction: 7 alone); 12 the healing the caster gives the holder ("Healing received from the caster
-  increased", Fusion Probe). The factor applies after armor and the damage-taken property, before the crit
-  (`Spell.DamageCalculator.personal_multiplier/3`), and to a Heal after the healing properties. Not read: the 14 rows
-  limited to some spells (dataBits04/05: Ruin's and Unsteady Miasma's "$(spell=...) damage increased", whose code
-  disagrees with the rest) and the test codes 9 and 13. Status: derived from the tooltips; where in the damage order
-  the client applies it is our choice.
+  increased", Fusion Probe). Generic damage modifiers apply after armor and the damage-taken property, before
+  the critical roll. Verified class rows for Ruin, Unsteady Miasma, Cheap Shot, Nano Spike, and Sigil of Recovery
+  use their tooltip-backed direction and spell scope. Damage and eligible direct heals use those marks at impact
+  when the effect lands later. Nerve Induction's field membership, other unverified spell selectors, and the test
+  codes 9 and 13 still need separate rules. Status: derived from the tooltips. The placement in the damage order
+  is designed.
 - **Elderoot Refuge aftermath** (2026-12-05). Once "Everything You Ever Wanted to Know" (8784) is achieved, the client
   shows the units whose visibility prerequisite is 8784 achieved or completed (18402, 10009): Elderoot's burning crown
   (Creature2 30127), fires over the refuge's camp (46049), dead settlers and defenders (46016-46022, 51365), weeping

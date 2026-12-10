@@ -44,7 +44,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   """
 
   alias BezgelorData.Store
-  alias BezgelorWorld.Spell.{Auras, ThreatControl}
+  alias BezgelorWorld.Spell.{Auras, PersonalSpellModifiers, ThreatControl}
 
   # SpellEffectType
   @transference 0x05
@@ -151,6 +151,45 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   # That child also has other callers, so only inherit from Smackdown's root.
   @melee_proxy_roots %{15_997 => 37_482}
 
+  # Build 16042 damage owners with tooltip-backed dataBits04 armor penetration.
+  @armor_pierce_bases [
+    # surged Charged Shot C2-C4
+    20_727,
+    20_728,
+    20_729,
+    # True Shot
+    21_650,
+    21_651,
+    21_652,
+    21_653,
+    21_677,
+    21_681,
+    # surged Wild Barrage
+    20_744,
+    # Breaching Strikes
+    47_155,
+    26_562,
+    # Telekinetic Storm
+    19_038,
+    19_041,
+    19_042,
+    19_043,
+    19_044,
+    # Blade Dance
+    19_166,
+    # Shred, Impale
+    23_150,
+    23_759,
+    # Savage Strikes, Flak Cannon
+    36_861,
+    47_512,
+    # Bellow (Warrior class gadget)
+    34_512
+  ]
+  # Most 1.0 rows are unverified. The Stalker Risen Murder rune explicitly pierces 100%.
+  @full_armor_pierce_effects [228_151]
+  @full_pierce_bits 0x3F80_0000
+
   # CombatResult
   @critical 1
   @hit 2
@@ -231,7 +270,12 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
       damage = trunc(base * (random.(95, 103) / 100) * vigor_factor(attacker))
       # Strikethrough beyond the victim's deflect pierces armor.
-      pierce = min(rating_percent(attacker, @rating_armor_pierce) + max(strikethrough - deflect, 0.0), 1.0)
+      pierce =
+        min(
+          rating_percent(attacker, @rating_armor_pierce) + max(strikethrough - deflect, 0.0) +
+            effect_armor_pierce(effect),
+          1.0
+        )
 
       damage = round(damage * (1 - mitigation(victim, damage_type) * (1 - pierce)))
       damage = round(damage * taken_multiplier(victim, damage_type))
@@ -241,7 +285,11 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
       # A Multi-Hit is a second, smaller hit: a share of the hit before the crit.
       # Damage-over-time ticks do not Multi-Hit (designed).
       multi = if Keyword.get(opts, :periodic, false), do: nil, else: multi_hit(attacker, base, damage, random)
-      {damage, result} = crit(attacker, victim, damage, random)
+      from_lethal_stealth? =
+        opts[:lethal_stealth_crit] == true and opts[:periodic] != true and
+          opts[:periodic_origin] != true
+
+      {damage, result} = crit(attacker, victim, damage, random, from_lethal_stealth?)
       {damage, glance} = glance(victim, damage, random)
 
       d = %{
@@ -274,6 +322,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
     d
     |> apply_threat_control(attacker, victim, opts)
     |> scale_hit_damage(factor)
+    |> apply_class_personal_damage(attacker, victim, opts, at)
   end
 
   defp apply_threat_control(d, attacker, victim, opts) do
@@ -288,6 +337,18 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   end
 
   defp hit_time(opts), do: Keyword.get_lazy(opts, :now, fn -> System.monotonic_time(:millisecond) end)
+
+  defp apply_class_personal_damage(d, attacker, victim, opts, at) do
+    attacker =
+      case Keyword.fetch(opts, :attacker_personal_modifiers) do
+        {:ok, auras} -> Map.put(attacker, :personal_damage_modifiers, auras)
+        :error -> attacker
+      end
+
+    spells = [opts[:spell4_id], opts[:root_spell4_id]]
+    factor = PersonalSpellModifiers.damage_factor(attacker, victim, d.damage_type, spells, at)
+    scale_hit_damage(d, factor)
+  end
 
   defp scale_hit_damage(d, 1.0), do: d
 
@@ -309,6 +370,9 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
   @doc "Split an unsplit main roll between the victim's ordinary shield and the remaining damage."
   @spec apply_shield(unit(), description()) :: description()
+  # A temporarily disabled shield does not absorb hits or spend its stored capacity.
+  def apply_shield(%{shield_overloaded?: true}, d), do: %{d | shield_absorb_amount: 0}
+
   def apply_shield(victim, d) do
     # ShieldMitigationMax stays within 0-100% so a debuff cannot add damage or
     # a stacked modifier take more than the hit. Multi-Hit bypasses this shield.
@@ -363,18 +427,14 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
       do: rating_percent(attacker, @rating_multi_hit_amount)
   end
 
-  @doc "Roll an extra heal using the shared Multi-Hit stats and the uncapped primary heal."
-  @spec multi_heal_amount(unit(), non_neg_integer(), keyword()) :: non_neg_integer()
-  def multi_heal_amount(caster, amount, opts) when amount > 0 do
+  @doc "Roll a Multi-Heal share using the caster's Multi-Hit stats."
+  @spec roll_multi_heal_severity(unit(), non_neg_integer(), keyword()) :: number() | nil
+  def roll_multi_heal_severity(caster, amount, opts) when amount > 0 do
     random = Keyword.get(opts, :random, &next/2)
-
-    case multi_hit_severity(caster, random) do
-      nil -> 0
-      severity -> max(round(amount * severity), 0)
-    end
+    multi_hit_severity(caster, random)
   end
 
-  def multi_heal_amount(_caster, _amount, _opts), do: 0
+  def roll_multi_heal_severity(_caster, _amount, _opts), do: nil
 
   @doc "Is the unit under Vulnerability (CCState 9, a Moment of Opportunity)?"
   @spec vulnerable?(map()) :: boolean()
@@ -466,7 +526,8 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @spec heal(unit(), unit(), map(), keyword()) :: description()
   def heal(caster, target, effect, opts \\ []) do
     random = Keyword.get(opts, :random, &next/2)
-    base = base_damage(caster, target, effect)
+    multiplier = BezgelorWorld.Spell.RunicHealing.heal_multiplier(effect, caster)
+    base = base_damage(caster, target, effect, multiplier)
     amount = trunc(base * (random.(95, 103) / 100))
 
     {amount, result} =
@@ -534,8 +595,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
     with false <- npc?(attacker),
          true <- Enum.any?(@attack_category_properties, &(Map.get(properties, &1, 1.0) != 1)),
-         spell_id when is_integer(spell_id) and spell_id > 0 <- field(effect, :spellId),
-         {:ok, %{base_spell_id: base}} <- Store.get(:spells, spell_id),
+         {:ok, base} <- effect_base(effect),
          {:ok, %{school: school}} <- Store.get_spell4_base(base),
          property when is_integer(property) <-
            attack_category_property(school, base, opts[:root_spell4_id]),
@@ -567,6 +627,32 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   end
 
   defp melee_proxy?(_child_base, _root), do: false
+
+  defp effect_armor_pierce(%{effectType: @damage, dataBits04: bits} = effect)
+       when is_integer(bits) and bits > 0 and bits <= @full_pierce_bits do
+    eligible =
+      if bits == @full_pierce_bits do
+        Map.get(effect, :id) in @full_armor_pierce_effects
+      else
+        case effect_base(effect) do
+          {:ok, base} -> base in @armor_pierce_bases
+          _ -> false
+        end
+      end
+
+    if eligible, do: bits_to_float(bits), else: 0.0
+  end
+
+  defp effect_armor_pierce(_effect), do: 0.0
+
+  defp effect_base(%{spellId: spell_id}) when is_integer(spell_id) and spell_id > 0 do
+    case Store.get(:spells, spell_id) do
+      {:ok, %{base_spell_id: base}} -> {:ok, base}
+      _ -> :error
+    end
+  end
+
+  defp effect_base(_effect), do: :error
 
   @doc """
   An effect's base value as the client computes it (WildStar64.exe
@@ -803,10 +889,10 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
     rating_value(1234, level(victim), rating, base)
   end
 
-  defp crit(attacker, victim, damage, random) do
+  defp crit(attacker, victim, damage, random, forced? \\ false) do
     rate = rating_percent(attacker, @rating_crit_chance_increase) - rating_percent(victim, @rating_crit_chance_decrease)
 
-    if rate > 0 and success?(rate, random) do
+    if forced? or (rate > 0 and success?(rate, random)) do
       # A crit never deals less than the hit (severity at least 100%);
       # critical mitigation shrinks the bonus.
       severity = max(rating_percent(attacker, @rating_crit_severity_increase), 1.0)

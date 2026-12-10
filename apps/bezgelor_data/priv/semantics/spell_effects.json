@@ -2930,9 +2930,23 @@
          "reason": "Blade-Wind's Shock 40599 (Static Field 40598's proxy on him, no Spell4Telegraph row, AoE constraints 360 degrees, 50 m, 5 targets) takes its telegraph-flag targets round the casting creature. The same rule for every creature self-cast with no telegraph and no point (6,780 Spell4 rows, 629 in our creature data) is held back to 1.1.6 for a survey (PR 837 split); widening the list or a table rule would remove the entry."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex", "match": "@melee_proxy_roots",
          "ids": [15997, 37482], "issue": "#618",
-         "reason": "All nine build 16042 Smackdown ranks with melee base 37482 proxy their main hit through school-zero base 15997. Only this verified root-child pair inherits Melee Damage."}
+         "reason": "All nine build 16042 Smackdown ranks with melee base 37482 proxy their main hit through school-zero base 15997. Only this verified root-child pair inherits Melee Damage."},
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex",
+          "match": "@armor_pierce_bases",
+          "ids": [20727, 20728, 20729, 21650, 21651, 21652, 21653, 21677, 21681, 20744, 47155, 26562, 19038, 19041, 19042, 19043, 19044, 19166, 23150, 23759, 36861, 47512, 34512],
+          "issue": "#237",
+          "reason": "These class Damage owners have fractional armor pierce from their Build 16042 tooltip and row evidence, including the Warrior gadget Bellow (tooltip 473258). Other nonzero rows, including unverified Mind Burst data, are not classified as pierce."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex",
+          "match": "@full_armor_pierce_effects",
+          "ids": [228151],
+          "issue": "#237",
+          "reason": "The equippable Risen Murder Rune set's tooltip 759933 identifies this one periodic Damage row as full armor pierce. This does not settle the numerous other rows with a value of 1.0."
+        }
       ],
-      "next_experiment": "Settle the per-row armor pierce (dataBits04) and the server's final rounding in a client session: a Warrior ability with 'Pierces 20% Armor' against an armored creature.",
+      "next_experiment": "Compare per-row armor pierce (dataBits04) and its interaction with rating-based pierce against verified retail damage. Check final rounding separately.",
       "columns": {
         "dataBits00": {
           "name": "multiplier",
@@ -3048,7 +3062,7 @@
         },
         "dataBits04": {
           "name": "armor pierce",
-          "meaning": "Hypothesis: the share of the target's armor the hit ignores (a float).",
+          "meaning": "A float share of armor ignored for tooltip-confirmed Damage rows. The field's other uses and the retail stacking rule are not established.",
           "status": "hypothesis",
           "hypotheses": [
             {
@@ -3058,7 +3072,7 @@
                 "58 tooltips call it armor pierce"
               ],
               "counter_evidence": [
-                "1,404 of 2,194 rows hold 1.0, which would ignore all armor"
+                "1,404 of 2,194 nonzero rows hold 1.0. The tooltip confirms full pierce for some, but there is no safe generic interpretation of those rows."
               ]
             }
           ],
@@ -3077,12 +3091,21 @@
               "kind": "client-table",
               "source": "en-US ability tooltips (texts.json)",
               "note": "58 tooltips print it as a percentage of armor pierced: \"Pierces $(eff=96242.data04pct) Armor\" (0.2 -> 20%); \"pierce $(eff=80556.data04pct) armor\" (0.35)"
+            },
+            {
+              "kind": "client-table",
+              "source": "Build 16042 Spell4Effects, Spell4, Spell4Base and en-US texts",
+              "note": "Tooltip 235617 covers both 20% Breaching Strikes rows 177393 and 96242. Tooltip 269506 describes armor pierce from surged Charged Shot charge two onward. Tooltip 759933 confirms that the Risen Murder Rune's periodic row 228151 pierces 100%."
             }
           ],
-          "consumers": [],
-          "tests": [],
+          "consumers": [
+            "BezgelorWorld.Spell.DamageCalculator.calculate/4"
+          ],
+          "tests": [
+            "apps/bezgelor_world/test/spell/damage_calculator_test.exs"
+          ],
           "special_cases": [],
-          "next_experiment": "Compare a 1.0 row's spell (its tooltip, its class) with a 0.2 row's; then in a client session hit an armored target with a 0.2 ability. Not implemented (#237)."
+          "next_experiment": "Verify the additive stacking choice against retail damage with and without rating-based pierce, then identify the meanings of the remaining fractional and 1.0 rows."
         },
         "dataBits05": {
           "name": "dataBits05",
@@ -4136,6 +4159,7 @@
         "apps/bezgelor_world/test/spell/aura_effects_test.exs",
         "apps/bezgelor_world/test/combat/death_procs_test.exs",
         "apps/bezgelor_world/test/combat/glance_procs_test.exs",
+        "apps/bezgelor_world/test/combat/decimate_deflect_test.exs",
         "apps/bezgelor_world/test/combat/multi_heal_dual_shock_test.exs",
         "apps/bezgelor_world/test/spell/augmented_blade_cutoff_test.exs",
         "apps/bezgelor_world/test/spell/whirlwind_empower_test.exs",
@@ -4145,21 +4169,30 @@
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@only_triggers",
          "ids": [58450, 52081, 69704], "issue": "#463",
          "reason": "Outside Glance, the Engineer On Start passive fires only its Multi-Hit row, the Medic fires only the Atomize and Dual Shock readiness rows, and the Spellslinger fires only the Flame Burst critical-hit row."},
-        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@glance_readiness_rows",
-         "ids": [119202, 178862], "issue": "#708",
-         "reason": "For Warrior and Engineer On Start, direct incoming Glance feeds only the Atomic Spear and Feedback readiness listeners, not the separate Feedback tier modifier. Other sources can use their own Glance rows."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@glance_start_rows",
+         "ids": [119202, 178862, 204049], "issue": "#708",
+         "reason": "Warrior and Engineer On Start support the Atomic Spear and Feedback readiness listeners and Feedback's separate Tier 4 cooldown modifier. Other sources keep their own Glance rows."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/zone/instance.ex", "match": "defp proc_cooldown_met?",
+         "ids": [204049, 36465, 582], "issue": "#708",
+         "reason": "Build 16042 tooltip 491709 requires a running Feedback cooldown. An idle Glance does not start or spend row 204049's one-second window."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@player_death_rows",
          "ids": [231582, 231583, 231584, 231585, 231586, 231587, 231588, 231589, 231590], "issue": "#708",
          "reason": "Only unexpired Analyze Weakness listeners from a living mark owner in the same zone dispatch on a player death. Other trigger-0 rows are not enabled for players, and creature death handling stays unchanged."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@glance_start_spells",
          "ids": [46707, 58450], "issue": "#708",
          "reason": "Filter only the always-present Warrior and Engineer On Start Glance listeners, leaving other effects eligible under the generic trigger."},
-        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@multi_heal_readiness_rows",
-         "ids": [141665], "issue": "#708",
-         "reason": "The direct Multi-Heal event feeds only Medic On Start's Dual Shock readiness row. Its spell group (248) and holder prerequisite (23994) still apply."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@multi_heal_rows",
+         "ids": [141665, 141551], "issue": "#708",
+         "reason": "Direct Multi-Heals feed Dual Shock readiness and Armor Coating. Both require spell group 248; Dual Shock checks the active bar, and Armor Coating targets the healed unit."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "defp enabled?(%{spell4_id: 70_634}",
+         "ids": [70634, 179699], "issue": "#708",
+         "reason": "Enable only the Stalker On Start listener for Decimate's incoming deflect cooldown reset."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex", "match": "@decimate_deflect_proc",
+         "ids": [179699, 29902], "issue": "#708",
+         "reason": "Evaluate Decimate's caster-apply prerequisite on each deflect so changes to the action set do not lose the listener or its cooldown window."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@vital_changed_rows",
-         "ids": [210339], "issue": "#550",
-         "reason": "Only Augmented Blade uses the new vital-change event. Its prerequisite 37374 requires less than 250 Kinetic Energy without Overdrive, then its own child turns the toggle off."},
+         "ids": [210339, 210455, 210642], "issue": "#550",
+         "reason": "Augmented Blade and Power Link use prerequisite 37374 and their own toggle-removal children when Kinetic Energy falls below 250 outside Overdrive."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@proc_excluded_source_bases",
          "ids": [210797, 19778, 37163], "issue": "#618",
          "reason": "Build 16042 tooltip 516890 says Whirlwind Empower is consumed by other direct damage. Exclude Whirlwind (base 19778) and its damage proxy (base 37163) only from removal proc 210797, retaining its direct-hit group 333 requirement."},
@@ -5810,8 +5843,8 @@
     },
     "24": {
       "name": "ForcedAction",
-      "meaning": "Forces the target to act; dataBits03 a chance ('Attacks from Stealth have a $(eff=146910.data03pct) chance to land a Critical Hit'). Not implemented.",
-      "status": "hypothesis",
+      "meaning": "A temporary forced combat outcome. The verified Lethal stance row gives its direct attack from stealth a critical hit.",
+      "status": "probable",
       "hypotheses": [],
       "evidence": [
         {
@@ -5829,14 +5862,31 @@
           "kind": "data-correlation",
           "source": "Spell4Effects.tbl (Spell4Effects.json)",
           "note": "95 rows in 83 spells; 87 with a duration, 0 with a tickTime, 0 with parameters"
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects rows 147119 and 146910 and en-US tooltips 436111 / 562203",
+          "note": "Lethal's enter-stealth proc applies row 146910 for direct attacks in group 333. The aura requires the Lethal passive and stealth. Armed default attack 55198 preserves stealth on its launcher; the selected attack proxy breaks stealth by its own Spell4Aura rule."
         }
       ],
-      "consumers": [],
+      "consumers": [
+        "apps/bezgelor_world/lib/bezgelor_world/spell/forced_action.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex"
+      ],
       "tests": [
+        "apps/bezgelor_world/test/spell/crit_procs_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
-      "special_cases": [],
-      "next_experiment": "Read the 75 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/forced_action.ex",
+          "match": "146_910",
+          "ids": [146910],
+          "issue": "#237",
+          "reason": "Build 16042 Lethal tooltip and stealth proc identify the first eligible direct attack. Other ForcedAction rows do not use this rule."
+        }
+      ],
+      "next_experiment": "Resolve when Sentinel spends a deflect across travel, multieffect attacks and ordinary deflection. Identify Rive's trigger 6 event before enabling its follow-up.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
@@ -6220,7 +6270,7 @@
         },
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/auras.ex",
-          "match": "effect_id: 210_337",
+          "match": "@rage_drain_effect",
           "ids": [210337],
           "issue": "#618",
           "reason": "Build 16042 tooltip 679906 specifies a 250 ms drain cadence. A new stack preserves the pending tick."
@@ -6237,7 +6287,7 @@
           "match": "@landed_stack_proxy_rows",
           "ids": [209929, 209930, 209931, 209932, 209933, 228832],
           "issue": "#618",
-          "reason": "Tooltips 516890 and 491229 award Whirlwind Empower and Tier 8 Unstable Anomaly High Voltage per target hit. The preceding damage row must land, so empty ground casts cannot grant High Voltage."
+          "reason": "Tooltips 516890 and 491229 award Whirlwind Empower and the Tier 8 Unstable Anomaly High Voltage stack for each hit. Both require a landed hit on that target, so an empty ground cast cannot award High Voltage."
         },
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
@@ -9582,8 +9632,8 @@
     },
     "55": {
       "name": "ModifySpell",
-      "meaning": "Named ModifySpell by the client's SpellEffectType enum; what it does and how its data columns are read is not established.",
-      "status": "unknown",
+      "meaning": "A modification to another spell. Nano Field row 188986 makes the second press cost no Suit Power for two seconds. Barrier row 228563 makes the next Crisis Wave instant and waives its Actuator cost within five seconds.",
+      "status": "probable",
       "hypotheses": [],
       "evidence": [
         {
@@ -9601,14 +9651,59 @@
           "kind": "data-correlation",
           "source": "Spell4Effects.tbl (Spell4Effects.json)",
           "note": "255 rows in 236 spells; 206 with a duration, 0 with a tickTime, 0 with parameters"
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
+          "note": "Tooltip 515178 names the free second press. The self aura on 73025 names second-press base 23531 and its 2000 ms duration. Ranked second-press casts force-remove that aura."
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4, Spell4Effects, Spell4Modification and en-US tooltip 640563",
+          "note": "Barrier at displayed Tier 4 or higher proxies self aura 87437. Modification rows 526 and 527 zero Crisis Wave's cast time and reduce its two-Actuator cost by two; they do not modify Focus. Proc 228564 names self-removal spell 87439, whose ForceRemove row removes 87437."
         }
       ],
-      "consumers": [],
-      "tests": [
-        "apps/bezgelor_world/test/semantics/generalisation_test.exs"
+      "consumers": [
+        "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/vital.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex"
       ],
-      "special_cases": [],
-      "next_experiment": "No tooltip names its columns: find the client code that reads the type, or a retail capture of one of its 236 spells.",
+      "tests": [
+        "apps/bezgelor_world/test/semantics/generalisation_test.exs",
+        "apps/bezgelor_world/test/spell/nano_field_cost_zone_test.exs",
+        "apps/bezgelor_world/test/spell/barrier_crisis_wave_zone_test.exs"
+      ],
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+          "match": "188_986",
+          "ids": [188986],
+          "issue": "#237",
+          "reason": "The verified Nano Field row grants the second-press Suit Power waiver."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/vital.ex",
+          "match": "base == 23_531",
+          "ids": [23531, 73025],
+          "issue": "#237",
+          "reason": "Only Nano Field's second press uses this self aura to waive Suit Power."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+          "match": "228_563",
+          "ids": [228563],
+          "issue": "#237",
+          "reason": "The verified Barrier row grants the five-second, single-cast Crisis Wave bonus."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "25_579",
+          "ids": [25579],
+          "issue": "#237",
+          "reason": "Only the Crisis Wave family uses Barrier helper 87437 to remove cast time and the Actuator cost."
+        }
+      ],
+      "next_experiment": "Decode Spell4Modification selectors, parameters, and evaluation types before enabling other rows.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
@@ -10344,8 +10439,8 @@
     },
     "64": {
       "name": "ShieldOverload",
-      "meaning": "Named ShieldOverload by the client's SpellEffectType enum; what it does and how its data columns are read is not established.",
-      "status": "unknown",
+      "meaning": "Verified class rows temporarily disable ordinary shield absorption without spending the stored shield.",
+      "status": "probable",
       "hypotheses": [],
       "evidence": [
         {
@@ -10363,14 +10458,32 @@
           "kind": "data-correlation",
           "source": "Spell4Effects.tbl (Spell4Effects.json)",
           "note": "55 rows in 47 spells; 53 with a duration, 0 with a tickTime, 0 with parameters"
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
+          "note": "Unstable Anomaly 491679, Dematerialize 512953 and 630752, Meltdown 533208, Phlebotomize 514827, and Ripsaw 569375 and 741939–741943 identify a timed shield deactivation. Ripsaw rows 210212–210216 have no payload."
         }
       ],
-      "consumers": [],
-      "tests": [
-        "apps/bezgelor_world/test/semantics/generalisation_test.exs"
+      "consumers": [
+        "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/zone/instance.ex"
       ],
-      "special_cases": [],
-      "next_experiment": "No tooltip names its columns: find the client code that reads the type, or a retail capture of one of its 47 spells.",
+      "tests": [
+        "apps/bezgelor_world/test/semantics/generalisation_test.exs",
+        "apps/bezgelor_world/test/spell/shield_overload_test.exs"
+      ],
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
+          "match": "[147_229, 176_991, 179_393]",
+          "ids": [147229, 176991, 179393, 193409, 193410, 193411, 193412, 193413, 210212, 210213, 210214, 210215, 210216],
+          "issue": "#237",
+          "reason": "Tooltip-backed class applications. Other rows and their payloads stay unhandled."
+        }
+      ],
+      "next_experiment": "Establish what happens to regeneration and restoration, and decode nonzero payload columns before enabling other rows.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
@@ -17729,8 +17842,8 @@
     },
     "145": {
       "name": "UnitPropertyConversion",
-      "meaning": "Named UnitPropertyConversion by the client's SpellEffectType enum; what it does and how its data columns are read is not established.",
-      "status": "unknown",
+      "meaning": "The verified class rows add a share of one rating to another, without reducing the source rating.",
+      "status": "probable",
       "hypotheses": [],
       "evidence": [
         {
@@ -17748,14 +17861,32 @@
           "kind": "data-correlation",
           "source": "Spell4Effects.tbl (Spell4Effects.json)",
           "note": "6 rows in 5 spells; 1 with a duration, 0 with a tickTime, 0 with parameters"
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
+          "note": "Eradicate tooltip 450095 and Power Converter tooltip 533141 identify Critical Hit Severity Rating (47) as the source and Multi-Hit Severity Rating (60) as the destination. The row coefficients are 25% and 50%."
         }
       ],
-      "consumers": [],
-      "tests": [
-        "apps/bezgelor_world/test/semantics/generalisation_test.exs"
+      "consumers": [
+        "apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex"
       ],
-      "special_cases": [],
-      "next_experiment": "Read the 8 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
+      "tests": [
+        "apps/bezgelor_world/test/semantics/generalisation_test.exs",
+        "apps/bezgelor_world/test/spell/property_modifiers_test.exs",
+        "apps/bezgelor_world/test/bezgelor_world/zone/spec_hooks_test.exs"
+      ],
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/property_modifiers.ex",
+          "match": "[157_947, 229_304]",
+          "ids": [157947, 229304],
+          "issue": "#237",
+          "reason": "These two class rows are additive rating conversions, without rune stacking or circular inputs."
+        }
+      ],
+      "next_experiment": "Establish the ordering, source property semantics and stacking for non-class conversions before enabling them.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
@@ -17976,7 +18107,7 @@
     },
     "151": {
       "name": "PersonalDmgHealMod",
-      "meaning": "A personal damage or heal multiplier between the unit and the aura's caster while it lasts: dataBits02 the multiplier (a float); dataBits00 what it scales, as the tooltips quoting the rows read: 3, 4, 5 the physical, technology, magic damage the unit deals to the caster; 6, 7, 8 the damage the caster deals to the unit; 12 the healing the caster gives it. Rows limited to some spells (dataBits04/05) and the test codes 9 and 13 are not read.",
+      "meaning": "A damage or health-healing multiplier between the unit and the aura's caster. dataBits02 is the multiplier. dataBits00 selects what it scales: 3, 4 and 5 scale Physical, Tech and Magic damage the unit deals to the caster; 6, 7 and 8 scale damage the caster deals to the unit; and 12 scales healing the caster gives it. Verified class rows can also filter by spell group.",
       "status": "probable",
       "hypotheses": [],
       "evidence": [
@@ -18005,15 +18136,22 @@
           "kind": "client-table",
           "source": "Build 16042 Spell4Effects rows 231591–231617 and Analyze Weakness target tooltips 768757–768765",
           "note": "Every rank applies the same 1.2 multiplier for all three rows and specifies that the increase is to damage from the Stalker who marked the target. The rank determines duration."
+        },
+        {
+          "kind": "client-table",
+          "source": "Build 16042 Spell4Effects and en-US ability tooltips (texts.json)",
+          "note": "Ruin 510894 and Unsteady Miasma 491687 name specific abilities. Nano Spike 768001 identifies both directions. Sigil 767922 specifies owner-only healing. The referenced class Spell4Aura rows confirm that filtered effects name spell groups, not Spell4GroupList row IDs."
         }
       ],
       "consumers": [
         "apps/bezgelor_world/lib/bezgelor_world/spell/aura_effects.ex",
-        "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex"
+        "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex",
+        "apps/bezgelor_world/lib/bezgelor_world/spell/personal_spell_modifiers.ex"
       ],
       "tests": [
         "apps/bezgelor_world/test/combat/analyze_weakness_test.exs",
-        "apps/bezgelor_world/test/semantics/generalisation_test.exs"
+        "apps/bezgelor_world/test/semantics/generalisation_test.exs",
+        "apps/bezgelor_world/test/combat/personal_spell_modifiers_test.exs"
       ],
       "special_cases": [
         {
@@ -18021,10 +18159,10 @@
           "match": "@analyze_weakness_damage_rows",
           "ids": [231591, 231592, 231593, 231594, 231595, 231596, 231597, 231598, 231599, 231600, 231601, 231602, 231603, 231604, 231605, 231606, 231607, 231608, 231609, 231610, 231611, 231612, 231613, 231614, 231615, 231616, 231617],
           "issue": "#237",
-          "reason": "Analyze Weakness increases damage from the marking Stalker. Its rows use the mark on the target when a delayed hit lands, so a mark that appeared or expired in flight is reflected in the hit."
+          "reason": "Build 16042 tooltips identify Analyze Weakness as the marking Stalker's damage bonus. The three school rows grant the bonus once per hit. A delayed hit uses the mark at impact."
         }
       ],
-      "next_experiment": "Implement as a damage multiplier on hits from the caster to the marked target; check what dataBits00 selects (damage vs heal).",
+      "next_experiment": "Track live Nerve Induction field membership and Tier 8 stacks, verify Fusion Probe removal, and decode remaining selectors before enabling other rows.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",

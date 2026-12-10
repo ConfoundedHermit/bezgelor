@@ -77,6 +77,26 @@ defmodule BezgelorWorld.Zone.PlayerAurasTest do
              check(out)
   end
 
+  test "source buffs refresh the destination rating of an active conversion" do
+    conversion = %{property: 60, conversion: {47, 0.5}}
+    source = %{property: 47, priority: 0, percentage: 0.0, flat: 50.0, per_level: 0.0}
+    buff = aura(1, 2, %{modifier: source})
+
+    {initial, _, changes} = PlayerAuras.apply(info(), @guid, buff, 0)
+    assert changes.properties == [47]
+    {_, _, changes} = PlayerAuras.remove(initial, @guid, {:spell4, 1}, :removed)
+    assert changes.properties == [47]
+
+    {converted, _, changes} =
+      PlayerAuras.apply(info(), @guid, aura(58_994, 1, %{type: 145, modifier: conversion}), 0)
+
+    assert changes.properties == [60]
+    {boosted, _, changes} = PlayerAuras.apply(converted, @guid, buff, 0)
+    assert changes.properties == [47, 60]
+    {_, _, changes} = PlayerAuras.remove(boosted, @guid, {:spell4, 1}, :removed)
+    assert changes.properties == [47, 60]
+  end
+
   test "an ActionBarSet aura shows its bar to the holder and hides it when it ends" do
     # "c957 - charge retractor action bar" 44469: ActionBarShortcutSet 409 in the pet bar slot (1).
     {:ok, spell4} = BezgelorData.Store.get(:spells, 44_469)

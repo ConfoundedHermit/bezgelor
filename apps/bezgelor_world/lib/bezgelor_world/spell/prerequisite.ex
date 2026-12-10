@@ -303,6 +303,11 @@ defmodule BezgelorWorld.Spell.Prerequisite do
   @type_is_creature 38
   @checked_is_creature [36_882]
 
+  # Spell233 (client 0x14049d820) compares the selected rank against the required Spell4's rank.
+  # Keep the other, unaudited uses unchanged. 36465 is Feedback's Tier 4 Glance proc gate.
+  @type_spell_rank 233
+  @checked_spell_rank [36_465]
+
   # Every type with a rule below (the semantic registry's consumers list,
   # apps/bezgelor_data/priv/semantics/prerequisites.json, names this module for them).
   @handled_types Enum.sort([
@@ -436,6 +441,7 @@ defmodule BezgelorWorld.Spell.Prerequisite do
             @type_other_prerequisite -> handled?(Map.get(entry, :"objectId#{i}", 0), depth + 1)
             @type_node_faction -> node_faction?(Map.get(entry, :"value#{i}", 0))
             @type_is_creature -> id in @checked_is_creature
+            @type_spell_rank -> id in @checked_spell_rank
             type -> type in @handled_types
           end
         end)
@@ -523,6 +529,7 @@ defmodule BezgelorWorld.Spell.Prerequisite do
       optional: [
         :abilities,
         :action_set,
+        :ability_tiers,
         :amps,
         :amp_ids,
         :auras,
@@ -590,6 +597,17 @@ defmodule BezgelorWorld.Spell.Prerequisite do
 
   defp condition_met?({@type_action_set_spell_base, comparison, object_id, _value}, unit),
     do: compare_membership(comparison, object_id, Map.get(unit, :action_set, []))
+
+  defp condition_met?({:spell_rank, comparison, spell4_id, _value}, unit) do
+    case Store.get(:spells, spell4_id) do
+      {:ok, %{base_spell_id: base, tier_index: required}} ->
+        rank = Map.get(Map.get(unit, :ability_tiers, %{}), base, 1)
+        yes_no(comparison, rank >= required)
+
+      :error ->
+        false
+    end
+  end
 
   defp condition_met?({@type_vital, comparison, vital, value}, unit),
     do: compare_value(comparison, Vital.value(unit, vital), value)
@@ -1111,8 +1129,9 @@ defmodule BezgelorWorld.Spell.Prerequisite do
     :unhandled
   end
 
-  # A condition's type as the clauses read it: IsCreature (38) only in the prerequisites that check it.
+  # A condition's type as the clauses read it, for the scoped types.
   defp checked_type(id, @type_is_creature) when id in @checked_is_creature, do: :is_creature
+  defp checked_type(id, @type_spell_rank) when id in @checked_spell_rank, do: :spell_rank
   defp checked_type(_id, type), do: type
 
   # A WorldZone and the zones it is inside (parentZoneId), the zone itself first.

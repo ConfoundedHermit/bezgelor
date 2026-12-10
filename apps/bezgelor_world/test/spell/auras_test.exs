@@ -118,6 +118,74 @@ defmodule BezgelorWorld.Spell.AurasTest do
       assert {_, []} = Auras.advance_ticks(auras, 6_000)
     end
 
+    for {kind, spell_id, tick_row, faction} <- [
+          {:heal, 77_076, 200_305, 166},
+          {:damage, 79_300, 208_614, 171}
+        ] do
+      test "renewing Field Probes preserves the waiting #{kind} on a later effect row" do
+        kind = unquote(kind)
+        spell_id = unquote(spell_id)
+        tick_row = unquote(tick_row)
+        {:ok, spell} = Store.get(:spells, spell_id)
+        effects = Store.get_spell4_effects(spell_id)
+        refute hd(effects).id == tick_row
+
+        caster = %{
+          guid: @me,
+          type: :player,
+          faction: 166,
+          level: 50,
+          properties: %{35 => 400.0, 36 => 400.0}
+        }
+
+        target = %{
+          guid: @mob,
+          type: :creature,
+          entity_type: 0,
+          faction: unquote(faction),
+          alive?: true,
+          level: 50,
+          health: 500,
+          max_health: 10_000,
+          shield: 0,
+          max_shield: 0,
+          properties: %{}
+        }
+
+        entry = %{unit: target, flags: 2, effects: []}
+
+        renew = fn auras, cast, now ->
+          Enum.reduce(effects, auras, fn row, auras ->
+            effect_id = cast * 1_000_000 + row.id
+            world = %{effect_id: fn -> effect_id end}
+
+            assert {_, [{:apply_aura, @mob, aura}], []} =
+                     Caster.run_effect(row, spell, caster, {[entry], [], []}, world)
+
+            {auras, _} = Auras.add(auras, Map.put(aura, :cast_id, cast), now)
+            auras
+          end)
+        end
+
+        auras = %{} |> renew.(1, 0) |> renew.(2, 495)
+        assert Enum.all?(Map.values(auras), &(&1.cast_id == 2 and &1.expires_at == 4_495))
+        assert {_, []} = Auras.advance_ticks(auras, 499)
+
+        assert {auras, [%{effect_id: ^tick_row, cast_id: 2} = tick]} =
+                 Auras.advance_ticks(auras, 500)
+
+        assert auras[tick.effect_unique_id].next_tick_at == 1_000
+
+        actions = Caster.periodic_tick(tick, target, random: &uncritical_roll/2)
+
+        assert Enum.any?(actions, fn
+                 {^kind, @mob, amount} -> amount > 0
+                 {^kind, @mob, amount, _} -> amount > 0
+                 _ -> false
+               end)
+      end
+    end
+
     test "recasting Telekinetic Storm with different Psi preserves the old cast's seventh pulse" do
       caster = %{guid: @me, type: :player, faction: 166, level: 10}
 
@@ -152,7 +220,7 @@ defmodule BezgelorWorld.Spell.AurasTest do
       {reapplied, events} = Auras.add(auras, second, 7_050)
       assert {after_pulse, [^final]} = Auras.advance_ticks(reapplied, 7_100)
       assert AuraPackets.for_events(@mob, events, reapplied) == []
-      actions = Caster.periodic_tick(final, target, random: &storm_roll/2)
+      actions = Caster.periodic_tick(final, target, random: &uncritical_roll/2)
       assert {:damage, @mob, damage, _} = Enum.find(actions, &match?({:damage, _, _, _}, &1))
       assert damage > 0
 
@@ -232,8 +300,8 @@ defmodule BezgelorWorld.Spell.AurasTest do
     Map.put(aura, :cast_id, cast)
   end
 
-  defp storm_roll(95, 103), do: 100
-  defp storm_roll(_low, high), do: high - 1
+  defp uncritical_roll(95, 103), do: 100
+  defp uncritical_roll(_low, high), do: high - 1
 
   describe "packets" do
     test "a removed application sends CC remove, its combat log entry and buff remove; stacks send BuffsUpdate" do
@@ -280,14 +348,24 @@ defmodule BezgelorWorld.Spell.AurasTest do
       aura(38784, id: 1, duration: 0, extra: %{proc: proc})
     end
 
-    test "Glance keeps other sources eligible without enabling the Feedback tier modifier" do
+    test "Glance keeps other sources eligible and honors the scoped Feedback tier condition" do
       generic = proc_aura(249)
-      feedback_tier = generic |> Map.merge(%{spell4_id: 58_450, effect_id: 204_049})
+      feedback_tier = proc_aura(249, spell: 77_943, holder_condition: 36_465)
+      feedback_tier = Map.merge(feedback_tier, %{spell4_id: 58_450, effect_id: 204_049})
+      unverified = %{feedback_tier | effect_id: 1}
       {auras, _} = add(%{}, generic)
-      {filtered, _} = add(%{}, feedback_tier)
+      {conditional, _} = add(%{}, feedback_tier)
+      {filtered, _} = add(%{}, unverified)
 
       assert {_, [], [{@me, %{spell4_id: 72_838}}]} = Procs.fire(auras, :glanced, @me, @mob, 0)
       assert {_, [], []} = Procs.fire(filtered, :glanced, @me, @mob, 0)
+
+      refutes = fn 36_465, @me, @mob -> false end
+      qualifies = fn 36_465, @me, @mob -> true end
+      assert {_, [], []} = Procs.fire(conditional, :glanced, @me, @mob, 0, met?: refutes)
+
+      assert {_, [], [{@me, %{spell4_id: 77_943}}]} =
+               Procs.fire(conditional, :glanced, @me, @mob, 0, met?: qualifies)
     end
 
     test "a proc fires up to dataBits05 times in each dataBits04 window, and is never used up" do

@@ -70,4 +70,53 @@ defmodule BezgelorWorld.Spell.UnitTest do
     refute Unit.attackable?(%{unit | entity_type: 10})
     refute Unit.from_creature(%{entity: entity, template: %{}, ai: %{state: :dead}}).alive?
   end
+
+  test "a creature impact keeps current health, marks and Sleep from the full unit" do
+    owner = 0x2000_0001
+
+    auras = %{
+      1 => %{
+        spell4_id: 60_738,
+        cast_key: {owner, 1},
+        caster_guid: owner,
+        personal_mod: %{code: 6, multiplier: 1.2, at_impact: true},
+        expires_at: 12_000
+      },
+      2 => %{
+        spell4_id: 88_239,
+        cast_key: {owner, 2},
+        caster_guid: owner,
+        personal_modifier: {:deal, 1, 0, 1.05},
+        expires_at: 10_000
+      },
+      3 => %{spell4_id: 1, cast_key: {owner, 3}, caster_guid: owner, cc_state: 1}
+    }
+
+    creature = %{
+      entity: %Entity{
+        guid: 0x4000_0001,
+        type: :creature,
+        creature_id: 72_051,
+        level: 2,
+        health: 37
+      },
+      ai: %{state: :idle},
+      auras: auras
+    }
+
+    full = Unit.from_creature(creature)
+
+    fields = [
+      :guid,
+      :type,
+      :creature_id,
+      :health,
+      :shield,
+      :cc_states,
+      :personal_mods,
+      :personal_damage_modifiers
+    ]
+
+    assert Unit.damage_impact_fields(creature) == Map.take(full, fields)
+  end
 end

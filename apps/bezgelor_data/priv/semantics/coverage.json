@@ -2232,10 +2232,12 @@
     },
     "233": {
       "errors": [],
-      "handled": 0,
-      "routes": {},
+      "handled": 1,
+      "routes": {
+        "evaluated": 1
+      },
       "rows": 81,
-      "unhandled_count": 81,
+      "unhandled_count": 80,
       "unhandled_sample": [
         28977,
         29841,
@@ -2247,7 +2249,6 @@
         36016,
         36072,
         36108,
-        36465,
         36657,
         37033,
         37193,
@@ -2261,7 +2262,8 @@
         38615,
         38615,
         38616,
-        38616
+        38616,
+        38617
       ]
     },
     "234": {
@@ -6814,8 +6816,8 @@
       "errors": [],
       "handled": 3467,
       "routes": {
-        "action": 3437,
-        "gated": 30
+        "action": 3438,
+        "gated": 29
       },
       "rows": 3498,
       "static_handled": 3488,
@@ -6935,18 +6937,18 @@
     },
     "145": {
       "errors": [],
-      "handled": 0,
-      "routes": {},
+      "handled": 2,
+      "routes": {
+        "action": 2
+      },
       "rows": 6,
-      "static_handled": 0,
-      "unhandled_count": 6,
+      "static_handled": 2,
+      "unhandled_count": 4,
       "unhandled_sample": [
-        157947,
         215867,
         226750,
         226751,
-        228153,
-        229304
+        228153
       ]
     },
     "146": {
@@ -7047,26 +7049,16 @@
     },
     "151": {
       "errors": [],
-      "handled": 131,
+      "handled": 141,
       "routes": {
-        "action": 131
+        "action": 141
       },
       "rows": 145,
       "static_handled": 145,
-      "unhandled_count": 14,
+      "unhandled_count": 4,
       "unhandled_sample": [
         229586,
         229593,
-        229683,
-        229685,
-        229686,
-        229687,
-        229688,
-        229858,
-        229859,
-        229860,
-        229861,
-        229862,
         229942,
         230911
       ]
@@ -7220,11 +7212,13 @@
     },
     "24": {
       "errors": [],
-      "handled": 0,
-      "routes": {},
+      "handled": 1,
+      "routes": {
+        "gated": 1
+      },
       "rows": 95,
-      "static_handled": 0,
-      "unhandled_count": 95,
+      "static_handled": 1,
+      "unhandled_count": 94,
       "unhandled_sample": [
         3461,
         4757,
@@ -7856,11 +7850,13 @@
     },
     "55": {
       "errors": [],
-      "handled": 0,
-      "routes": {},
+      "handled": 2,
+      "routes": {
+        "action": 2
+      },
       "rows": 255,
-      "static_handled": 0,
-      "unhandled_count": 255,
+      "static_handled": 2,
+      "unhandled_count": 253,
       "unhandled_sample": [
         5397,
         5399,
@@ -8061,11 +8057,13 @@
     },
     "64": {
       "errors": [],
-      "handled": 0,
-      "routes": {},
+      "handled": 13,
+      "routes": {
+        "action": 13
+      },
       "rows": 55,
-      "static_handled": 0,
-      "unhandled_count": 55,
+      "static_handled": 13,
+      "unhandled_count": 42,
       "unhandled_sample": [
         46588,
         48633,
@@ -8089,9 +8087,9 @@
         124408,
         142627,
         143670,
-        147229,
         148898,
-        176991
+        177432,
+        192973
       ]
     },
     "65": {

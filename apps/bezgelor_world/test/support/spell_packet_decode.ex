@@ -207,7 +207,13 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
 
     if kind == 1 do
       {damage, r} = effect_result(r)
-      amounts = Map.put(go_amounts(damage), :killed, damage.killed)
+
+      amounts =
+        Map.merge(go_amounts(damage), %{
+          killed: damage.killed,
+          combat_result: damage.combat_result
+        })
+
       additional = Enum.map(damage.additional_results, &go_amounts/1)
       {Map.merge(effect, %{damage: amounts, additional: additional}), r}
     else
@@ -219,7 +225,7 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
   defp effect_result(r) do
     {amounts, r} = damage_amounts(r)
     {:ok, killed, r} = PacketReader.read_bits(r, 1)
-    {:ok, _result, r} = PacketReader.read_bits(r, 4)
+    {:ok, result, r} = PacketReader.read_bits(r, 4)
     {:ok, _type, r} = PacketReader.read_bits(r, 3)
     {:ok, count, r} = PacketReader.read_bits(r, 8)
 
@@ -230,7 +236,11 @@ defmodule BezgelorWorld.Test.SpellPacketDecode do
         {amounts, reader}
       end)
 
-    {Map.merge(amounts, %{killed: killed == 1, additional_results: additional}), r}
+    {Map.merge(amounts, %{
+       killed: killed == 1,
+       combat_result: result,
+       additional_results: additional
+     }), r}
   end
 
   defp damage_amounts(r) do

@@ -6329,7 +6329,7 @@
     {
      "address": "0x1404a2100",
      "kind": "client-decompile",
-     "note": "calls the manager's vtable 0x1a8 -> 0x14049d820",
+     "note": "calls the manager's vtable 0x1a8 -> 0x14049d820, which compares the selected rank byte against the requested Spell4's rank byte at 0x14049d90d-0x14049d915; comparison 1 uses the unsigned greater-than-or-equal result and 2 negates it",
      "source": "WildStar64.exe 1.7.8.16042 FUN_1404a2100 (condition switch, 295 cases)"
     },
     {
@@ -6344,20 +6344,33 @@
    ],
    "hypotheses": [
     {
-     "confidence": "low",
+     "confidence": "high",
      "counter_evidence": [],
      "evidence": [
-      "PrerequisiteType.tbl 233"
+      "WildStar64.exe 1.7.8.16042 FUN_14049d820",
+      "Prerequisite 36465 and Feedback tooltip 491709"
      ],
-     "statement": "The condition tests what the failure text names ('Spell requirement not met'); which field (objectId or value) it compares, and how, is not known"
+     "statement": "For Feedback, the selected active-set rank must be at least the rank of the Spell4 named by objectId."
     }
    ],
-   "meaning": "Probably what the client's failure text says: 'Spell requirement not met'.",
+   "meaning": "For Feedback prerequisite 36465, compare the active-set rank with the rank of the Spell4 named by objectId. The other uses are not enabled.",
    "name": "Spell233",
-   "next_experiment": "Decompile the client's per-type function named in the evidence to read what it compares.",
-   "special_cases": [],
+   "next_experiment": "Audit other prerequisites and the client's alternate rank lookup before extending the rule.",
+   "special_cases": [
+    {
+     "ids": [
+      36465
+     ],
+     "issue": "#708",
+     "match": "@checked_spell_rank",
+     "reason": "Feedback's Tier 4 proc requires the ability slotted (221) and a selected rank at or above Spell4 56105 (233). Other rows using type 233 are unchanged.",
+     "where": "apps/bezgelor_world/lib/bezgelor_world/spell/prerequisite.ex"
+    }
+   ],
    "status": "hypothesis",
-   "tests": []
+   "tests": [
+    "apps/bezgelor_world/test/combat/glance_procs_test.exs"
+   ]
   },
   "234": {
    "consumers": [],

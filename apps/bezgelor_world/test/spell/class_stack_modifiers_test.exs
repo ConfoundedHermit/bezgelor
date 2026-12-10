@@ -13,8 +13,8 @@ defmodule BezgelorWorld.Spell.ClassStackModifiersTest do
   @player_id 13_201
   @electrocute_tier_four 55_649
   @high_voltage 70_409
-  @anomaly_damage 56_175
-  @anomaly_grant 75_033
+  @unstable_anomaly_damage 56_175
+  @unstable_anomaly_stack 75_033
   @tech_damage 142
 
   test "upgraded Electrocute builds High Voltage each pulse and restores Tech Damage at expiry" do
@@ -56,57 +56,133 @@ defmodule BezgelorWorld.Spell.ClassStackModifiersTest do
     assert_in_delta tech_damage(expired), baseline, 0.000_001
   end
 
-  test "Tier 8 Unstable Anomaly requests High Voltage only for landed damage" do
-    {:ok, spell} = Store.get(:spells, @anomaly_damage)
-    {:ok, damage} = Store.get(:spell4_effects, 134_076)
-    {:ok, grant} = Store.get(:spell4_effects, 228_832)
-    caster = anomaly_caster()
+  test "Electrocute's landed Tech damage follows High Voltage through a capped refresh and expiry" do
+    {:ok, electrocute} = Store.get(:spells, @electrocute_tier_four)
+    rows = Store.get_spell4_effects(electrocute.id)
+    {:ok, high_voltage} = Store.get(:spells, @high_voltage)
+    [modifier] = Store.get_spell4_effects(high_voltage.id)
+    caster = engineer()
+    guid = caster.guid
+    player = %{character: %{level: caster.level}, properties: %{35 => 0.0, @tech_damage => 1.0}}
+    enemy = enemy_target(2, 4, %{properties: %{42 => 0.0, 103 => 0.0, 145 => 0.0, 160 => 1.0}})
 
-    targets = [
-      anomaly_target(2, 2, %{properties: %{101 => 1.0}}),
-      anomaly_target(3, 4, %{}),
-      anomaly_target(4, 4, %{effect_immunities: MapSet.new([8])}),
-      anomaly_target(5, 4, %{invulnerable?: true}),
-      anomaly_target(6, 4, %{absorb: 1_000})
-    ]
+    # Use the real damage and High Voltage proxy rows with fixed rolls, so the
+    # cap reapplication and expiry assertions do not depend on zone sweep timing.
+    world = %{
+      random: fn
+        95, 103 -> 100
+        _low, high -> high - 1
+      end
+    }
 
-    random = fn
-      95, 103 -> 100
-      low, _high -> low
+    pulse = fn info ->
+      unit = Map.put(caster, :properties, PlayerResources.effective_properties(info))
+      self_target = %{flags: 1, unit: unit, effects: []}
+
+      {_, actions, proxies} =
+        Enum.reduce(
+          rows,
+          {[self_target, enemy], [], []},
+          &Caster.run_effect(&1, electrocute, unit, &2, world)
+        )
+
+      assert [%{spell4_id: @high_voltage}] = proxies
+      assert [dealt] = for({:damage, 2, n, _} <- actions, do: n)
+      {dealt, unit, self_target}
     end
 
-    world = %{random: random}
+    # At level 10 with no Assault Power the base is 73. The previous pulse's
+    # stacks add 2.5 percentage points each before the damage is truncated.
+    refreshed =
+      [73, 74, 76, 78, 80, 82, 83]
+      |> Enum.with_index(1)
+      |> Enum.reduce(player, fn {expected, cast}, info ->
+        assert {^expected, unit, self_target} = pulse.(info)
+
+        assert {_, [{:apply_aura, ^guid, aura}], []} =
+                 Caster.run_effect(modifier, high_voltage, unit, {[self_target], [], []}, world)
+
+        now = (cast - 1) * 500
+        {info, _, _} = PlayerAuras.apply(info, guid, Map.put(aura, :cast_id, cast), now)
+        assert [%{stacks: count, expires_at: expires_at}] = Map.values(info.auras)
+        assert count == min(cast, 6)
+        assert expires_at == now + 5_000
+        info
+      end)
+
+    assert {^refreshed, [], _} = PlayerAuras.expire(refreshed, guid, 7_999)
+    assert {83, _, _} = pulse.(refreshed)
+    assert {%{auras: remaining} = expired, _, _} = PlayerAuras.expire(refreshed, guid, 8_000)
+    assert remaining == %{}
+    assert {73, _, _} = pulse.(expired)
+  end
+
+  test "Tier 8 Unstable Anomaly requests one High Voltage stack for each target hit" do
+    {:ok, spell} = Store.get(:spells, @unstable_anomaly_damage)
+
+    [damage, stack] =
+      Enum.filter(Store.get_spell4_effects(spell.id), &(&1.id in [134_076, 228_832]))
+
+    targets = [
+      enemy_target(2, 2, %{properties: %{101 => 1.0}}),
+      enemy_target(3, 4, %{}),
+      enemy_target(4, 4, %{effect_immunities: MapSet.new([8])}),
+      enemy_target(5, 4, %{invulnerable?: true}),
+      enemy_target(6, 4, %{absorb: 1_000})
+    ]
+
+    caster = engineer()
+    world = %{random: &anomaly_roll/2}
     acc = Caster.run_effect(damage, spell, caster, {targets, [], []}, world)
-    {_, actions, proxies} = Caster.run_effect(grant, spell, caster, acc, world)
+    {_, actions, proxies} = Caster.run_effect(stack, spell, caster, acc, world)
 
     assert [{:damage, 3, dealt, _}, {:damage, 6, 0, _}] =
              Enum.filter(actions, &match?({:damage, _, _, _}, &1))
 
     assert dealt > 0
-    assert Enum.any?(actions, &match?({:avoided, 2, 1, _}, &1))
-    assert Enum.map(proxies, &{&1.spell4_id, &1.target_id}) == [{@anomaly_grant, 3}, {@anomaly_grant, 6}]
+    assert [{:avoided, 2, 1, _}] = Enum.filter(actions, &match?({:avoided, _, _, _}, &1))
+
+    assert Enum.map(proxies, &{&1.spell4_id, &1.target_id}) ==
+             [{@unstable_anomaly_stack, 3}, {@unstable_anomaly_stack, 6}]
+
+    {:ok, child} = Store.get(:spells, @unstable_anomaly_stack)
+    {:ok, grant} = Store.get(:spell4_effects, 193_312)
+
+    assert {_, [], [%{spell4_id: @high_voltage}]} =
+             Caster.run_effect(
+               grant,
+               child,
+               caster,
+               {[%{flags: 1, unit: caster, effects: []}], [], []}
+             )
   end
 
-  test "Tier 8 Unstable Anomaly cannot request High Voltage on empty ground" do
-    caster = anomaly_caster()
+  test "Tier 8 Unstable Anomaly cannot request a stack from the ground fallback without a hit" do
+    unit = engineer()
     world = %{units_near: fn _, _ -> [] end, unit: fn _ -> nil end}
 
     request = %{
-      spell4_id: @anomaly_damage,
+      spell4_id: @unstable_anomaly_damage,
       ground_position: {106.0, 0.0, 100.0},
       user_initiated: false
     }
 
-    {state, actions} = Caster.cast(Caster.new(), request, caster, 1_000)
+    {caster, actions} = Caster.cast(Caster.new(), request, unit, 1_000)
+
     assert [{:schedule, _, id}] = Enum.filter(actions, &match?({:schedule, _, _}, &1))
-    {_, actions} = Caster.execute(state, id, caster, 1_000, world)
+    {_caster, actions} = Caster.execute(caster, id, unit, 1_000, world)
 
     assert Enum.any?(actions, &match?({_, :server_spell_go, _}, &1))
 
     refute Enum.any?(actions, fn
-             {_, :server_spell_start, packet} -> Decode.start(packet).spell4_id == @anomaly_grant
-             {:delayed_cast, _, request} -> request.spell4_id == @anomaly_grant
-             _ -> false
+             {_, :server_spell_start, packet} ->
+               Decode.start(packet).spell4_id == @unstable_anomaly_stack
+
+             {:delayed_cast, _, request} ->
+               request.spell4_id == @unstable_anomaly_stack
+
+             _ ->
+               false
            end)
   end
 
@@ -136,7 +212,7 @@ defmodule BezgelorWorld.Spell.ClassStackModifiersTest do
     end
   end
 
-  defp anomaly_caster do
+  defp engineer do
     %{
       guid: 1,
       type: :player,
@@ -148,24 +224,31 @@ defmodule BezgelorWorld.Spell.ClassStackModifiersTest do
     }
   end
 
-  defp anomaly_target(guid, flags, attrs) do
-    unit = %{
-      guid: guid,
-      type: :creature,
-      entity_type: 0,
-      alive?: true,
-      faction: 171,
-      level: 10,
-      position: {105.0, 0.0, 100.0},
-      health: 1_000,
-      max_health: 1_000,
-      shield: 0,
-      max_shield: 0,
-      properties: %{}
-    }
+  defp enemy_target(guid, flags, attrs) do
+    unit =
+      Map.merge(
+        %{
+          guid: guid,
+          type: :creature,
+          entity_type: 0,
+          alive?: true,
+          faction: 171,
+          level: 10,
+          position: {105.0, 0.0, 100.0},
+          health: 1_000,
+          max_health: 1_000,
+          shield: 0,
+          max_shield: 0,
+          properties: %{}
+        },
+        attrs
+      )
 
-    %{flags: flags, unit: Map.merge(unit, attrs), effects: []}
+    %{flags: flags, unit: unit, effects: []}
   end
+
+  defp anomaly_roll(95, 103), do: 100
+  defp anomaly_roll(low, _high), do: low
 
   defp auras(info), do: Map.get(info, :auras, %{})
 

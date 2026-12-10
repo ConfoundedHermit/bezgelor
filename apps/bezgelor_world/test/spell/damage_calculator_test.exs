@@ -156,6 +156,70 @@ defmodule BezgelorWorld.Spell.DamageCalculatorTest do
     assert d.adjusted_damage == round(base * 0.25)
   end
 
+  test "both Breaching Strikes hits bypass 20% of known armor" do
+    attacker = %{@player | level: 50, properties: %{35 => 10_000.0}}
+    unarmored = %{@mob | level: 50}
+    armored = put_in(unarmored.properties[42], 6_000.0)
+    mitigation = DamageCalculator.mitigation(armored, 1)
+    assert_in_delta mitigation, 0.364, 0.001
+
+    # The two base-rank children each advertise 20%, not one bonus on the parent.
+    for id <- [177_393, 96_242] do
+      assert {:ok, %{damageType: 1, dataBits04: 1_045_220_557} = effect} =
+               Store.get(:spell4_effects, id)
+
+      without_pierce = %{effect | dataBits04: 0}
+      base = hit_damage(attacker, unarmored, without_pierce)
+      assert base > 0
+      assert hit_damage(attacker, unarmored, effect) == base
+      assert hit_damage(attacker, armored, without_pierce) == round(base * (1 - mitigation))
+      assert hit_damage(attacker, armored, effect) == round(base * (1 - mitigation * 0.8))
+
+      # The existing Armor Pierce base (122) stacks additively, capped at 100%.
+      piercing = put_in(attacker.properties[122], 0.25)
+      assert hit_damage(piercing, armored, effect) == round(base * (1 - mitigation * 0.55))
+      assert hit_damage(put_in(attacker.properties[122], 0.9), armored, effect) == base
+    end
+  end
+
+  test "the Warrior gadget Bellow bypasses its documented 50% of armor" do
+    assert {:ok, %{damageType: 1, dataBits04: 1_056_964_608} = effect} =
+             Store.get(:spell4_effects, 124_416)
+
+    armored = %{@mob | properties: %{42 => 300.0}}
+    mitigation = DamageCalculator.mitigation(armored, 1)
+    base = hit_damage(@player, @mob, effect)
+    assert base > 0
+
+    assert hit_damage(@player, armored, %{effect | dataBits04: 0}) ==
+             round(base * (1 - mitigation))
+
+    assert hit_damage(@player, armored, effect) == round(base * (1 - mitigation * 0.5))
+  end
+
+  test "an unverified 1.0 damage row does not bypass armor" do
+    # Q4951 Loftite Railgun has a nonzero damage base and an unconfirmed 1.0 field.
+    assert {:ok, %{damageType: 1, dataBits04: 1_065_353_216} = effect} =
+             Store.get(:spell4_effects, 45_735)
+
+    armored = %{@mob | properties: %{42 => 300.0}}
+    armor_hit = hit_damage(@player, armored, effect)
+    assert armor_hit == hit_damage(@player, armored, %{effect | dataBits04: 0})
+    assert armor_hit < hit_damage(@player, @mob, effect)
+  end
+
+  test "the documented 100% Stalker rune bypasses armor even on a periodic tick" do
+    assert {:ok, %{damageType: 1, dataBits04: 1_065_353_216} = effect} =
+             Store.get(:spell4_effects, 228_151)
+
+    attacker = %{@player | properties: %{35 => 10_000.0}}
+    armored = %{@mob | properties: %{42 => 300.0}}
+    opts = [periodic: true]
+    base = hit_damage(attacker, @mob, effect, opts)
+    assert hit_damage(attacker, armored, effect, opts) == base
+    assert hit_damage(attacker, armored, %{effect | dataBits04: 0}, opts) < base
+  end
+
   test "attack category and damage school select separate outgoing multipliers" do
     attacker = %{@player | level: 50, properties: %{0 => 100.0, 35 => 10_000.0}}
     modifiers = %{138 => 1.5, 139 => 1.75, 140 => 2.0, 141 => 1.25, 142 => 1.125, 143 => 1.375}

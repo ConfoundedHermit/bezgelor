@@ -83,6 +83,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
 
   alias BezgelorWorld.Faction
   alias BezgelorWorld.Spell.{CCResilience, InterruptArmor, Prerequisite, PropertyModifiers, SupportEffects, Tether}
+  alias BezgelorWorld.Spell.{ForcedAction, PersonalSpellModifiers}
   alias BezgelorWorld.Spell.ThreatControl
 
   @effect_vital_modifier 0x01
@@ -91,6 +92,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   @effect_heal 0x0A
   @effect_unit_property_modifier 0x0B
   @effect_proc 0x0E
+  @decimate_deflect_proc 179_699
   @effect_fluff 0x11
   @effect_scale 0x12
   @effect_item_visual_swap 0x4C
@@ -101,14 +103,18 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   @effect_spell_effect_immunity 0x4F
   @effect_spell_immunity 0x20
   @effect_spell_dispel 0x35
+  @effect_modify_spell 0x37
+  @effect_shield_overload 0x40
   @effect_facility_modification 0x47
   @effect_spell_force_remove 0x50
   @effect_spell_force_remove_channeled 0x33
   @effect_stealth 0x53
   @effect_action_bar_set 0x17
+  @effect_forced_action 0x18
   @effect_threat_transfer 0x2F
   @effect_aggro_immune 0x4D
   @effect_delay_death 0x79
+  @effect_unit_property_conversion 0x91
   @effect_disguise 0x1F
   @effect_full_screen_effect 0x5F
   @effect_remove_stealth 0x54
@@ -180,6 +186,26 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   or flag 0x2), periodic Heal and Proxy rows, and the instant types.
   """
   @spec handles?(map()) :: boolean()
+  # Nano Field's second-press cost exemption, verified by Build 16042 tooltip 515178.
+  def handles?(%{effectType: @effect_modify_spell, id: 188_986, dataBits00: 23_531} = effect),
+    do: lasting?(effect)
+
+  # Barrier's five-second Crisis Wave bonus, verified by build 16042 tooltip 640563.
+  def handles?(%{effectType: @effect_modify_spell, id: 228_563, dataBits01: 747} = effect),
+    do: lasting?(effect)
+
+  # The verified class rows apply a timed shield disable, not a shield drain.
+  def handles?(%{effectType: @effect_shield_overload, id: id, durationTime: duration})
+      when (id in [147_229, 176_991, 179_393] or id in 193_409..193_413 or id in 210_212..210_216) and
+             is_integer(duration),
+      do: duration > 0 and duration < @endless_duration
+
+  def handles?(%{effectType: @effect_forced_action} = effect),
+    do: lasting?(effect) and match?({:lethal_stealth_crit, _}, ForcedAction.rule(effect))
+
+  def handles?(%{effectType: @effect_unit_property_conversion} = effect),
+    do: lasting?(effect) and is_map(PropertyModifiers.conversion_from_effect(effect))
+
   def handles?(effect) do
     type = Map.get(effect, :effectType, 0)
 
@@ -209,6 +235,19 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       _ -> false
     end
   end
+
+  @doc "Does this proc check its caster-apply prerequisite at event time?"
+  def proc_caster_apply_at_event?(%{effectType: @effect_proc, id: @decimate_deflect_proc}),
+    do: true
+
+  def proc_caster_apply_at_event?(_effect), do: false
+
+  # Decimate's On Start listener must survive action-set changes without losing
+  # its throttle. Its caster-apply field checks the live bar when a deflect happens.
+  defp proc_holder_condition(%{effectType: @effect_proc, id: @decimate_deflect_proc}),
+    do: 29_902
+
+  defp proc_holder_condition(effect), do: Map.get(effect, :dataBits09, 0)
 
   @doc "Does the effect last (a duration, or until removed)?"
   def lasting?(effect),
@@ -412,10 +451,34 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       fired: 0,
       target_condition: Map.get(effect, :dataBits06, 0),
       filter: proc_filter(Map.get(effect, :dataBits07, 0), Map.get(effect, :dataBits08, 0)),
-      holder_condition: Map.get(effect, :dataBits09, 0)
+      holder_condition: proc_holder_condition(effect)
     }
 
     lasting(effect, effect_id, t, index, spell4, caster, acc, %{proc: proc})
+  end
+
+  defp run(@effect_modify_spell, effect, effect_id, t, i, spell4, caster, acc) do
+    if t.unit.guid == caster.guid,
+      do: lasting(effect, effect_id, t, i, spell4, caster, acc, %{}),
+      else: acc
+  end
+
+  defp run(@effect_shield_overload, effect, effect_id, t, i, spell4, caster, acc),
+    do: lasting(effect, effect_id, t, i, spell4, caster, acc, %{})
+
+  defp run(@effect_forced_action, effect, effect_id, t, i, spell4, caster, acc),
+    do:
+      lasting(effect, effect_id, t, i, spell4, caster, acc, %{
+        forced_action: ForcedAction.rule(effect)
+      })
+
+  defp run(@effect_unit_property_conversion, effect, effect_id, t, i, spell4, caster, acc) do
+    if t.unit.guid == caster.guid do
+      modifier = PropertyModifiers.conversion_from_effect(effect)
+      lasting(effect, effect_id, t, i, spell4, caster, acc, %{modifier: modifier})
+    else
+      acc
+    end
   end
 
   # ThreatTransfer (47) mode 0 (dataBits00): while it lasts, dataBits01 (a float) of the threat
@@ -681,30 +744,40 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   #            inside the field", Nerve Induction: 7 alone);
   #   12       healing the caster gives the unit ("Healing received from the caster increased",
   #            Fusion Probe).
-  # Rows limited to some spells (dataBits04/05: Ruin's and Unsteady Miasma's "$(spell=...) damage
-  # increased", Nerve Induction tier 9's four spells) and the test codes 9 and 13 are not read.
+  # Rows with verified owner, direction and spell scope take precedence. The
+  # generic decoder still handles unrestricted effects, including Analyze Weakness.
   @personal_codes [3, 4, 5, 6, 7, 8, 12]
-  # Analyze Weakness is the mark settled against the target at impact.
   @analyze_weakness_damage_rows 231_591..231_617
 
   defp run(@effect_personal_dmg_heal_mod, effect, effect_id, t, index, spell4, caster, acc) do
+    modifier =
+      case PersonalSpellModifiers.rule(effect) do
+        nil -> generic_personal_modifier(effect)
+        rule -> %{personal_modifier: rule}
+      end
+
+    if is_map(modifier),
+      do: lasting(effect, effect_id, t, index, spell4, caster, acc, modifier),
+      else: acc
+  end
+
+  defp run(_type, _effect, _effect_id, _t, _index, _spell4, _caster, acc), do: acc
+
+  defp generic_personal_modifier(effect) do
     code = Map.get(effect, :dataBits00, 0)
     multiplier = float(Map.get(effect, :dataBits02, 0), 1.0)
 
     if code in @personal_codes and Map.get(effect, :dataBits04, 0) == 0 and
-         Map.get(effect, :dataBits05, 0) == 0 and multiplier > 0.0,
-       do:
-         lasting(effect, effect_id, t, index, spell4, caster, acc, %{
-           personal_mod: %{
-             code: code,
-             multiplier: multiplier,
-             at_impact: Map.get(effect, :id) in @analyze_weakness_damage_rows
-           }
-         }),
-       else: acc
+         Map.get(effect, :dataBits05, 0) == 0 and multiplier > 0.0 do
+      %{
+        personal_mod: %{
+          code: code,
+          multiplier: multiplier,
+          at_impact: Map.get(effect, :id) in @analyze_weakness_damage_rows
+        }
+      }
+    end
   end
-
-  defp run(_type, _effect, _effect_id, _t, _index, _spell4, _caster, acc), do: acc
 
   @doc "The prerequisite an effect must still meet when forcing off an aura, if known."
   @spec force_remove_prerequisite(map()) :: pos_integer() | nil
