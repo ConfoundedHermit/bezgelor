@@ -94,6 +94,8 @@ defmodule BezgelorProtocol.AbilityPackets do
   # recall spells and before the bag's 512. Designed.
   @transmat_slots %{47768 => 503, 47769 => 504}
 
+  @type learned_slot :: non_neg_integer() | {:vacant, non_neg_integer()} | nil
+
   @class_spell_fields [
     :spell4IdInnateAbilityActive00,
     :spell4IdInnateAbilityActive01,
@@ -117,7 +119,20 @@ defmodule BezgelorProtocol.AbilityPackets do
   saved active set's AMPs, read only when a gated row is within the character's level.
   """
   @spec abilities(map(), [non_neg_integer()] | nil) :: [non_neg_integer()]
-  def abilities(%{class: class_id} = character, amp_ids \\ nil) do
+  def abilities(%{class: _} = character, amp_ids \\ nil) do
+    from_class = class_abilities(character, amp_ids)
+
+    from_path =
+      for spell4_id <- BezgelorProtocol.PathPackets.ability_spells(character),
+          base = spell4_base_id(spell4_id),
+          do: base
+
+    Enum.uniq(from_class ++ from_path)
+  end
+
+  @doc "The character's class and AMP-granted Spell4Base ids, without Path abilities."
+  @spec class_abilities(map(), [non_neg_integer()] | nil) :: [non_neg_integer()]
+  def class_abilities(%{class: class_id} = character, amp_ids) do
     level = Map.get(character, :level) || 1
     amps = if amp_ids == nil, do: fn -> saved_amp_ids(character) end, else: fn -> amp_ids end
 
@@ -141,12 +156,7 @@ defmodule BezgelorProtocol.AbilityPackets do
           []
       end
 
-    from_path =
-      for spell4_id <- BezgelorProtocol.PathPackets.ability_spells(character),
-          base = spell4_base_id(spell4_id),
-          do: base
-
-    Enum.uniq(from_levels ++ from_class ++ from_path)
+    Enum.uniq(from_levels ++ from_class)
   end
 
   # No prerequisite grants; an AMP gate (every condition of type 227) grants when it is met
@@ -511,6 +521,10 @@ defmodule BezgelorProtocol.AbilityPackets do
     known = abilities(character, active)
     ungated = known -- amp_granted(character, active)
 
+    gadget =
+      if Enum.any?(state.sets, fn {_spec, set} -> Map.has_key?(set.slots, 8) end),
+        do: equipped_gadget_base(character)
+
     sets =
       Map.new(0..(@max_action_sets - 1), fn spec ->
         set =
@@ -521,13 +535,45 @@ defmodule BezgelorProtocol.AbilityPackets do
           end
 
         # A set keeps the gated abilities its own AMPs grant, whichever set is active.
-        allowed = if set.amps == active, do: known, else: ungated ++ amp_granted(character, set.amps)
-        slots = Map.filter(set.slots, fn {_slot, base} -> base in allowed end)
+        allowed =
+          if set.amps == active, do: known, else: ungated ++ amp_granted(character, set.amps)
+
+        slots =
+          Map.filter(set.slots, fn
+            # An unavailable inventory cannot establish that a saved Gadget is stale.
+            {8, base} -> gadget == {:ok, base} or gadget == {:error, :storage_unavailable}
+            {_slot, base} -> base in allowed
+          end)
+
         placed = Map.values(slots)
         {spec, %{set | slots: slots, tiers: Map.filter(set.tiers, fn {base, _} -> base in placed end)}}
       end)
 
     %{state | sets: sets}
+  end
+
+  @doc "Read the equipped Gadget's activation Spell4Base, distinguishing an empty slot from a failed read."
+  @spec equipped_gadget_base(map()) :: {:ok, non_neg_integer() | nil} | {:error, :storage_unavailable}
+  def equipped_gadget_base(%{id: id}) when is_integer(id) do
+    with {:ok, %{item_id: item_id}} <- read_equipped_gadget(id),
+         %{spell4IdOnActivate: spell} when is_integer(spell) and spell > 0 <-
+           Store.get_item_special(item_id) do
+      {:ok, spell4_base_id(spell)}
+    else
+      {:error, :storage_unavailable} = error -> error
+      _ -> {:ok, nil}
+    end
+  end
+
+  def equipped_gadget_base(_character), do: {:ok, nil}
+
+  defp read_equipped_gadget(id) do
+    # ActionSlotPrereq 8243 names ItemSlot 46 (ArmorGadget), whose equipped bit is 11.
+    {:ok, BezgelorDb.Inventory.get_item_at(id, :equipped, 0, 11)}
+  rescue
+    _ -> {:error, :storage_unavailable}
+  catch
+    :exit, _ -> {:error, :storage_unavailable}
   end
 
   defp load_state(%{id: id}) when is_integer(id) do
@@ -693,32 +739,44 @@ defmodule BezgelorProtocol.AbilityPackets do
   Packets for the abilities a character gains on reaching its current level
   from `old_level` (NexusForever `SpellManager.GrantSpells` on level up, which
   `AddSpell`s each new one: its ability item via `Inventory.SpellCreate`, then
-  ServerSpellUpdate). New ability items take the Ability slots after those
-  sent at entry. Returns the new Spell4Base ids and the encoded packets.
+  ServerSpellUpdate). Returns the new Spell4Base ids and the encoded packets.
   """
-  @spec level_up_packets(map(), pos_integer(), [non_neg_integer()] | nil, non_neg_integer() | nil) ::
+  @spec level_up_packets(map(), pos_integer(), [non_neg_integer()] | nil) ::
           {[non_neg_integer()], [{atom(), binary()}]}
-  def level_up_packets(character, old_level, amp_ids \\ nil, first_index \\ nil) do
+  def level_up_packets(character, old_level, amp_ids \\ nil) do
+    {_slots, added, packets} = grant_level_up_abilities(character, old_level, amp_ids, nil)
+    {added, packets}
+  end
+
+  @doc "Grant a new level's abilities against the player's current Ability slots."
+  def grant_level_up_abilities(character, old_level, amp_ids, slots) do
     before = abilities(%{character | level: old_level}, amp_ids)
     new = abilities(character, amp_ids) -- before
-    {new, added_packets(character, first_index || length(before), new)}
+    grant_abilities(character, slots || before, new)
   end
 
   @doc """
   The character's ability list as the client holds it in play, with a slot per Ability item:
-  a removed ability keeps its slot as `nil`, so the bag indexes of the others do not move
-  (`drop_abilities/2`). `present/1` is the list without those slots.
+  a removed ability keeps its slot reserved until the inventory is rebuilt.
+  Casts carry only the index, so another spell must not take that slot.
   """
-  @spec drop_abilities([non_neg_integer() | nil], [non_neg_integer()]) :: [
-          non_neg_integer() | nil
-        ]
+  @spec drop_abilities([learned_slot()], [non_neg_integer()]) :: [learned_slot()]
   def drop_abilities(list, bases) do
-    Enum.map(list, fn base -> if base in bases, do: nil, else: base end)
+    Enum.map(list, fn slot -> if slot in bases, do: {:vacant, slot}, else: slot end)
   end
 
-  @doc "The Spell4Base ids of an ability list with its removed slots (`nil`) taken out."
-  @spec present([non_neg_integer() | nil]) :: [non_neg_integer()]
-  def present(list), do: Enum.reject(list, &is_nil/1)
+  @doc "The Spell4Base ids in occupied ability slots."
+  @spec present([learned_slot()]) :: [non_neg_integer()]
+  def present(list), do: Enum.filter(list, &is_integer/1)
+
+  @doc "The active learned spell at an index, if any."
+  @spec learned_at([learned_slot()], non_neg_integer()) :: non_neg_integer() | nil
+  def learned_at(slots, index) do
+    case Enum.at(slots, index) do
+      base when is_integer(base) -> base
+      _ -> nil
+    end
+  end
 
   @doc """
   Packets that take abilities out of a character's spell book in play, per `{index, base}`:
@@ -756,15 +814,39 @@ defmodule BezgelorProtocol.AbilityPackets do
   end
 
   @doc """
-  Packets that add abilities to a character's spell book in play (NexusForever
-  `SpellManager.AddSpell`): per Spell4Base id its ability item at the next
-  Ability slots from `first_index` (the length of the ability list the client
-  has), then ServerSpellUpdate.
+  Grant learned abilities in play without moving occupied slots. A vacated
+  slot can only be filled by its former spell. New spells use never-assigned
+  slots below the mount range. Return the new slot list, the bases actually
+  placed, and their ServerItemAdd and ServerSpellUpdate packets.
   """
-  @spec added_packets(map(), non_neg_integer(), [non_neg_integer()]) :: [{atom(), binary()}]
-  def added_packets(character, first_index, bases) do
-    bases
-    |> Enum.with_index(first_index)
+  @spec grant_abilities(map(), [learned_slot()], [non_neg_integer()]) ::
+          {[learned_slot()], [non_neg_integer()], [{atom(), binary()}]}
+  def grant_abilities(character, slots, bases) do
+    {returning, pending} =
+      Enum.split_with(Enum.uniq(bases) -- slots, &({:vacant, &1} in slots))
+
+    {slots, {remaining, reused}} =
+      slots
+      |> Enum.with_index()
+      |> Enum.map_reduce({pending, []}, fn
+        {{:vacant, base} = slot, index}, {rest, added} when index < @mount_slot_base ->
+          if base in returning, do: {base, {rest, [{base, index} | added]}}, else: {slot, {rest, added}}
+
+        {nil, index}, {[base | rest], added} when index < @mount_slot_base ->
+          {base, {rest, [{base, index} | added]}}
+
+        {base, _index}, acc ->
+          {base, acc}
+      end)
+
+    first_index = length(slots)
+    appended = Enum.take(remaining, max(0, @mount_slot_base - first_index))
+    placed = Enum.reverse(reused, Enum.with_index(appended, first_index))
+    {slots ++ appended, Enum.map(placed, &elem(&1, 0)), added_packets(character, placed)}
+  end
+
+  defp added_packets(character, placed) do
+    placed
     |> Enum.flat_map(fn {base, index} ->
       [
         encode(%ServerItemAdd{

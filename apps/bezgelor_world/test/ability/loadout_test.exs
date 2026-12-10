@@ -35,6 +35,43 @@ defmodule BezgelorWorld.Ability.LoadoutTest do
       assert Enum.sort(changes.placed) == Enum.sort([@relentless, @rampage, @kick])
     end
 
+    test "Gadget and Path slots take only their own available spells" do
+      gadget = 52_552
+      path = 18_975
+      ctx = ctx()
+
+      ctx =
+        Map.merge(ctx, %{
+          known: ctx.known ++ [path],
+          gadget_base: fn -> {:ok, gadget} end,
+          path_bases: [path]
+        })
+
+      prefix = [@relentless | List.duplicate(0, 7)]
+
+      assert {:ok, st, _} =
+               Loadout.apply_request(state(), ctx, request(actions: prefix ++ [gadget, path]))
+
+      assert Loadout.set(st, 0).slots == %{0 => @relentless, 8 => gadget, 9 => path}
+
+      for actions <- [prefix ++ [@kick], prefix ++ [0, @kick], prefix ++ [path], [path]] do
+        assert {:error, :bad_spell_in_action_set} =
+                 Loadout.apply_request(st, ctx, request(actions: actions))
+      end
+
+      assert {:error, :bad_spell_in_action_set} =
+               Loadout.apply_request(
+                 st,
+                 %{ctx | path_bases: []},
+                 request(actions: prefix ++ [0, path])
+               )
+
+      assert {:ok, cleared, _} =
+               Loadout.apply_request(st, ctx, request(actions: prefix ++ [0, 0]))
+
+      assert Loadout.set(cleared, 0).slots == %{0 => @relentless}
+    end
+
     test "refuses an unknown ability, a duplicate, a locked slot and too many slots" do
       assert {:error, :unknown_spell_id} = Loadout.apply_request(state(), ctx(), request(actions: [999_999]))
 
@@ -399,23 +436,41 @@ defmodule BezgelorWorld.Ability.LoadoutTest do
 
   describe "action bar shortcuts" do
     test "game commands, macros and items go in slots 12 to 47" do
-      assert {:ok, st, _} = Loadout.set_shortcut(state(), 0, 12, 3, 0x1A)
-      assert {:ok, st, _} = Loadout.set_shortcut(st, 0, 13, 2, 7)
-      assert {:ok, st, _} = Loadout.set_shortcut(st, 0, 47, 1, 1)
+      ctx = ctx()
+      assert {:ok, st, _} = Loadout.set_shortcut(state(), ctx, 0, 12, 3, 0x1A)
+      assert {:ok, st, _} = Loadout.set_shortcut(st, ctx, 0, 13, 2, 7)
+      assert {:ok, st, _} = Loadout.set_shortcut(st, ctx, 0, 47, 1, 1)
       assert Loadout.set(st, 0).shortcuts == %{12 => {3, 0x1A}, 13 => {2, 7}, 47 => {1, 1}}
     end
 
     test "removing, and the refusals (NexusForever throws on the last)" do
-      {:ok, st, _} = Loadout.set_shortcut(state(), 0, 12, 3, 0x1A)
-      assert {:ok, st, %{removed: 12}} = Loadout.set_shortcut(st, 0, 12, 0, 0)
+      ctx = ctx()
+      {:ok, st, _} = Loadout.set_shortcut(state(), ctx, 0, 12, 3, 0x1A)
+      assert {:ok, st, %{removed: 12}} = Loadout.set_shortcut(st, ctx, 0, 12, 0, 0)
       assert Loadout.set(st, 0).shortcuts == %{}
 
-      assert {:error, :invalid_slot} = Loadout.set_shortcut(state(), 0, 11, 3, 0x1A)
-      assert {:error, :invalid_slot} = Loadout.set_shortcut(state(), 0, 48, 3, 0x1A)
-      assert {:error, :invalid_shortcut} = Loadout.set_shortcut(state(), 0, 12, 4, 18309)
-      assert {:error, :invalid_shortcut} = Loadout.set_shortcut(state(), 0, 12, 9, 1)
-      assert {:error, :invalid_shortcut} = Loadout.set_shortcut(state(), 0, 12, 3, 0x07)
-      assert {:error, :invalid_shortcut} = Loadout.set_shortcut(state(), 0, 12, 1, 4_000_000_000)
+      assert {:error, :invalid_slot} = Loadout.set_shortcut(state(), ctx, 0, 11, 3, 0x1A)
+      assert {:error, :invalid_slot} = Loadout.set_shortcut(state(), ctx, 0, 48, 3, 0x1A)
+      assert {:error, :invalid_shortcut} = Loadout.set_shortcut(state(), ctx, 0, 12, 4, 18309)
+      assert {:error, :invalid_shortcut} = Loadout.set_shortcut(state(), ctx, 0, 12, 9, 1)
+      assert {:error, :invalid_shortcut} = Loadout.set_shortcut(state(), ctx, 0, 12, 3, 0x07)
+
+      assert {:error, :invalid_shortcut} =
+               Loadout.set_shortcut(state(), ctx, 0, 12, 1, 4_000_000_000)
+    end
+
+    test "shortcut edits require the set to be unlocked" do
+      assert {:error, :slot_unlock_prereq_false} =
+               Loadout.set_shortcut(state(), ctx(%{level: 9}), 1, 12, 2, 7)
+
+      assert {:ok, st, _} = Loadout.set_shortcut(state(), ctx(%{level: 10}), 1, 12, 2, 7)
+      assert Loadout.set(st, 1).shortcuts == %{12 => {2, 7}}
+
+      assert {:error, :slot_unlock_prereq_false} = Loadout.set_shortcut(st, ctx(), 2, 12, 2, 7)
+      assert {:error, :invalid_action_set_table} = Loadout.set_shortcut(st, ctx(), 4, 12, 2, 7)
+      assert {:ok, st} = Loadout.unlock_spec(st, 2)
+      assert {:ok, st, _} = Loadout.set_shortcut(st, ctx(), 2, 12, 2, 7)
+      assert Loadout.set(st, 2).shortcuts == %{12 => {2, 7}}
     end
   end
 

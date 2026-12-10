@@ -58,6 +58,7 @@ defmodule BezgelorProtocol.Connection do
   @connection_type_auth 3
   # What the client accepts of a message that has no entry in its size table (most have none)
   @client_default_message_limit 131_070
+  @ability_entry_timeout_ms :timer.minutes(3)
 
   defstruct [
     :socket,
@@ -239,6 +240,16 @@ defmodule BezgelorProtocol.Connection do
     end
   end
 
+  def handle_info(
+        {:timeout, timer, :ability_entry},
+        %{session_data: %{ability_entry: %{timer: timer}}} = state
+      ) do
+    state = abandon_ability_entry(state)
+    {:stop, :normal, disconnect_reason(%{state | state: :disconnected}, :ability_entry_timeout)}
+  end
+
+  def handle_info({:timeout, _timer, :ability_entry}, state), do: {:noreply, state}
+
   # Handle packets sent as structs (from handlers)
   def handle_info({:send_packet, packet}, state) when is_struct(packet) do
     {:noreply, deliver_packet(state, packet)}
@@ -386,21 +397,18 @@ defmodule BezgelorProtocol.Connection do
     {:noreply, state}
   end
 
-  # Abilities granted in play (level up): their Ability bag indexes follow the
-  # ones sent at entry (see AbilityPackets.level_up_packets/2).
-  def handle_info({:abilities_added, spell4_base_ids}, state) do
-    {:noreply, update_in(state.session_data[:abilities], &((&1 || []) ++ spell4_base_ids))}
+  # A portal can rebuild the ability inventory before the outgoing zone's
+  # messages reach this mailbox. Discard both its slots and its packets.
+  def handle_info(
+        {:ability_slots_changed, ref, slots, packets},
+        %{session_data: %{map_entry_ref: ref}} = state
+      )
+      when is_reference(ref) do
+    state = if is_nil(slots), do: state, else: put_in(state.session_data[:abilities], slots)
+    {:noreply, Enum.reduce(packets, state, fn {opcode, payload}, acc -> deliver(acc, opcode, payload) end)}
   end
 
-  # Abilities taken away in play (an AMP removed): their Ability slots stay, empty, so the
-  # bag indexes of the others do not move; a cast from such a slot is ignored.
-  def handle_info({:abilities_removed, spell4_base_ids}, state) do
-    {:noreply,
-     update_in(
-       state.session_data[:abilities],
-       &BezgelorProtocol.AbilityPackets.drop_abilities(&1 || [], spell4_base_ids)
-     )}
-  end
+  def handle_info({:ability_slots_changed, _ref, _slots, _packets}, state), do: {:noreply, state}
 
   # The player levelled up in play (the zone's experience): the session's character, loaded at
   # world entry, takes the new level, which the instance portals check
@@ -573,6 +581,13 @@ defmodule BezgelorProtocol.Connection do
   @spec send_packet(pid(), atom(), binary()) :: :ok
   def send_packet(pid, opcode, payload) do
     GenServer.cast(pid, {:send_packet, opcode, payload})
+  end
+
+  @doc "Publish ability slots and their packets together for one map entry."
+  @spec update_ability_slots(pid(), reference() | nil, list() | nil, [{atom(), binary()}]) :: :ok
+  def update_ability_slots(pid, ref, slots, packets) do
+    send(pid, {:ability_slots_changed, ref, slots, packets})
+    :ok
   end
 
   @impl GenServer
@@ -1158,6 +1173,45 @@ defmodule BezgelorProtocol.Connection do
     :ok
   end
 
+  @doc "Reserve a character's build until the connection admits it or the loading timer expires."
+  @spec start_ability_entry(map(), non_neg_integer()) ::
+          {:ok, map()} | {:error, :busy | :ability_entry_expired}
+  def start_ability_entry(state, character_id) do
+    cond do
+      ability_entry_expired?(state) ->
+        {:error, :ability_entry_expired}
+
+      match?(%{character_id: ^character_id}, state.session_data[:ability_entry]) ->
+        # A repeated selection must not extend the original deadline.
+        {:ok, state}
+
+      true ->
+        with :ok <- BezgelorProtocol.AbilityEntryGuard.claim(character_id) do
+          state = abandon_ability_entry(state)
+          timer = :erlang.start_timer(@ability_entry_timeout_ms, self(), :ability_entry)
+          {:ok, put_in(state.session_data[:ability_entry], %{character_id: character_id, timer: timer})}
+        end
+    end
+  end
+
+  @doc "A pending initial entry has run out of loading time, even if its timer message is still queued."
+  @spec ability_entry_expired?(map()) :: boolean()
+  def ability_entry_expired?(%{session_data: %{ability_entry: %{timer: timer}}}),
+    do: Process.read_timer(timer) in [false, 0]
+
+  def ability_entry_expired?(_state), do: false
+
+  @doc "Cancel the pending timer and release the claim after admitting the character to its zone."
+  @spec finish_ability_entry(map()) :: map()
+  def finish_ability_entry(%{session_data: %{ability_entry: entry} = session} = state) do
+    state = %{state | session_data: Map.delete(session, :ability_entry)}
+    Process.cancel_timer(entry.timer)
+    BezgelorProtocol.AbilityEntryGuard.release(entry.character_id)
+    state
+  end
+
+  def finish_ability_entry(state), do: state
+
   @doc """
   Take the connection's player out of the world: on logout back to character
   select (the connection stays open) and on disconnect.
@@ -1212,6 +1266,8 @@ defmodule BezgelorProtocol.Connection do
 
     BezgelorProtocol.CreatureView.clear(state.session_data)
 
+    state = abandon_ability_entry(state)
+
     update_in(
       state.session_data,
       &Map.drop(&1, [
@@ -1220,6 +1276,8 @@ defmodule BezgelorProtocol.Connection do
         :world_id,
         :instance_id,
         :zone_key,
+        :map_entry_ref,
+        :entered_map_entry_ref,
         :visible_creatures,
         :hidden_creatures,
         :last_view_sync,
@@ -1232,6 +1290,16 @@ defmodule BezgelorProtocol.Connection do
   end
 
   def leave_world(state, _reason), do: state
+
+  defp abandon_ability_entry(%{session_data: %{ability_entry: _} = session} = state) do
+    # A queued ClientEnteredWorld must not be able to join the old map after another owner edits it.
+    session =
+      Map.drop(session, [:character, :character_id, :character_name, :spawn_location, :map_entry_ref])
+
+    finish_ability_entry(%{state | session_data: session})
+  end
+
+  defp abandon_ability_entry(state), do: state
 
   # Why the connection ends, for the event stream's session.logout / session.disconnected.
   defp disconnect_reason(state, reason) do

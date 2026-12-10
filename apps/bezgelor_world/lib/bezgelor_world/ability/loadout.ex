@@ -27,6 +27,7 @@ defmodule BezgelorWorld.Ability.Loadout do
 
   alias BezgelorData.{Abilities, Amps, Store}
   alias BezgelorDb.ActionSets
+  alias BezgelorProtocol.AbilityPackets
   alias BezgelorWorld.Spell.Unit
 
   @type ctx :: %{
@@ -35,11 +36,16 @@ defmodule BezgelorWorld.Ability.Loadout do
           required(:known) => [non_neg_integer()],
           required(:alive?) => boolean(),
           required(:in_combat?) => boolean(),
-          required(:now) => DateTime.t()
+          required(:now) => DateTime.t(),
+          optional(:gadget_base) => (-> {:ok, non_neg_integer() | nil} | {:error, :storage_unavailable}),
+          optional(:path_bases) => [non_neg_integer()],
+          optional(:inactive_path_base?) => (non_neg_integer() -> boolean())
         }
 
   @las_slots Abilities.las_slots()
   @action_slots Abilities.action_slots()
+  @gadget_slot 8
+  @path_slot 9
 
   # Designed: seconds between switches of the active action set (the client has
   # no cooldown table for it; its "Update Action Set" gate is a spell).
@@ -110,7 +116,7 @@ defmodule BezgelorWorld.Ability.Loadout do
   `ClientRequestActionSetChangesHandler`, which checks none of this).
 
     * `actions` name the Spell4Base for slot 0, 1, ... (0 empties a slot); each
-      must be known, in an open slot, and on the set once.
+      must be known with this set's proposed AMPs, in an open slot, and on the set once.
     * `tiers` are the `{base, tier}` the player picked; the ability must be on
       the set, the tier exist and have its level (Spell4TierRequirements), and
       the points spent (the tier costs of every placed ability) fit the
@@ -130,9 +136,10 @@ defmodule BezgelorWorld.Ability.Loadout do
 
     with :ok <- editable(ctx),
          :ok <- usable_spec(state, ctx, spec),
-         {:ok, slots} <- slots(request.actions, ctx),
-         {:ok, tiers} <- tiers(set, slots, request.tiers, state, ctx),
-         {:ok, amps} <- add_amps(set.amps, request.amps, state, ctx) do
+         {:ok, amps} <- add_amps(set.amps, request.amps, state, ctx),
+         known = known_for_amps(ctx, amps(state), amps),
+         {:ok, slots} <- slots(request.actions, ctx, known, set.slots[@gadget_slot]),
+         {:ok, tiers} <- tiers(set, slots, request.tiers, state, ctx) do
       new_set = %{set | slots: slots, tiers: tiers, amps: amps}
 
       changes = %{
@@ -158,7 +165,17 @@ defmodule BezgelorWorld.Ability.Loadout do
     end
   end
 
-  defp slots(actions, ctx) do
+  # Keep the live book's non-AMP grants (including Path abilities). Only the AMP
+  # grants differ between the active set and the set being edited.
+  defp known_for_amps(%{known: known}, amps, amps), do: known
+
+  defp known_for_amps(%{known: known, class: class, level: level}, active, proposed) do
+    character = %{class: class, level: level}
+    ungated = known -- AbilityPackets.amp_granted(character, active)
+    ungated ++ AbilityPackets.amp_granted(character, proposed)
+  end
+
+  defp slots(actions, ctx, known, saved_gadget) do
     if length(actions) > @las_slots and Enum.any?(Enum.drop(actions, @las_slots), &(&1 != 0)) do
       {:error, :invalid_action_set_size}
     else
@@ -170,13 +187,50 @@ defmodule BezgelorWorld.Ability.Loadout do
           {:cont, acc}
 
         {base, slot}, {:ok, slots} ->
-          cond do
-            not Abilities.slot_unlocked?(slot, ctx.level) -> {:halt, {:error, :slot_unlock_prereq_false}}
-            base not in ctx.known -> {:halt, {:error, :unknown_spell_id}}
-            base in Map.values(slots) -> {:halt, {:error, :duplicate_spell}}
-            true -> {:cont, {:ok, Map.put(slots, slot, base)}}
+          with true <- Abilities.slot_unlocked?(slot, ctx.level),
+               :ok <- slot_spell(slot, base, ctx, known, saved_gadget),
+               true <- base not in Map.values(slots) || {:error, :duplicate_spell} do
+            {:cont, {:ok, Map.put(slots, slot, base)}}
+          else
+            :omit -> {:cont, {:ok, slots}}
+            false -> {:halt, {:error, :slot_unlock_prereq_false}}
+            {:error, _} = error -> {:halt, error}
           end
       end)
+    end
+  end
+
+  # Gadget clicks use the equipped item's activation spell, not the learned book.
+  defp slot_spell(@gadget_slot, base, ctx, _known, saved_gadget) do
+    lookup = Map.get(ctx, :gadget_base, fn -> {:ok, nil} end)
+
+    with {:ok, equipped} <- lookup.() do
+      cond do
+        base == equipped -> :ok
+        # The stock editor copies the hidden Gadget value from the saved set.
+        base == saved_gadget -> :omit
+        true -> {:error, :bad_spell_in_action_set}
+      end
+    end
+  end
+
+  defp slot_spell(@path_slot, base, ctx, known, _saved_gadget) do
+    path_bases = Map.get(ctx, :path_bases, [])
+    inactive_base? = Map.get(ctx, :inactive_path_base?, fn _base -> false end)
+
+    cond do
+      base in path_bases and base in known -> :ok
+      # The stock builder repeats the old selection when the new Path has no abilities.
+      path_bases == [] and base not in known and inactive_base?.(base) -> :omit
+      true -> {:error, :bad_spell_in_action_set}
+    end
+  end
+
+  defp slot_spell(_slot, base, ctx, known, _saved_gadget) do
+    cond do
+      base not in known -> {:error, :unknown_spell_id}
+      base in Map.get(ctx, :path_bases, []) -> {:error, :bad_spell_in_action_set}
+      true -> :ok
     end
   end
 
@@ -396,8 +450,8 @@ defmodule BezgelorWorld.Ability.Loadout do
   # -- action bar shortcuts (ClientNonSpellActionSetChanges) -------------------------------------
 
   @doc """
-  Put an item, macro or game command on an action bar slot (12 to 47) of a
-  set, or take it off (shortcut type 0 or an object id of 0).
+  Put an item, macro or game command on an action bar slot (12 to 47) of an
+  unlocked set, or take it off (shortcut type 0 or an object id of 0).
 
   NexusForever checks that an item shortcut names a real item, lets macros
   and game commands through, refuses spellbook shortcuts (those travel in
@@ -406,16 +460,24 @@ defmodule BezgelorWorld.Ability.Loadout do
   has, macros pass (the client keeps their text), and anything else is
   refused with a reason instead of throwing.
   """
-  @spec set_shortcut(ActionSets.state(), non_neg_integer(), integer(), integer(), non_neg_integer()) ::
+  @spec set_shortcut(
+          ActionSets.state(),
+          ctx(),
+          non_neg_integer(),
+          integer(),
+          integer(),
+          non_neg_integer()
+        ) ::
           {:ok, ActionSets.state(), map()} | {:error, atom()}
-  def set_shortcut(state, spec, slot, type, object_id) do
-    set = set(state, spec)
+  def set_shortcut(state, ctx, spec, slot, type, object_id) do
+    with :ok <- usable_spec(state, ctx, spec) do
+      set = set(state, spec)
 
-    cond do
-      spec not in 0..(Abilities.max_specs() - 1) -> {:error, :invalid_action_set_table}
-      slot < @las_slots or slot >= @action_slots -> {:error, :invalid_slot}
-      type == @shortcut_none or object_id == 0 -> remove_shortcut(state, spec, set, slot)
-      true -> add_shortcut(state, spec, set, slot, type, object_id)
+      cond do
+        slot < @las_slots or slot >= @action_slots -> {:error, :invalid_slot}
+        type == @shortcut_none or object_id == 0 -> remove_shortcut(state, spec, set, slot)
+        true -> add_shortcut(state, spec, set, slot, type, object_id)
+      end
     end
   end
 

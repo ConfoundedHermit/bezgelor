@@ -81,10 +81,14 @@ defmodule BezgelorWorld.Zone.PlayerPaths do
     ServerSetUnitPathType
   }
 
+  alias BezgelorWorld.Ability.{Loadout, Persistence}
   alias BezgelorWorld.Inventory
   alias BezgelorWorld.Path.{Missions, Store}
 
-  @type outbound :: [{:player | :all, atom(), binary()}]
+  @type outbound :: [
+          {:player | :all, atom(), binary()}
+          | {:ability_slots, [AbilityPackets.learned_slot()], [{atom(), binary()}]}
+        ]
 
   # GenericError
   @ok 0x00
@@ -755,19 +759,113 @@ defmodule BezgelorWorld.Zone.PlayerPaths do
   defp add_abilities(info, spell4_ids) do
     known = get_in(info, [:spells, :abilities]) || []
 
-    new =
-      spell4_ids
-      |> Enum.map(&AbilityPackets.spell4_base/1)
-      |> Enum.reject(&(is_nil(&1) or &1 in known))
-      |> Enum.uniq()
+    new = spell_bases(spell4_ids)
 
     if new == [] or not is_integer(character_id(info)) do
       {info, []}
     else
-      packets = AbilityPackets.added_packets(info.character, length(known), new)
-      if is_pid(Map.get(info, :connection)), do: send(info.connection, {:abilities_added, new})
-      info = if Map.has_key?(info, :spells), do: update_in(info.spells.abilities, &(&1 ++ new)), else: info
-      {info, Enum.map(packets, fn {opcode, data} -> {:player, opcode, data} end)}
+      {slots, added, packets} = AbilityPackets.grant_abilities(info.character, known, new)
+      info = if Map.has_key?(info, :spells), do: put_in(info.spells.abilities, slots), else: info
+      {info, if(added == [], do: [], else: [{:ability_slots, slots, packets}])}
+    end
+  end
+
+  defp spell_bases(spell4_ids) do
+    spell4_ids
+    |> Enum.map(&AbilityPackets.spell4_base/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
+
+  # Match map entry's active-Path grants without shifting any live cast indexes.
+  defp sync_path_abilities(
+         %{character: %{id: id} = character, spells: %{abilities: known} = spells} = info,
+         old_path
+       )
+       when is_integer(id) do
+    new_path = info.path.active
+    wanted = spell_bases(PathData.ability_spells(new_path, level(info, new_path)))
+    lost = spell_bases(PathData.ability_spells(old_path, level(info, old_path))) -- wanted
+    gone = path_only(lost, character, Map.get(spells, :amp_ids, []))
+    positions = for {base, index} <- Enum.with_index(known), base in gone, do: {index, base}
+    kept = AbilityPackets.drop_abilities(known, gone)
+    {slots, added, grants} = AbilityPackets.grant_abilities(character, kept, wanted)
+    {info, bar_packets} = prune_path_bars(info, lost)
+
+    packets =
+      AbilityPackets.removal_packets(character, positions) ++
+        grants ++
+        path_book_packet(info, slots, positions != [] or added != []) ++ bar_packets
+
+    info = put_in(info.spells.abilities, slots)
+    {info, if(packets == [], do: [], else: [{:ability_slots, slots, packets}])}
+  end
+
+  defp sync_path_abilities(info, _old_path), do: {info, []}
+
+  defp path_only([], _character, _amps), do: []
+
+  defp path_only(lost, character, amps),
+    do: lost -- AbilityPackets.class_abilities(character, amps)
+
+  defp path_book_packet(%{character: character, spec: spec}, slots, true),
+    do: [
+      AbilityPackets.encode(
+        AbilityPackets.book_packet(character, AbilityPackets.present(slots), spec)
+      )
+    ]
+
+  defp path_book_packet(_info, _slots, _changed?), do: []
+
+  defp prune_path_bars(%{spec: spec, character: character} = info, [_ | _] = lost) do
+    changed = cleared_sets(spec.sets, character, lost)
+
+    if map_size(changed) == 0 do
+      {info, []}
+    else
+      if Map.get(info.spells, :spec_available?, true), do: persist_cleared_sets(character, lost)
+      new = %{spec | sets: Map.merge(spec.sets, changed)}
+      level = character.level || 1
+
+      bars =
+        for index <- Enum.sort(Map.keys(changed)),
+            do: AbilityPackets.action_set_packet(new, index, level)
+
+      points = AbilityPackets.ability_points_packet(new, level)
+
+      points =
+        if points != AbilityPackets.ability_points_packet(spec, level), do: [points], else: []
+
+      info =
+        info |> Map.put(:spec, new) |> put_in([:spells, :action_set], Loadout.action_set(new))
+
+      {info, Enum.map(bars ++ points, &AbilityPackets.encode/1)}
+    end
+  end
+
+  defp prune_path_bars(info, _lost), do: {info, []}
+
+  defp cleared_sets(sets, character, lost) do
+    for {index, set} <- sets,
+        placed = Map.values(set.slots),
+        affected = Enum.filter(lost, &(&1 in placed or Map.has_key?(set.tiers, &1))),
+        removed = path_only(affected, character, set.amps),
+        removed != [],
+        into: %{} do
+      {index,
+       %{
+         set
+         | slots: Map.reject(set.slots, fn {_slot, base} -> base in removed end),
+           tiers: Map.drop(set.tiers, removed)
+       }}
+    end
+  end
+
+  # Amend saved rows only. The live build includes synthesized defaults for unsaved sets.
+  defp persist_cleared_sets(character, lost) do
+    with {:ok, saved} <- Persistence.fetch_saved(character),
+         changed when map_size(changed) > 0 <- cleared_sets(saved.sets, character, lost) do
+      Persistence.save_partial(character.id, %{saved | sets: changed})
     end
   end
 
@@ -821,8 +919,9 @@ defmodule BezgelorWorld.Zone.PlayerPaths do
   # path log keeps those it has) and its abilities. `reply?`: answer a
   # ClientPathChangeRequest.
   defp activate_path(info, path, now, reply?) do
+    old_path = info.path.active
     Logger.info("[Path] Character #{character_id(info)} changed path to #{path}")
-    emit(info, :path_changed, %{path: path, from: info.path.active})
+    emit(info, :path_changed, %{path: path, from: old_path})
     store(info, &Store.impl().set_active_path(&1, path, now))
 
     entries = Map.update!(info.path.entries, path, &%{&1 | unlocked: true})
@@ -836,8 +935,7 @@ defmodule BezgelorWorld.Zone.PlayerPaths do
     {info, cleared} = clear_shortcuts(info)
     {info, episode_out} = episodes(info, info.path.zone_id)
 
-    level = level(info, path)
-    {info, ability_out} = add_abilities(info, PathData.ability_spells(path, level))
+    {info, ability_out} = sync_path_abilities(info, old_path)
 
     reply = if reply?, do: [player(%ServerPathChangeResult{result: @ok})], else: []
 

@@ -9,7 +9,7 @@ defmodule BezgelorProtocol.Handler.CharacterSelectHandler do
 
   1. Validate character belongs to authenticated account and to this realm
      (a character of another realm gets ServerCharacterSelectFail)
-  2. Update character's last_online timestamp
+  2. Reserve the build for entry and update the character's last_online timestamp
   3. Get spawn location (saved position or default)
   4. Send ServerWorldEnter + initialization packets
   5. Client loads world and sends ClientEnteredWorld
@@ -17,7 +17,7 @@ defmodule BezgelorProtocol.Handler.CharacterSelectHandler do
 
   @behaviour BezgelorProtocol.Handler
   alias BezgelorProtocol.Packets.World.{ClientCharacterSelect, ServerCharacterSelectFail}
-  alias BezgelorProtocol.{MapEntry, PacketReader, PacketWriter}
+  alias BezgelorProtocol.{Connection, MapEntry, PacketReader, PacketWriter}
   alias BezgelorDb.Characters
   alias BezgelorCore.Zone
 
@@ -75,6 +75,13 @@ defmodule BezgelorProtocol.Handler.CharacterSelectHandler do
         refuse(state)
 
       character ->
+        select_for_entry(account_id, character, state)
+    end
+  end
+
+  defp select_for_entry(account_id, character, state) do
+    case Connection.start_ability_entry(state, character.id) do
+      {:ok, state} ->
         # Rested experience earned while offline (before last_online moves on).
         character = accrue_rest(character)
 
@@ -113,6 +120,9 @@ defmodule BezgelorProtocol.Handler.CharacterSelectHandler do
         # The player joins its zone instance at world entry (WorldEntryHandler),
         # once the client has loaded the world.
         {:reply_multi_world_encrypted, packets, state}
+
+      {:error, _} ->
+        refuse(state)
     end
   end
 

@@ -120,6 +120,26 @@ defmodule BezgelorDb.ActionSets do
     end
   end
 
+  @doc "Remove all saved sets without changing the character's ability progression."
+  @spec reset_sets(integer()) :: :ok | {:error, term()}
+  def reset_sets(character_id) do
+    case Repo.transaction(fn ->
+           # Serialize with the normal writer, which locks this character first.
+           from(c in Character, where: c.id == ^character_id, select: c.id, lock: "FOR UPDATE")
+           |> Repo.one()
+
+           from(a in ActionSet, where: a.character_id == ^character_id)
+           |> Repo.delete_all()
+         end) do
+      {:ok, _} -> :ok
+      {:error, _} = error -> error
+    end
+  rescue
+    error -> {:error, error}
+  catch
+    :exit, reason -> {:error, reason}
+  end
+
   @doc "Save a paid change and return the new credit balance only if both writes commit."
   @spec save_with_charge(integer(), state(), pos_integer()) ::
           {:ok, non_neg_integer()} | {:error, term()}

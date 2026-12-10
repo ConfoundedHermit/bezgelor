@@ -272,17 +272,19 @@ defmodule BezgelorWorld.Zone.Instance do
   @doc """
   Enter after a teleport, carrying spell cooldowns (`%{spell4_id =>
   remaining_ms}`) from the instance the player left (`transfer_out/2`).
+  The map entry reference scopes ability inventory changes to this visit.
   """
   def enter(
         {zone_id, instance_id},
         %Entity{type: :player} = entity,
         character,
         connection,
-        cooldowns
+        cooldowns,
+        map_entry_ref \\ nil
       ) do
     GenServer.call(
       via_tuple(zone_id, instance_id),
-      {:enter, entity, character, connection, cooldowns},
+      {:enter, entity, character, connection, cooldowns, map_entry_ref},
       @call_timeout
     )
   end
@@ -2574,7 +2576,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
   @impl true
   def handle_call({:enter, entity, character, connection}, from, state),
-    do: handle_call({:enter, entity, character, connection, %{}}, from, state)
+    do: handle_call({:enter, entity, character, connection, %{}, nil}, from, state)
 
   def handle_call({:fall_landed, guid, drop}, _from, state) do
     position =
@@ -2611,7 +2613,7 @@ defmodule BezgelorWorld.Zone.Instance do
     end
   end
 
-  def handle_call({:enter, entity, character, connection, cooldowns}, _from, state) do
+  def handle_call({:enter, entity, character, connection, cooldowns, map_entry_ref}, _from, state) do
     # Re-entering (e.g. back to character select and in again on the same
     # connection) replaces the previous registration.
     state = drop_player(state, entity.guid, :reenter)
@@ -2631,6 +2633,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
     info = %{
       connection: connection,
+      map_entry_ref: map_entry_ref,
       monitor: Process.monitor(connection),
       character: character,
       # Base + equipment properties for spell damage, and the default attack
@@ -7644,51 +7647,30 @@ defmodule BezgelorWorld.Zone.Instance do
           end)
 
         kept = AbilityPackets.drop_abilities(known, gone)
-        added = active_harvest -- AbilityPackets.present(kept)
+        {slots, added, grants} = AbilityPackets.grant_abilities(character, kept, active_harvest)
 
         if gone == [] and added == [] do
           state
         else
-          packets =
-            AbilityPackets.removal_packets(
-              character,
-              for(
-                {base, index} <- Enum.with_index(known),
-                base in gone,
-                do: {index, base}
-              )
-            ) ++ AbilityPackets.added_packets(character, length(kept), added)
+          removed = for {base, index} <- Enum.with_index(known), base in gone, do: {index, base}
+          removals = AbilityPackets.removal_packets(character, removed)
+          book = AbilityPackets.book_packet(character, AbilityPackets.present(slots), spec)
 
-          Enum.each(packets, fn {opcode, data} ->
-            Connection.send_packet(connection, opcode, data)
-          end)
-
-          book =
-            AbilityPackets.book_packet(
-              character,
-              AbilityPackets.present(kept ++ added),
-              spec
-            )
-
-          {book_opcode, book_data} = AbilityPackets.encode(book)
-          Connection.send_packet(connection, book_opcode, book_data)
-
-          if gone != [] do
-            for index <- 0..(BezgelorData.Abilities.max_specs() - 1) do
-              action_set = AbilityPackets.action_set_packet(spec, index, character.level || 1)
-              {opcode, data} = AbilityPackets.encode(action_set)
-              Connection.send_packet(connection, opcode, data)
+          bars =
+            if gone == [] do
+              []
+            else
+              for index <- 0..(BezgelorData.Abilities.max_specs() - 1) do
+                spec
+                |> AbilityPackets.action_set_packet(index, character.level || 1)
+                |> AbilityPackets.encode()
+              end
             end
 
-            send(connection, {:abilities_removed, gone})
-          end
+          packets = removals ++ grants ++ [AbilityPackets.encode(book)] ++ bars
+          Connection.update_ability_slots(connection, info[:map_entry_ref], slots, packets)
 
-          if added != [] do
-            send(connection, {:abilities_added, added})
-          end
-
-          updated_info = put_in(info.spells.abilities, kept ++ added)
-          %{state | player_info: Map.put(state.player_info, guid, updated_info)}
+          put_in(state.player_info[guid].spells.abilities, slots)
         end
 
       _ ->
@@ -7779,8 +7761,14 @@ defmodule BezgelorWorld.Zone.Instance do
       }
 
       Enum.each(outbound, fn
-        {:player, opcode, data} -> Connection.send_packet(info.connection, opcode, data)
-        {:all, opcode, data} -> send_to_players(state, opcode, data, nil)
+        {:player, opcode, data} ->
+          Connection.send_packet(info.connection, opcode, data)
+
+        {:all, opcode, data} ->
+          send_to_players(state, opcode, data, nil)
+
+        {:ability_slots, slots, packets} ->
+          Connection.update_ability_slots(info.connection, info[:map_entry_ref], slots, packets)
       end)
 
       state = if after_credit, do: after_credit.(state, old_quests, info[:quests]), else: state
@@ -7808,27 +7796,23 @@ defmodule BezgelorWorld.Zone.Instance do
   defp leveled_up(state, guid, old_level) do
     with %{character: character, connection: connection} = info <- state.player_info[guid],
          %Entity{} = entity <- state.entities[guid] do
-      # The new items take the slots after the list as the client holds it (removed slots included).
-      {new_abilities, ability_packets} =
-        AbilityPackets.level_up_packets(
+      {slots, _added, ability_packets} =
+        AbilityPackets.grant_level_up_abilities(
           character,
           old_level,
           Map.get(info.spells, :amp_ids),
-          length(info.spells.abilities)
+          info.spells.abilities
         )
 
-      Enum.each(
-        ability_packets ++ locked_book(info, character, old_level, new_abilities),
-        fn {opcode, data} ->
-          Connection.send_packet(connection, opcode, data)
-        end
-      )
+      packets = ability_packets ++ locked_book(info, character, old_level, slots)
 
-      if new_abilities != [], do: send(connection, {:abilities_added, new_abilities})
+      if packets != [],
+        do: Connection.update_ability_slots(connection, info[:map_entry_ref], slots, packets)
+
       # The connection's copy of the character is from world entry: its level checks (instance
       # portals) read the new level from here on.
       if is_pid(connection), do: send(connection, {:level_changed, character.level})
-      info = update_in(info.spells.abilities, &(&1 ++ new_abilities))
+      info = put_in(info.spells.abilities, slots)
 
       properties = PlayerProperties.for_character(character)
       # With the auras, as on an equipment change: the maximum kept and the values sent agree.
@@ -7886,8 +7870,8 @@ defmodule BezgelorWorld.Zone.Instance do
 
   # A level that brings AMP abilities within reach (level 16) lists them in the Action Set
   # Builder, locked: the book again, with them at tier 0 (AbilityPackets.locked_abilities/2).
-  defp locked_book(%{spec: %{} = spec} = info, character, old_level, new_abilities) do
-    granted = AbilityPackets.present(info.spells.abilities ++ new_abilities)
+  defp locked_book(%{spec: %{} = spec}, character, old_level, slots) do
+    granted = AbilityPackets.present(slots)
     locked = AbilityPackets.locked_abilities(character, granted)
 
     if locked -- AbilityPackets.locked_abilities(%{character | level: old_level}, granted) == [],
@@ -7895,7 +7879,7 @@ defmodule BezgelorWorld.Zone.Instance do
       else: [AbilityPackets.encode(AbilityPackets.book_packet(character, granted, spec))]
   end
 
-  defp locked_book(_info, _character, _old_level, _new_abilities), do: []
+  defp locked_book(_info, _character, _old_level, _slots), do: []
 
   # Quest events that only need the player (see the quest_event casts).
   # Movement is by far the most frequent quest event and almost never changes anything: what a quest
