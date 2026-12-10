@@ -6,6 +6,7 @@ defmodule BezgelorWorld.BossWire do
 
   * `casts/2`: ServerSpellStart of a set of casters, decoded (`spell4_id`, `caster_id`, `telegraphs`).
   * `hits/2`: ServerCombatLog damage entries (type 3) whose caster is in the set: `{caster, target, spell4, amount}`.
+  * `strikes/2`: the same with the deflect entries (type 17, amount 0): the hits that landed and the ones avoided.
   * `created/1`: the creature ids of the units a client was shown (ServerEntityCreate of a creature).
 
   The fights run at the data's own timings (an ability's `first_ms` and `every_ms`); nothing is sped up. The
@@ -93,6 +94,21 @@ defmodule BezgelorWorld.BossWire do
   def logged_hits(packets),
     do: for({:server_combat_log, bin} <- packets, hit = damage(bin), hit != nil, do: hit)
 
+  @doc """
+  `hits/2` and the ServerCombatLog deflect entries (type 17) of `casters`, as `{caster, target, spell4, 0}`.
+  A player deflects some of the hits aimed at them (5% at base: PlayerProperties, property 101), and the entry
+  of a hit avoided is a deflect: an ability that strikes a single player is sometimes seen only as one.
+  """
+  def strikes(packets, casters \\ :any) do
+    deflects =
+      for {:server_combat_log, bin} <- packets,
+          {caster, _target, _spell, _amount} = hit <- [deflect(bin)],
+          casters == :any or caster in List.wrap(casters),
+          do: hit
+
+    hits(packets, casters) ++ deflects
+  end
+
   # A CombatLogDamage entry: six uint32 amounts (the first the damage after mitigation), 14 bits of flags and
   # types, then the cast data (caster, target, Spell4).
   defp damage(bin) do
@@ -106,6 +122,21 @@ defmodule BezgelorWorld.BossWire do
          {:ok, target, r} <- PacketReader.read_uint32(r),
          {:ok, spell4, _} <- PacketReader.read_bits(r, 18) do
       {caster, target, spell4, amount}
+    else
+      _ -> nil
+    end
+  end
+
+  # A CombatLogDeflect entry: the multi-hit bit, then the cast data (caster, target, Spell4).
+  defp deflect(bin) do
+    r = PacketReader.new(bin)
+
+    with {:ok, 17, r} <- PacketReader.read_bits(r, 6),
+         {:ok, _multi_hit, r} <- PacketReader.read_bits(r, 1),
+         {:ok, caster, r} <- PacketReader.read_uint32(r),
+         {:ok, target, r} <- PacketReader.read_uint32(r),
+         {:ok, spell4, _} <- PacketReader.read_bits(r, 18) do
+      {caster, target, spell4, 0}
     else
       _ -> nil
     end
@@ -184,12 +215,14 @@ defmodule BezgelorWorld.BossWire do
 
   @doc """
   Every client saw damage from `casters` land on one of `targets` (ServerCombatLog), other than with the
-  Spell4 ids in `except` (a boss's auto-attacks). Returns the Spell4 ids that hurt.
+  Spell4 ids in `except` (a boss's auto-attacks). A hit the player deflected counts (`strikes/2`): it landed.
+  Returns the Spell4 ids that hurt.
   """
   def assert_hurt(packets_per_client, casters, targets, what, except \\ []) do
     for {packets, i} <- Enum.with_index(packets_per_client, 1), reduce: [] do
       acc ->
-        hurt = for {_c, t, s, _a} <- hits(packets, casters), t in targets, s not in except, do: s
+        hurt =
+          for {_c, t, s, _a} <- strikes(packets, casters), t in targets, s not in except, do: s
 
         assert hurt != [],
                "#{what}: client #{i} saw no damage on the group (other than #{inspect(except)})\n" <>
@@ -214,7 +247,8 @@ defmodule BezgelorWorld.BossWire do
 
   @doc """
   The group stands around the boss, one client pulls it with the GM damage command (`pct` of its health, the
-  only damage it takes), and every client is read for `ms`: `{clients, packets_per_client}`.
+  only damage it takes), and every client is read for `ms`: `{clients, packets_per_client}`. With `for:` the
+  reading ends `tail:` ms (3,500) after every client has seen those casts (`watch_for/5`).
   """
   def pull_and_watch([leader | members], guid, position, ms, opts \\ []) do
     [leader | members] = gather([leader | members], position, Keyword.get(opts, :distance, 8.0))
@@ -222,7 +256,7 @@ defmodule BezgelorWorld.BossWire do
 
     case Keyword.get(opts, :for) do
       nil -> watch([leader | members], ms)
-      ids -> watch_for([leader | members], guid, ids, ms)
+      ids -> watch_for([leader | members], guid, ids, ms, Keyword.get(opts, :tail, 3_500))
     end
   end
 
@@ -230,14 +264,18 @@ defmodule BezgelorWorld.BossWire do
   def guids(players), do: for(p <- players, do: BezgelorCore.EntityId.player(p.character.id))
 
   @doc """
-  One line per client, for a failure message: the casts it saw (`{caster, spell4}`) and its damage entries.
+  One line per client, for a failure message: the casts it saw (`{caster, spell4}`) and its damage and deflect
+  entries (`strikes/2`).
   """
   def summary(packets_per_client) do
     packets_per_client
     |> Enum.with_index(1)
     |> Enum.map_join("\n", fn {packets, i} ->
       starts = packets |> casts() |> Enum.map(&{&1.caster_id, &1.spell4_id}) |> Enum.frequencies()
-      hits = packets |> hits() |> Enum.map(fn {c, _t, s, _a} -> {c, s} end) |> Enum.frequencies()
+
+      hits =
+        packets |> strikes() |> Enum.map(fn {c, _t, s, _a} -> {c, s} end) |> Enum.frequencies()
+
       "client #{i}: starts #{inspect(starts)} hits #{inspect(hits)}"
     end)
   end

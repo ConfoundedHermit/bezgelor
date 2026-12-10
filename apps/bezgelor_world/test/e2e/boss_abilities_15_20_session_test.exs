@@ -139,7 +139,7 @@ defmodule BezgelorWorld.E2E.BossAbilities1520SessionTest do
     BossWire.assert_cast(seen, bw_guid, [39_074], "Blade-Wind phase 3")
 
     for packets <- seen do
-      pulse = for {_c, t, 39_074, _a} <- BossWire.hits(packets, bw_guid), do: t
+      pulse = for {_c, t, 39_074, _a} <- BossWire.strikes(packets, bw_guid), do: t
       [near1, near2 | far_guids] = group
 
       assert Enum.any?(far_guids, &(&1 in pulse)),
@@ -156,7 +156,10 @@ defmodule BezgelorWorld.E2E.BossAbilities1520SessionTest do
     leader = damage(leader, bw_guid, 100)
     clients = [leader | members]
 
-    # -- The miniboss of the run (one of two, random): its kit at the data's timings.
+    # -- The miniboss of the run (one of two, random): its kit at the data's timings. Gust Convergence is the
+    # one hit of either that the combat log carries (the ticks of Static Paroxysm and of the Cyclone are sent as
+    # their effect results, Electro Storm's lanes miss the group). It lands 3.3 s after its cast starts, so
+    # the reading goes on 5 s after it.
     [mini] = wait_alive(zone, [24_474, 33_361])
     mini_guid = mini.entity.guid
 
@@ -166,7 +169,8 @@ defmodule BezgelorWorld.E2E.BossAbilities1520SessionTest do
           if(mini.entity.creature_id == 24_474,
             do: [63_477, 39_979],
             else: [39_955, 39_966, 39_979]
-          )
+          ),
+        tail: 5_000
       )
 
     case mini.entity.creature_id do
