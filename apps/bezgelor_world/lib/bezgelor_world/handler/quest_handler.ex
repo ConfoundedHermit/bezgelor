@@ -7,6 +7,7 @@ defmodule BezgelorWorld.Handler.QuestHandler do
 
     * `Accept` - ClientQuestAccept (0x035B)
     * `Abandon` - ClientQuestAbandon (0x035A)
+    * `Retry` - ClientQuestRetry (0x0365)
     * `Complete` - ClientQuestComplete (0x035D)
     * `SetTracked` - ClientQuestSetTracked (0x0364)
     * `SetIgnore` - ClientQuestSetIgnore (0x035E): the red X on a call, Hide and Unignore in the quest log
@@ -68,6 +69,21 @@ defmodule BezgelorWorld.Handler.QuestHandler do
     def handle(payload, state) do
       QuestHandler.dispatch(ClientQuestAbandon, payload, state, fn zone, guid, packet ->
         ZoneInstance.quest_abandon(zone, guid, packet.quest_id)
+      end)
+    end
+  end
+
+  defmodule Retry do
+    @moduledoc "ClientQuestRetry (0x0365) -> QuestManager.QuestRetry."
+    @behaviour BezgelorProtocol.Handler
+
+    alias BezgelorProtocol.Packets.World.ClientQuestRetry
+    alias BezgelorWorld.Handler.QuestHandler
+
+    @impl true
+    def handle(payload, state) do
+      QuestHandler.dispatch(ClientQuestRetry, payload, state, fn zone, guid, packet ->
+        ZoneInstance.quest_retry(zone, guid, packet.quest_id)
       end)
     end
   end

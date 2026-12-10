@@ -13,6 +13,7 @@ defmodule BezgelorProtocol.Packets.World.QuestClientPacketsTest do
     ClientQuestAbandon,
     ClientQuestAccept,
     ClientQuestComplete,
+    ClientQuestRetry,
     ClientQuestSetIgnore,
     ClientQuestSetTracked
   }
@@ -48,6 +49,13 @@ defmodule BezgelorProtocol.Packets.World.QuestClientPacketsTest do
   test "ClientQuestAbandon: QuestId 15 bits" do
     {packet, _} = read(ClientQuestAbandon, nf_bytes([{3480, 15}]))
     assert packet.quest_id == 3480
+  end
+
+  test "ClientQuestRetry: QuestId 15 bits, with a padding bit" do
+    {packet, _} = read(ClientQuestRetry, nf_bytes([{0x7FFF, 15}]))
+    assert packet == %ClientQuestRetry{quest_id: 0x7FFF}
+    assert ClientQuestRetry.opcode() == :client_quest_retry
+    assert {:error, _} = ClientQuestRetry.read(PacketReader.new(<<0xFF>>))
   end
 
   test "ClientQuestComplete: QuestId 15, RewardSelection 15, IsCommunicatorMsg 1" do
