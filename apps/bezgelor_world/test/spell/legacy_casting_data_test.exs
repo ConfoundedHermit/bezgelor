@@ -33,4 +33,55 @@ defmodule BezgelorWorld.Spell.LegacyCastingDataTest do
       assert [{:to_all, :server_spell_start, _} | _] = actions
     end
   end
+
+  test "legacy Haunt data preserves Cooldown Reduction without losing the fresh-export rules" do
+    table = :bezgelor_data_spell4_auras
+    haunt = 32_943
+    original = :ets.take(table, haunt)
+
+    on_exit(fn ->
+      :ets.delete(table, haunt)
+      :ets.insert(table, original)
+    end)
+
+    request = %{spell4_id: haunt}
+    unit = %{
+      guid: 0x2000_0001,
+      position: {1.0, 2.0, 3.0},
+      rotation: {1.5, 0.0, 0.0},
+      type: :player,
+      class: 3,
+      alive?: true,
+      properties: %{136 => 0.85},
+      vitals: %{15 => 100.0}
+    }
+
+    aura = %{spellCoolDownId00: 229}
+
+    for {row, shared_ms} <- [
+          {aura, nil},
+          {Map.put(aura, :sharedCooldownUsesReduction, true), 6_800},
+          {Map.put(aura, :sharedCooldownUsesReduction, false), 8_000}
+        ] do
+      :ets.insert(table, {haunt, row})
+      {caster, actions} = Caster.cast(Caster.new(), request, unit, 0)
+      assert {:schedule, now, cast_id} = Enum.find(actions, &match?({:schedule, _, _}, &1))
+      {caster, actions} = Caster.execute(caster, cast_id, unit, now)
+
+      assert caster.cooldowns[haunt] == now + 6_800
+      available_at = now + max(shared_ms || 0, 6_800)
+
+      assert {_, [{:to_caster, :server_spell_cast_result, _}]} =
+               Caster.cast(caster, request, unit, available_at - 1)
+
+      assert {_, [{:to_all, :server_spell_start, _} | _]} =
+               Caster.cast(caster, request, unit, available_at)
+
+      expected = if shared_ms, do: %{229 => {haunt, now + shared_ms}}, else: %{}
+      assert caster.shared_cooldowns == expected
+
+      packets = for {:to_caster, :server_spell_cooldown_start, _} <- actions, do: :cooldown
+      assert length(packets) == if(shared_ms, do: 2, else: 1)
+    end
+  end
 end

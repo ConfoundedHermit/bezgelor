@@ -33,6 +33,25 @@ defmodule BezgelorWorld.Spell.ModifyCooldownTargetTest do
     assert value == -1000.0
   end
 
+  test "lasting rows aimed at another unit still update that unit's cooldowns" do
+    jetpack_action_bar = 85_428
+    {:ok, spell4} = Store.get(:spells, jetpack_action_bar)
+    caster = player(1)
+    ally = player(2)
+    targets = [%{flags: 1, unit: caster, effects: []}, %{flags: 2, unit: ally, effects: []}]
+
+    {_targets, actions, _} =
+      jetpack_action_bar
+      |> Store.get_spell4_effects()
+      |> Enum.filter(&(Map.get(&1, :effectType) == 0x49))
+      |> Enum.reduce({targets, [], []}, &Caster.run_effect(&1, spell4, caster, &2, %{effect_id: fn -> 1 end}, %{}))
+
+    assert Enum.sort(actions) == [
+             {:modify_cooldown_of, 2, 1, 85_427, 3, 2500.0},
+             {:modify_cooldown_of, 2, 1, 85_431, 3, 2500.0}
+           ]
+  end
+
   test "the ally's running cooldown of a group 8 spell is 1 s shorter, and its client is told" do
     assert 8 in Store.get_spell4_groups(@wild_barrage)
     now = 100_000

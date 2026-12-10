@@ -59,7 +59,8 @@ defmodule BezgelorWorld.Spell.Caster do
       :unlock_vanity_pet | :summon_vanity_pet`): `BezgelorWorld.Zone.AppearanceHooks`
     * `{:title_grant, player_guid, title_id}` - a TitleGrant effect (0x42,
       dataBits00 the CharacterTitle): the title joins the player's titles
-    * `{:schedule_recharge, delay_ms, spell4_id}` - call `recharge/3` after the delay
+    * `{:schedule_recharge, delay_ms, spell4_base_id, recharge_ref}` - call `recharge/4`
+      after the delay if this is still the current timer
     * `{:modify_vital, guid, vital, delta}` - change a player's class resource
     * `{:heal, guid, amount}` - restore a player's health
     * `{:absorb, guid, amount, duration_ms}` - give a player an absorb shield
@@ -152,6 +153,7 @@ defmodule BezgelorWorld.Spell.Caster do
     Charges,
     CooldownModifier,
     DamageCalculator,
+    DefaultAttack,
     DesignedLinks,
     EffectCoverage,
     FieldUnit,
@@ -317,6 +319,8 @@ defmodule BezgelorWorld.Spell.Caster do
   # is nil / absent, never 0.
   defstruct global_cooldowns: %{},
             cooldowns: %{},
+            shared_cooldowns: %{},
+            shared_cooldown_resets: %{},
             pending: %{},
             queued: %{},
             thresholds: %{},
@@ -328,6 +332,8 @@ defmodule BezgelorWorld.Spell.Caster do
   @type t :: %__MODULE__{
           global_cooldowns: %{channel() => integer()},
           cooldowns: %{non_neg_integer() => integer()},
+          shared_cooldowns: %{pos_integer() => {pos_integer(), integer()}},
+          shared_cooldown_resets: %{pos_integer() => integer()},
           pending: %{pos_integer() => map()},
           queued: %{channel() => request()},
           thresholds: %{non_neg_integer() => map()},
@@ -368,6 +374,7 @@ defmodule BezgelorWorld.Spell.Caster do
           optional(:client_cast_id) => non_neg_integer(),
           optional(:confirm_cast) => boolean(),
           optional(:spell4_id) => non_neg_integer(),
+          optional(:default_attack) => non_neg_integer() | nil,
           optional(:refuse_on_global_cooldown) => boolean(),
           optional(:ground_position) => {number(), number(), number()},
           optional(:place_field_unit) => boolean(),
@@ -394,6 +401,7 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:sap_vital, non_neg_integer(), non_neg_integer(), float()}
           | {:schedule_queued, non_neg_integer(), channel()}
           | {:schedule_threshold, non_neg_integer(), non_neg_integer()}
+          | {:drop_held_cast, non_neg_integer()}
           | {:spell_success, non_neg_integer(), [non_neg_integer()]}
           | {:spell_completed, non_neg_integer(), [non_neg_integer()]}
           | {:quest_advance_step, non_neg_integer(), non_neg_integer(), non_neg_integer(),
@@ -407,7 +415,7 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:fuel_tank_blast, non_neg_integer()}
           | {:title_grant, non_neg_integer(), non_neg_integer()}
           | {:appearance_effect, non_neg_integer(), atom(), non_neg_integer()}
-          | {:schedule_recharge, non_neg_integer(), non_neg_integer()}
+          | {:schedule_recharge, non_neg_integer(), non_neg_integer(), reference()}
           | {:heal, non_neg_integer(), non_neg_integer()}
           | {:absorb, non_neg_integer(), non_neg_integer(), non_neg_integer()}
           | {:consume_absorb, non_neg_integer(), non_neg_integer()}
@@ -461,6 +469,23 @@ defmodule BezgelorWorld.Spell.Caster do
     for {id, until} <- cooldowns, until > now, into: %{}, do: {id, until - now}
   end
 
+  @doc "Shared cooldowns still running at now, by group with their source Spell4 and remaining ms."
+  @spec remaining_shared_cooldowns(t(), integer()) :: %{pos_integer() => {pos_integer(), pos_integer()}}
+  def remaining_shared_cooldowns(%__MODULE__{shared_cooldowns: cooldowns}, now) do
+    for {id, {source, until}} <- cooldowns, until > now, into: %{}, do: {id, {source, until - now}}
+  end
+
+  @doc "Restore shared cooldowns carried over from another map."
+  @spec with_shared_cooldowns(t(), %{pos_integer() => {pos_integer(), non_neg_integer()}}, integer()) ::
+          t()
+  def with_shared_cooldowns(%__MODULE__{} = caster, remaining, now) do
+    cooldowns =
+      for {id, {source, ms}} <- remaining, ms > 0, into: caster.shared_cooldowns,
+          do: {id, {source, now + ms}}
+
+    %{caster | shared_cooldowns: cooldowns}
+  end
+
   @doc "Is a cast for the item use `key` (`%{guid: item guid, ...}`) still waiting to execute?"
   @spec item_use_pending?(t(), term()) :: boolean()
   def item_use_pending?(%__MODULE__{pending: pending}, key) do
@@ -493,6 +518,7 @@ defmodule BezgelorWorld.Spell.Caster do
     with {:ok, pressed} <- fetch_spell4(request, tier),
          {:ok, spell4} <- mechanic_alternate(pressed, unit, request),
          request = with_pressed(request, pressed, spell4),
+         :ok <- check_held_charge(caster, spell4, request, now),
          {:ok, spell4, cast_request, threshold} <- threshold_step(caster, spell4, request, now),
          :ok <- check_threshold_costs(threshold, unit),
          :ok <- check_not_casting(caster, spell4, cast_request, threshold, now),
@@ -509,10 +535,14 @@ defmodule BezgelorWorld.Spell.Caster do
 
       cast_id = next_cast_id()
       {caster, actions} = start(caster, spell4, cast_request, unit, now, cast_id)
-      {caster, charge_actions} = use_charge(caster, spell4, cast_request)
+      {caster, charge_actions} = use_charge(caster, spell4, cast_request, now)
 
       threshold =
-        with {:open_charge, s, rows} <- threshold, do: {:open_charge, s, rows, cast_request}
+        case threshold do
+          {:open_charge, s, rows} -> {:open_charge, s, rows, cast_request}
+          {:open, s, rows} -> {:open, s, rows, cast_request}
+          _ -> threshold
+        end
 
       {caster, threshold_actions} = advance_threshold(caster, threshold, cast_id, unit, now)
 
@@ -523,7 +553,7 @@ defmodule BezgelorWorld.Spell.Caster do
       # zone's repeat of a held key): it keeps charging, and a release just
       # before it is called off.
       {:ignore, spell4_id} ->
-        {cancel_release(caster, spell4_id), []}
+        resume_charge(caster, spell4_id, unit, now)
 
       # A press of a spell the player is still casting (a double-tap of its key):
       # the cast goes on. The client's object for the press, if it made one, is
@@ -537,7 +567,7 @@ defmodule BezgelorWorld.Spell.Caster do
         log_refused(unit, request, "already casting spell4 #{spell4_id}")
         {caster, []}
 
-      # A press of another ability while a ChargeRelease spell is held (`check_not_casting/5`):
+      # A press of another ability while a ChargeRelease spell is held (`check_held_charge/4`):
       # refused like a press mid-cast; a held key's resend (no client id) is dropped without a word.
       {:charging, spell4_id} when client_cast_id > 0 ->
         result = cast_result(client_cast_id, spell4_id, @cast_result_spell_already_casting)
@@ -613,17 +643,19 @@ defmodule BezgelorWorld.Spell.Caster do
           do: fire_charge(caster, open, unit, now),
           else: close_threshold(caster, open, now)
 
-      %{kind: :charge, release_at: release_at} = open
-      when is_integer(release_at) and release_at <= now ->
-        if unit,
-          do: fire_charge(caster, open, unit, now),
-          else: close_threshold(caster, open, now)
+      %{kind: :charge, release_at: release_at} = open when is_integer(release_at) ->
+        # The grace allows a re-press to resume charging, not a stage to advance after key-up.
+        cond do
+          now < release_at -> {caster, []}
+          unit -> fire_charge(caster, open, unit, now)
+          true -> close_threshold(caster, open, now)
+        end
 
       %{kind: :charge} = open ->
         charge_tick(caster, open, unit, now)
 
       %{expires_at: expires_at} = open when expires_at <= now ->
-        close_threshold(caster, open, now)
+        close_threshold(caster, open, now, unit)
 
       _ ->
         {caster, []}
@@ -635,7 +667,7 @@ defmodule BezgelorWorld.Spell.Caster do
   @doc """
   The player let go of an ability's key (a cast packet with ButtonPressed
   false). A charging ChargeRelease spell of that Spell4Base fires at its
-  current stage `@release_grace` ms later, unless a press of it comes first;
+  last announced stage `@release_grace` ms later, unless a press of it comes first;
   anything else ignores it (NexusForever ignores releases). The base is the
   one the press named (the action bar's, which a Spell Surge alternate does
   not change), falling back to the cast spell's own base.
@@ -647,6 +679,9 @@ defmodule BezgelorWorld.Spell.Caster do
   @spec release(t(), non_neg_integer(), map(), integer()) :: {t(), [action()]}
   def release(%__MODULE__{} = caster, spell4_base_id, _unit, now) do
     case charge_of(caster, spell4_base_id) do
+      {_id, %{release_at: release_at}} when is_integer(release_at) ->
+        {caster, []}
+
       {id, open} ->
         open = Map.put(open, :release_at, now + @release_grace)
 
@@ -682,16 +717,17 @@ defmodule BezgelorWorld.Spell.Caster do
   defp with_pressed(request, %{id: pressed_id}, _alternate),
     do: Map.put(request, :pressed_spell4_id, pressed_id)
 
-  defp cancel_release(caster, spell4_id) do
+  defp resume_charge(caster, spell4_id, unit, now) do
     case Map.get(caster.thresholds, spell4_id) do
-      %{kind: :charge} = open ->
-        %{
-          caster
-          | thresholds: Map.put(caster.thresholds, spell4_id, Map.put(open, :release_at, nil))
-        }
+      %{kind: :charge, release_at: release_at, expires_at: expires_at} = open
+      when is_integer(release_at) and now < release_at and now < expires_at ->
+        open = %{open | release_at: nil}
+        caster = %{caster | thresholds: Map.put(caster.thresholds, spell4_id, open)}
+        # A stage timer may have been ignored during key-up. Check it before another release.
+        charge_tick(caster, open, unit, now)
 
       _ ->
-        caster
+        {caster, []}
     end
   end
 
@@ -796,17 +832,47 @@ defmodule BezgelorWorld.Spell.Caster do
     do: caster_prerequisite(row) > 0 or (Map.get(row, :prerequisiteIdTargetApply, 0) || 0) > 0
 
   @doc "An ability charge's recharge timer fired (`{:schedule_recharge, ...}`)."
-  @spec recharge(t(), non_neg_integer(), integer()) :: {t(), [action()]}
-  def recharge(%__MODULE__{} = caster, spell4_id, _now) do
-    case Store.get(:spells, spell4_id) do
-      {:ok, spell4} ->
-        {charges, actions} = Charges.recharge(caster.charges, spell4)
-        {%{caster | charges: charges}, actions}
-
-      :error ->
-        {caster, []}
+  @spec recharge(t(), non_neg_integer(), integer(), map() | nil) :: {t(), [action()]}
+  def recharge(%__MODULE__{} = caster, base, now, tiers \\ nil) do
+    with %{spell4_id: last} <- Map.get(caster.charges, base),
+         {{:ok, spell4}, publish?} <- charge_recharge_spell(base, last, tiers) do
+      {charges, actions} = Charges.recharge(caster.charges, spell4, now, publish?)
+      {%{caster | charges: charges}, actions}
+    else
+      _ -> {caster, []}
     end
   end
+
+  @doc "Restore pools carried through a map change before sending their entry counts."
+  @spec resume_charges(t(), map(), map(), integer()) :: {t(), [action()]}
+  def resume_charges(%__MODULE__{} = caster, charges, tiers, now) do
+    {charges, actions} =
+      Enum.reduce(charges, {charges, []}, fn {base, %{spell4_id: last}}, {charges, actions} ->
+        case charge_recharge_spell(base, last, tiers) do
+          {{:ok, spell4}, _} ->
+            {charges, timer} = Charges.resume(charges, spell4, now)
+            {charges, timer ++ actions}
+
+          {:error, _} ->
+            {Map.delete(charges, base), actions}
+        end
+      end)
+
+    {%{caster | charges: charges}, actions}
+  end
+
+  defp charge_recharge_spell(_base, last, nil), do: {Store.get(:spells, last), true}
+
+  defp charge_recharge_spell(base, last, tiers) do
+    with {:ok, spell4} <- charge_rank(base, tiers),
+         true <- Charges.max(spell4) > 0 do
+      {{:ok, spell4}, true}
+    else
+      _ -> {Store.get(:spells, last), false}
+    end
+  end
+
+  defp charge_rank(base, tiers), do: Store.get_spell4_for_tier(base, Map.get(tiers, base, 1))
 
   @doc "Charges left on an ability (its maximum when unused, 0 without charges)."
   @spec charges_left(t(), map()) :: non_neg_integer()
@@ -819,10 +885,24 @@ defmodule BezgelorWorld.Spell.Caster do
   @spec cast_queued(t(), channel(), map(), integer(), world()) :: {t(), [action()]}
   def cast_queued(%__MODULE__{} = caster, channel, unit, now, world \\ %{}) do
     case Map.pop(caster.queued, channel) do
-      {nil, _} -> {caster, []}
-      {request, queued} -> cast(%{caster | queued: queued}, request, unit, now, world)
+      {nil, _} ->
+        {caster, []}
+
+      {request, queued} ->
+        caster = %{caster | queued: queued}
+
+        # The attack may have changed cooldown channels. Don't let an old
+        # default-attack press replace an ability queued on the new channel.
+        if stale_default_attack?(request, unit),
+          do: {caster, []},
+          else: cast(caster, request, unit, now, world)
     end
   end
+
+  defp stale_default_attack?(%{default_attack: normal, spell4_id: selected}, unit),
+    do: DefaultAttack.for_cast(normal, unit) != selected
+
+  defp stale_default_attack?(_request, _unit), do: false
 
   @doc "When global cooldown `channel` ends (nil if it isn't running)."
   @spec global_cooldown_until(t(), channel()) :: integer() | nil
@@ -879,7 +959,7 @@ defmodule BezgelorWorld.Spell.Caster do
   # A ChargeRelease press spends its first stage's Spell4Thresholds costs, so it
   # can't open a window it can't pay for (an innate cost's refusal).
   defp check_threshold_costs({:open_charge, spell4, [row | _]}, unit) do
-    case Vital.check_costs(unit, Vital.threshold_costs(row)) do
+    case Vital.check_costs(unit, threshold_costs(row, unit)) do
       :ok -> :ok
       {:error, vital} -> {:error, Vital.cast_result(vital, Map.get(unit, :class)), spell4.id}
     end
@@ -887,12 +967,11 @@ defmodule BezgelorWorld.Spell.Caster do
 
   defp check_threshold_costs(_threshold, _unit), do: :ok
 
-  # What reaching a threshold stage costs its caster (nothing without the
-  # caster: a window closed by a timer alone spends no costs).
-  defp spend_threshold_row(nil, _row), do: []
+  defp threshold_costs(row, unit), do: row |> Vital.threshold_costs() |> Vital.scale_costs(unit)
 
-  defp spend_threshold_row(unit, row) do
-    for %{vital: vital, amount: amount} <- Vital.threshold_costs(row),
+  defp threshold_debits(unit, costs) do
+    for %{vital: vital, amount: amount} <- costs,
+        amount > 0,
         do: {:modify_vital, unit.guid, vital, -amount}
   end
 
@@ -912,15 +991,15 @@ defmodule BezgelorWorld.Spell.Caster do
       expires_at: now + spell4.threshold_time,
       request: Map.take(request, [:target_id, :client_cast_id]),
       base_spell4_id: Map.get(request, :spell4_base_id),
-      # The spell the press named (a surged press's pressed spell), whose cooldown closing the window starts too.
       pressed_spell4_id: Map.get(request, :pressed_spell4_id),
+      ability_cooldown?: ability_cooldown?(request),
       cast_id: cast_id,
       caster_guid: Map.get(unit, :guid)
     }
 
     caster = hold(caster, cast_id)
 
-    cost_actions = spend_threshold_row(unit, hd(rows))
+    cost_actions = threshold_debits(unit, threshold_costs(hd(rows), unit))
 
     next_stage =
       case stage_at(open, 1) do
@@ -940,10 +1019,13 @@ defmodule BezgelorWorld.Spell.Caster do
        ] ++ next_stage ++ [{:schedule_threshold, spell4.threshold_time, spell4.id}]}
   end
 
-  defp advance_threshold(caster, {:open, spell4, rows}, cast_id, unit, now) do
+  defp advance_threshold(caster, {:open, spell4, rows, request}, cast_id, unit, now) do
     open = %{
       kind: :tap,
       spell4: spell4,
+      request: request,
+      pressed_spell4_id: Map.get(request, :pressed_spell4_id),
+      ability_cooldown?: ability_cooldown?(request),
       rows: rows,
       index: 0,
       expires_at: now + spell4.threshold_time,
@@ -966,7 +1048,7 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   # The client shows threshold `index + 1` (stage 2 after the first tap).
-  defp advance_threshold(caster, {:advance, open}, _cast_id, _unit, now) do
+  defp advance_threshold(caster, {:advance, open}, _cast_id, unit, now) do
     index = open.index + 1
 
     update =
@@ -974,7 +1056,7 @@ defmodule BezgelorWorld.Spell.Caster do
        encode(%ServerSpellThresholdUpdate{spell4_id: open.spell4.id, current_threshold: index})}
 
     if index >= length(open.rows) do
-      {caster, clear} = close_threshold(caster, open, now)
+      {caster, clear} = close_threshold(caster, open, now, unit)
       {caster, [update | clear]}
     else
       open = %{open | index: index}
@@ -996,35 +1078,39 @@ defmodule BezgelorWorld.Spell.Caster do
 
   # Advance a charging window to the stages it has reached by `now`
   # (ServerSpellThresholdUpdate with the stage index; the client shows index + 1).
-  # Each stage it passes spends that row's costs.
+  # Each reached stage must be paid before the next one is considered.
+  defp charge_tick(caster, _open, nil, _now), do: {caster, []}
+
   defp charge_tick(caster, open, unit, now) do
-    index =
-      Enum.reduce_while((open.index + 1)..(length(open.rows) - 1)//1, open.index, fn i, acc ->
-        case stage_at(open, i) do
-          at when is_integer(at) and at <= now -> {:cont, i}
-          _ -> {:halt, acc}
+    {index, _unit, debits} =
+      open.rows
+      |> Enum.drop(open.index + 1)
+      |> Enum.reduce_while({open.index, unit, []}, fn row, {index, unit, debits} = acc ->
+        costs = threshold_costs(row, unit)
+
+        if stage_at(open, index + 1) <= now and Vital.check_costs(unit, costs) == :ok do
+          actions = threshold_debits(unit, costs)
+          unit = Enum.reduce(actions, unit, &project_threshold_debit/2)
+          {:cont, {index + 1, unit, Enum.reverse(actions, debits)}}
+        else
+          {:halt, acc}
         end
       end)
 
     if index == open.index do
       {caster, []}
     else
-      cost_actions =
-        for i <- (open.index + 1)..index,
-            row = Enum.at(open.rows, i),
-            action <- spend_threshold_row(unit, row),
-            do: action
-
       open = %{open | index: index}
 
+      # Do not repeatedly schedule a past-due stage we couldn't pay for.
       next =
         case stage_at(open, index + 1) do
-          nil -> []
-          at -> [{:schedule_threshold, max(at - now, 0), open.spell4.id}]
+          at when is_integer(at) and at > now -> [{:schedule_threshold, at - now, open.spell4.id}]
+          _ -> []
         end
 
       {%{caster | thresholds: Map.put(caster.thresholds, open.spell4.id, open)},
-       cost_actions ++
+       Enum.reverse(debits) ++
          [
            {:to_caster, :server_spell_threshold_update,
             encode(%ServerSpellThresholdUpdate{
@@ -1035,12 +1121,21 @@ defmodule BezgelorWorld.Spell.Caster do
     end
   end
 
-  # Release a ChargeRelease spell: cast the current stage's spell (parented to
-  # the root, without a global cooldown of its own: the press had it), then
-  # close the window (ThresholdClear + the root's cooldown).
+  # The zone applies the actual debits after this call returns. Account for
+  # them in any other due stage checks within this same call.
+  defp project_threshold_debit({:modify_vital, _, vital, delta}, unit) do
+    vitals = Map.get(unit, :vitals, %{})
+    properties = Map.get(unit, :properties) || %{}
+
+    case Vital.modify(vitals, properties, vital, delta, Map.get(unit, :class)) do
+      {:changed, vitals, _, _} -> Map.put(unit, :vitals, vitals)
+      :unchanged -> unit
+    end
+  end
+
+  # Release only the stage already paid for and shown on the cast bar.
+  # The stage spell is parented to the root and has no global cooldown of its own.
   defp fire_charge(caster, open, unit, now) do
-    {caster, stage_actions} = charge_tick(caster, open, unit, now)
-    open = Map.get(caster.thresholds, open.spell4.id, open)
     row = Enum.at(open.rows, open.index)
 
     # Closed first, so the stage cast isn't taken for another press.
@@ -1055,7 +1150,7 @@ defmodule BezgelorWorld.Spell.Caster do
       })
 
     {caster, cast_actions} = cast(caster, request, unit, now)
-    {caster, stage_actions ++ cast_actions ++ close_actions}
+    {caster, cast_actions ++ close_actions}
   end
 
   # Close a window: ThresholdClear (ProcessCooldown) and the spell's cooldown,
@@ -1065,6 +1160,14 @@ defmodule BezgelorWorld.Spell.Caster do
   # otherwise hold its Finish for good, and the client stays in the charge
   # pose until the Finish (which ends the buffs its ServerSpellGo listed).
   defp close_threshold(caster, open, now, unit \\ nil) do
+    {caster, clear} = clear_threshold(caster, open, now, unit)
+    {caster, finish} = release_hold(caster, Map.get(open, :cast_id))
+    auras = window_auras(caster, open)
+    check = if auras == [], do: [], else: [{:schedule_finish, 0, open.cast_id}]
+    {caster, clear ++ auras ++ check ++ finish}
+  end
+
+  defp clear_threshold(caster, open, now, unit) do
     spell4 = open.spell4
     caster = %{caster | thresholds: Map.delete(caster.thresholds, spell4.id)}
 
@@ -1072,92 +1175,134 @@ defmodule BezgelorWorld.Spell.Caster do
       {:to_caster, :server_spell_threshold_clear,
        encode(%ServerSpellThresholdClear{spell4_id: spell4.id, process_cooldown: true})}
 
-    # A surged window's pressed spell gets the same cooldown (the bar shows it), as on a cast's first execution.
     {caster, cooldown_actions} =
-      start_cooldown(caster, spell4, now, unit, Map.get(open, :pressed_spell4_id))
+      start_cooldown(caster, spell4, now, unit, open, :after_threshold_clear)
 
-    {caster, finish} = release_hold(caster, Map.get(open, :cast_id))
-    {caster, [clear | cooldown_actions] ++ end_window_auras(caster, open) ++ finish}
+    {caster, [clear | cooldown_actions]}
   end
 
-  # Remove the root cast's auras from the caster and check its Finish at once
-  # (otherwise the next check is up to @aura_recheck_ms away).
-  defp end_window_auras(caster, %{cast_id: cast_id, caster_guid: guid})
+  # The root's auras on its caster last only while its window is open.
+  defp window_auras(caster, %{cast_id: cast_id, caster_guid: guid})
        when is_integer(cast_id) and is_integer(guid) do
     case Map.get(caster.finishing, cast_id) do
       %{aura_targets: [_ | _]} ->
-        [{:remove_auras, guid, {:cast_id, cast_id}, :removed, []}, {:schedule_finish, 0, cast_id}]
+        [{:remove_auras, guid, {:cast_id, cast_id}, :removed, []}]
 
       _ ->
         []
     end
   end
 
-  defp end_window_auras(_caster, _open), do: []
+  defp window_auras(_caster, _open), do: []
 
   # The spell's own cooldown, scaled by the caster's CooldownReductionModifier (UnitProperty2 136,
   # default 1.0: a multiplier on the cooldown time; the 18 AMPs that carry it add -0.05 per rank).
-  # Only the Spell4 cooldown follows it, not the global cooldown. A cooldown scaled to nothing
-  # starts none. Without the unit (a threshold window closed by the clock) the table value stands.
+  # This applies to personal and eligible shared cooldowns, not global cooldowns or charge
+  # recharge. A cooldown scaled to zero starts none. Without a unit, use the table value.
   @property_cooldown_reduction 136
 
-  # A surged cast puts the pressed spell on cooldown too (`pressed_id`): the client's action bar shows the
-  # pressed spell, and a cooldown told only for the alternate's own id never reached its icon.
-  defp start_cooldown(caster, spell4, now, unit, pressed_id \\ nil)
+  defp start_cooldown(
+         caster,
+         spell4,
+         now,
+         unit,
+         %{ability_cooldown?: ability_cooldown?, pressed_spell4_id: pressed_id},
+         packet_timing
+       ) do
+    factor = if unit, do: Vital.property_factor(unit, @property_cooldown_reduction), else: 1.0
+    cooldown = round((Map.get(spell4, :cooldown) || 0) * factor)
 
-  defp start_cooldown(caster, %{cooldown: cooldown} = spell4, now, unit, pressed_id)
-       when is_integer(cooldown) and cooldown > 0 do
-    cooldown =
-      if unit,
-        do: round(cooldown * Vital.property_factor(unit, @property_cooldown_reduction)),
-        else: cooldown
+    # Selector 3 matches the source Spell4 of both timer types, not the timer key.
+    groups =
+      if ability_cooldown? or map_size(caster.shared_cooldown_resets) > 0,
+        do: Store.get_spell4_cooldown_ids(spell4.id),
+        else: []
 
-    cooldown = lasting_cooldown(cooldown, spell4, unit)
-    ids = Enum.uniq([spell4.id | List.wrap(pressed_id)])
+    reset? = Enum.any?(groups, &active?(caster.shared_cooldown_resets[&1], now))
+    modifiers = if reset?, do: [], else: CooldownModifier.active_for(unit, spell4.id, now)
+    personal = CooldownModifier.starting_time(cooldown, modifiers)
 
-    if cooldown > 0 do
-      Logger.debug(
-        "[Cooldown] told ServerSpellCooldownStart for spell4 #{Enum.join(ids, ", ")}: #{cooldown} ms"
-      )
+    {caster, actions} =
+      if personal > 0 and not reset? do
+        wire_ms =
+          cooldown_packet_time(packet_timing, caster.cooldowns[spell4.id], now, cooldown, personal)
 
-      # The surged id's later ModifySpellCooldown rows move the pressed id's cooldown too.
-      links =
-        if is_integer(pressed_id) and pressed_id != spell4.id,
-          do: Map.put(caster.cooldown_links, spell4.id, pressed_id),
-          else: Map.delete(caster.cooldown_links, spell4.id)
+        # The action bar shows a surged spell's pressed id. Mirror the personal
+        # cooldown there and keep the link for subsequent cooldown modifiers.
+        {cooldowns, links, actions} =
+          if is_integer(pressed_id) and pressed_id != spell4.id do
+            pressed_base =
+              if CooldownModifier.active_for(unit, pressed_id, now) == modifiers,
+                do: cooldown,
+                else: personal
 
-      {%{
-         caster
-         | cooldowns: Enum.reduce(ids, caster.cooldowns, &Map.put(&2, &1, now + cooldown)),
-           cooldown_links: links
-       },
-       for id <- ids do
-         {:to_caster, :server_spell_cooldown_start,
-          encode(%ServerSpellCooldownStart{spell4_id: id, time_remaining_ms: cooldown})}
-       end}
+            pressed_ms =
+              cooldown_packet_time(packet_timing, caster.cooldowns[pressed_id], now, pressed_base, personal)
+
+            {Map.put(caster.cooldowns, pressed_id, now + personal),
+             Map.put(caster.cooldown_links, spell4.id, pressed_id), [cooldown_action(pressed_id, pressed_ms)]}
+          else
+            {caster.cooldowns, Map.delete(caster.cooldown_links, spell4.id), []}
+          end
+
+        {%{caster | cooldowns: Map.put(cooldowns, spell4.id, now + personal), cooldown_links: links},
+         [cooldown_action(spell4.id, wire_ms) | actions]}
+      else
+        {caster, []}
+      end
+
+    if ability_cooldown? and not reset? do
+      uses_reduction = Store.get_spell4_aura(spell4.id)[:sharedCooldownUsesReduction]
+
+      {shared, packets} =
+        for id <- groups,
+            base_ms = shared_cooldown_time(id, cooldown, factor, uses_reduction),
+            ms = CooldownModifier.starting_time(base_ms, modifiers),
+            ms > 0,
+            reduce: {caster.shared_cooldowns, []} do
+          {shared, packets} ->
+            {_, until} = Map.get(shared, id, {nil, nil})
+            wire_ms = cooldown_packet_time(packet_timing, until, now, base_ms, ms)
+
+            {Map.put(shared, id, {spell4.id, now + ms}),
+             [cooldown_action(spell4.id, wire_ms, id) | packets]}
+        end
+
+      {%{caster | shared_cooldowns: shared}, actions ++ Enum.reverse(packets)}
     else
-      {caster, []}
+      {caster, actions}
     end
   end
 
-  defp start_cooldown(caster, _spell4, _now, _unit, _pressed_id), do: {caster, []}
-
-  # The unit's lasting ModifySpellCooldown auras (AMPs, timed reductions) act on a cooldown as it
-  # starts, after the cooldown-reduction property (`Spell.CooldownModifier.fold/3`). Switch:
-  # `:lasting_cooldown_mods` (config.exs).
-  defp lasting_cooldown(cooldown, spell4, %{} = unit) do
-    case Map.get(unit, :cooldown_mods) do
-      [_ | _] = mods ->
-        if Application.get_env(:bezgelor_world, :lasting_cooldown_mods, true) == true,
-          do: CooldownModifier.fold(cooldown, spell4.id, mods),
-          else: cooldown
-
-      _ ->
-        cooldown
+  # Build 16042 (0x14046b2d0): only spells tagged 1, 2 or 7 scale
+  # the shared duration or fall back to the personal timer for a zero row.
+  # Legacy rows without the flag retain their personal-only cooldown behavior.
+  defp shared_cooldown_time(id, personal, factor, uses_reduction) do
+    case {Store.get_spell_cooldown_time(id), uses_reduction} do
+      {0, true} -> personal
+      {ms, true} when is_integer(ms) -> trunc(ms * factor)
+      {ms, false} when is_integer(ms) -> ms
+      _ -> 0
     end
   end
 
-  defp lasting_cooldown(cooldown, _spell4, _unit), do: cooldown
+  # Build 16042's CooldownStart handler (0x14046a3d0) applies lasting modifiers
+  # when creating a timer, so send the base duration for a fresh pre-Go start.
+  # Running timers take the authoritative duration without applying the aura
+  # again. ThresholdClear predicts its timers before we send their updates.
+  defp cooldown_packet_time(:before_go, until, now, base_ms, ms),
+    do: if(active?(until, now), do: ms, else: base_ms)
+
+  defp cooldown_packet_time(:after_threshold_clear, _until, _now, _base_ms, ms), do: ms
+
+  defp cooldown_action(spell4_id, ms, shared_id \\ nil) do
+    {:to_caster, :server_spell_cooldown_start,
+     encode(%ServerSpellCooldownStart{
+       spell4_id: spell4_id,
+       shared_cooldown_id: shared_id,
+       time_remaining_ms: ms
+     })}
+  end
 
   # Queue a cast blocked by global cooldown `channel`. Only the first queued
   # cast schedules the wake-up; later presses replace the request.
@@ -1263,12 +1408,6 @@ defmodule BezgelorWorld.Spell.Caster do
   # (`CastMethod.repress_belongs_to_cast?/1`: RapidTap's next tap, ChargeRelease's
   # held key), a press that threshold_step/4 turned into a threshold step, or
   # casts the player didn't start (proxies, procs, activations).
-  #
-  # While a ChargeRelease spell is held (its window open and not yet let go), a press of
-  # any other ability is refused (`{:charging, spell4_id}`): charging is a cast under way,
-  # and the client refuses a press while its current cast has time left (0x1403afb10).
-  # Before, a Spellslinger could fire Quick Draw while Charged Shot charged. Item uses and
-  # casts the player didn't start are not held back.
   defp check_not_casting(caster, spell4, request, threshold, now) do
     base = Map.get(spell4, :base_spell_id)
 
@@ -1280,22 +1419,35 @@ defmodule BezgelorWorld.Spell.Caster do
             Map.get(cast, :started_at, now) + CastMethod.duration(cast.spell4) > now
         end)
 
-    cond do
-      casting? -> {:already_casting, spell4.id}
-      charging_other?(caster, spell4, request, threshold, now) -> {:charging, spell4.id}
-      true -> :ok
-    end
+    if casting?, do: {:already_casting, spell4.id}, else: :ok
   end
 
-  # Is a ChargeRelease spell other than this press's held (open, not let go, not run out)?
-  defp charging_other?(caster, spell4, request, threshold, now) do
+  # Check the original press before turning it into a threshold step. Item uses,
+  # generated casts and a released charge's parented stage are not new presses.
+  defp check_held_charge(caster, spell4, request, now) do
     pressed_base = Map.get(request, :spell4_base_id) || Map.get(spell4, :base_spell_id)
 
-    user_initiated?(request) and is_nil(threshold) and is_nil(Map.get(request, :item_use)) and
-      Enum.any?(caster.thresholds, fn {_id, open} ->
-        Map.get(open, :kind) == :charge and charge_base(open) != pressed_base and
-          is_nil(Map.get(open, :release_at)) and Map.get(open, :expires_at, now) > now
-      end)
+    if user_initiated?(request) and Map.get(request, :parent_spell4_id, 0) in [0, nil] and
+         is_nil(Map.get(request, :item_use)) do
+      another_held? =
+        Enum.any?(caster.thresholds, fn {_id, open} ->
+          open.kind == :charge and charge_base(open) != pressed_base and
+            is_nil(Map.get(open, :release_at)) and open.expires_at > now
+        end)
+
+      if another_held? do
+        {:charging, spell4.id}
+      else
+        # The held key belongs to the root it opened, even if a rank or Spell
+        # Surge change would now resolve it to a different Spell4.
+        case charge_of(caster, pressed_base) do
+          {id, _open} -> {:ignore, id}
+          nil -> :ok
+        end
+      end
+    else
+      :ok
+    end
   end
 
   # A new activation replaces the activation cast still in flight (or CSI window open),
@@ -1517,7 +1669,7 @@ defmodule BezgelorWorld.Spell.Caster do
         # others on their first execution.
         {caster, cooldown_actions} =
           if index == 0 and thresholds(spell4) == [],
-            do: start_cooldown(caster, spell4, now, unit, Map.get(cast, :pressed_spell4_id)),
+            do: start_cooldown(caster, spell4, now, unit, cast, :before_go),
             else: {caster, []}
 
         # Player telegraphs are placed at execution, at the caster's current
@@ -1622,9 +1774,20 @@ defmodule BezgelorWorld.Spell.Caster do
         # (Spell.CooldownModifier), so the new cooldowns are sent after the Go:
         # sent before, the client would apply a reduction twice.
         {cooldown_mods, effect_actions} =
-          Enum.split_with(effect_actions, &match?({:modify_cooldown, _, _, _, _}, &1))
+          Enum.split_with(effect_actions, fn
+            {:modify_cooldown, _, _, _, _} -> true
+            {:lasting_cooldown_modifier, _, _} -> true
+            _ -> false
+          end)
 
-        {caster, cooldown_changes} = modify_cooldowns(caster, cooldown_mods, now)
+        carried = Map.get(cast, :restore_cooldown_auras, %{})
+        {caster, before_restore, cooldown_changes} =
+          modify_cooldowns(caster, cooldown_mods, carried, now)
+
+        caster =
+          if cooldown_mods == [],
+            do: caster,
+            else: remember_shared_cooldown_resets(caster, unit.guid, targets, now)
 
         # ModifyAbilityCharges effects change the caster's own charges.
         {charge_mods, effect_actions} =
@@ -1633,7 +1796,7 @@ defmodule BezgelorWorld.Spell.Caster do
         {caster, charge_actions} =
           Enum.reduce(charge_mods, {caster, []}, fn {:modify_charges, base, delta},
                                                     {caster, acc} ->
-            case Store.get_spell4_for_tier(base, 1) do
+            case charge_rank(base, Map.get(unit, :ability_tiers, %{})) do
               {:ok, spell4} ->
                 {charges, actions} = Charges.add(caster.charges, spell4, delta)
                 {%{caster | charges: charges}, acc ++ actions}
@@ -1703,6 +1866,7 @@ defmodule BezgelorWorld.Spell.Caster do
                 activate_root: Map.get(cast, :activate_root) || cast_id
               })
               |> Map.merge(parent)
+              |> Map.put(:restore_cooldown_auras, carried)
               # The units a script's cast spares, its proxies spare too (Iruki's Meteor Fire field: 76271 proxies 76278,
               # whose periodic 76532 would otherwise go with whoever stood in it).
               |> Map.merge(
@@ -1779,6 +1943,7 @@ defmodule BezgelorWorld.Spell.Caster do
            cooldown_actions ++
            modify_actions ++
            effect_actions ++
+           before_restore ++
            go_actions ++
            deflected(targets, cast_id) ++
            out_of_sight(missed, unit, root_spell4_id(cast, spell4)) ++
@@ -2199,24 +2364,53 @@ defmodule BezgelorWorld.Spell.Caster do
   `Spell.SupportEffects`): the unit's own running cooldowns change, as the caster's do for its own
   rows. Returns the caster and the ServerSpellCooldownStart packets for its client.
   """
-  @spec modify_cooldown(t(), {integer(), integer(), integer(), float()}, integer()) ::
-          {t(), list()}
-  def modify_cooldown(%__MODULE__{} = caster, {selector, id, mode, value}, now),
-    do: modify_cooldowns(caster, [{:modify_cooldown, selector, id, mode, value}], now)
+  @spec modify_cooldown(t(), {integer(), integer(), integer(), float()}, integer()) :: {t(), list()}
+  def modify_cooldown(%__MODULE__{} = caster, {selector, id, mode, value}, now) do
+    {caster, before, after_go} =
+      modify_cooldowns(caster, [{:modify_cooldown, selector, id, mode, value}], %{}, now)
+
+    {caster, before ++ after_go}
+  end
+
+  # Finite ModifySpellCooldown resets to zero belong to the caster, not the
+  # tap window. Keep the longest surviving reset when their lifetimes overlap.
+  defp remember_shared_cooldown_resets(caster, guid, targets, now) do
+    active = Map.filter(caster.shared_cooldown_resets, fn {_group, until} -> until > now end)
+
+    resets =
+      for %{unit: %{guid: ^guid}, effects: effects} <- targets,
+          %{entry: %{effectType: 73, dataBits01: group, durationTime: duration} = row} <- effects,
+          CooldownModifier.timed_shared_reset?(row),
+          reduce: active do
+        resets ->
+          until = now + duration
+          Map.update(resets, group, until, &max(&1, until))
+      end
+
+    %{caster | shared_cooldown_resets: resets}
+  end
 
   # ModifySpellCooldown (SupportEffects, Spell.CooldownModifier): each of the
   # caster's running cooldowns the selector matches, whatever tier it was
   # cast at, gets the mode's new remaining time.
-  defp modify_cooldowns(caster, mods, now) do
-    Enum.reduce(mods, {caster, []}, fn {:modify_cooldown, selector, id, mode, value},
-                                       {caster, acc} ->
+  defp modify_cooldowns(caster, mods, carried, now) do
+    Enum.reduce(mods, {caster, [], []}, fn action, {caster, before, after_go} ->
+      {{:modify_cooldown, selector, id, mode, value}, restoring?} =
+        cooldown_application(action, carried, now)
+
+      # SpellGo installs the aura on the client and may reapply the immediate
+      # modifier there. Re-send the server's unchanged times after that Go.
+      remaining = fn until ->
+        if restoring?, do: until - now, else: CooldownModifier.remaining(mode, until - now, value)
+      end
+
       changes =
         for {spell4_id, until} <- Enum.sort(caster.cooldowns),
             until > now,
             CooldownModifier.matches?(selector, id, spell4_id),
-            do: {spell4_id, CooldownModifier.remaining(mode, until - now, value)}
+            do: {spell4_id, remaining.(until)}
 
-      # A surged spell's pressed spell (started with it, see start_cooldown/5) follows its changes.
+      # A surged spell's pressed spell (started with it, see start_cooldown/6) follows its changes.
       changed = MapSet.new(changes, &elem(&1, 0))
 
       linked =
@@ -2224,7 +2418,7 @@ defmodule BezgelorWorld.Spell.Caster do
             pressed = Map.get(caster.cooldown_links, spell4_id),
             pressed != nil,
             not MapSet.member?(changed, pressed),
-            Map.get(caster.cooldowns, pressed, 0) > now,
+            active?(caster.cooldowns[pressed], now),
             do: {pressed, remaining}
 
       changes = changes ++ Enum.uniq_by(linked, &elem(&1, 0))
@@ -2235,18 +2429,54 @@ defmodule BezgelorWorld.Spell.Caster do
           {spell4_id, remaining}, cooldowns -> Map.put(cooldowns, spell4_id, now + remaining)
         end)
 
-      packets =
-        for {spell4_id, remaining} <- changes,
-            do:
-              {:to_caster, :server_spell_cooldown_start,
-               encode(%ServerSpellCooldownStart{
-                 spell4_id: spell4_id,
-                 time_remaining_ms: remaining
-               })}
+      # The client matches every running timer's source Spell4, including a
+      # shared timer's source (0x14046b96a), rather than using its group key.
+      {shared, shared_changes} =
+        for {group, {source, until}} <- Enum.sort(caster.shared_cooldowns),
+            until > now,
+            CooldownModifier.matches?(selector, id, source),
+            new_ms = remaining.(until),
+            reduce: {caster.shared_cooldowns, []} do
+          {shared, changes} ->
+            shared =
+              if new_ms == 0,
+                do: Map.delete(shared, group),
+                else: Map.put(shared, group, {source, now + new_ms})
 
-      {%{caster | cooldowns: cooldowns}, acc ++ packets}
+            {shared, [{source, new_ms, group} | changes]}
+        end
+
+      updates =
+        Enum.map(changes, fn {spell4_id, ms} -> {spell4_id, ms, nil} end) ++
+          Enum.reverse(shared_changes)
+
+      # A live client timer accepts the absolute post-Go update. If Go would
+      # zero it, the update instead creates a timer and applies the aura again.
+      # Give reductions headroom before Go so that correction remains absolute.
+      protection =
+        for {spell4_id, ms, group} <- updates,
+            restoring?,
+            input = CooldownModifier.restoration_input(mode, ms, value),
+            input > ms,
+            do: cooldown_action(spell4_id, input, group)
+
+      packets = for {spell4_id, ms, group} <- updates, do: cooldown_action(spell4_id, ms, group)
+      {%{caster | cooldowns: cooldowns, shared_cooldowns: shared},
+       before ++ protection, after_go ++ packets}
     end)
   end
+
+  defp cooldown_application({:lasting_cooldown_modifier, key, modifier}, carried, now) do
+    restoring? =
+      case Map.fetch(carried, key) do
+        {:ok, expiry} -> is_nil(expiry) or expiry > now
+        :error -> false
+      end
+
+    {modifier, restoring?}
+  end
+
+  defp cooldown_application(modifier, _carried, _now), do: {modifier, false}
 
   @doc """
   The caster moved. Only a cast whose spell is interrupted by movement (Spell4
@@ -2363,11 +2593,24 @@ defmodule BezgelorWorld.Spell.Caster do
 
   @doc """
   The player cancelled a cast (ClientSpellStopCast): NexusForever
-  `UnitEntity.CancelSpellCast` cancels it with SpellCancelled. Casts that already
-  executed (or don't exist) are ignored.
+  `UnitEntity.CancelSpellCast` cancels it with SpellCancelled. A ChargeRelease
+  window can still be cancelled after its root cast has executed.
   """
   @spec stop(t(), non_neg_integer(), non_neg_integer() | nil) :: {t(), [action()]}
-  def stop(%__MODULE__{} = caster, cast_id, guid \\ nil) do
+  def stop(%__MODULE__{} = caster, cast_id, guid \\ nil),
+    do: stop(caster, cast_id, %{guid: guid}, System.monotonic_time(:millisecond))
+
+  @doc false
+  @spec stop(t(), non_neg_integer(), map(), integer()) :: {t(), [action()]}
+  def stop(%__MODULE__{} = caster, cast_id, unit, now) do
+    {caster, close} =
+      cancel_charges(caster, unit, now, @cast_result_spell_cancelled, &(&1.cast_id == cast_id))
+
+    {caster, actions} = stop_pending(caster, cast_id, unit.guid)
+    {caster, actions ++ close}
+  end
+
+  defp stop_pending(caster, cast_id, guid) do
     case Map.pop(caster.pending, cast_id) do
       {nil, _} ->
         {caster, []}
@@ -2384,11 +2627,22 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   @doc """
-  An interrupting crowd control landed on the caster: every pending cast is
-  cancelled with `cast_result` (CCInterrupt) and ServerSpellInterrupted1.
+  An interrupting crowd control landed or the caster died: pending casts and
+  active ChargeRelease windows are cancelled.
   """
   @spec interrupt(t(), non_neg_integer(), non_neg_integer() | nil) :: {t(), [action()]}
-  def interrupt(%__MODULE__{pending: pending} = caster, cast_result, guid \\ nil) do
+  def interrupt(%__MODULE__{} = caster, cast_result, guid \\ nil),
+    do: interrupt(caster, cast_result, %{guid: guid}, System.monotonic_time(:millisecond))
+
+  @doc false
+  @spec interrupt(t(), non_neg_integer(), map(), integer()) :: {t(), [action()]}
+  def interrupt(%__MODULE__{} = caster, cast_result, unit, now) do
+    {caster, close} = cancel_charges(caster, unit, now, cast_result, fn _open -> true end)
+    {caster, actions} = interrupt_pending(caster, cast_result, unit.guid)
+    {caster, actions ++ close}
+  end
+
+  defp interrupt_pending(%__MODULE__{pending: pending} = caster, cast_result, guid) do
     why = "interrupted (CastResult 0x#{Integer.to_string(cast_result, 16)})"
     for {id, cast} <- pending, do: log_ended(guid, id, cast, why)
 
@@ -2422,8 +2676,37 @@ defmodule BezgelorWorld.Spell.Caster do
   def interrupt_matching(%__MODULE__{pending: pending} = caster, match?, cast_result, guid \\ nil) do
     {stopped, kept} = Map.split_with(pending, fn {_id, cast} -> match?.(cast.spell4) end)
 
-    {caster, actions} = interrupt(%{caster | pending: stopped}, cast_result, guid)
+    {caster, actions} = interrupt_pending(%{caster | pending: stopped}, cast_result, guid)
     {%{caster | pending: Map.merge(caster.pending, kept)}, actions, stopped}
+  end
+
+  # A cancelled charge must not fire at key-up, on its timer, or from a held-key repeat.
+  defp cancel_charges(caster, unit, now, cast_result, match?) do
+    caster.thresholds
+    |> Map.values()
+    |> Enum.filter(&(&1.kind == :charge and match?.(&1)))
+    |> Enum.reduce({caster, []}, fn open, {caster, actions} ->
+      {caster, clear} = clear_threshold(caster, open, now, unit)
+      remove_auras = window_auras(caster, open)
+      {caster, end_root} = cancel_charge_root(caster, open.cast_id, cast_result, unit.guid)
+      base = charge_base(open)
+      drop = if is_integer(base), do: [{:drop_held_cast, base}], else: []
+      {caster, actions ++ end_root ++ clear ++ remove_auras ++ drop}
+    end)
+  end
+
+  # The root can already have executed while its charge window still holds it open.
+  # End it now rather than schedule Finish, which the zone skips for a dead caster.
+  defp cancel_charge_root(caster, cast_id, result, guid) do
+    {root, finishing} = Map.pop(caster.finishing, cast_id)
+    caster = %{caster | finishing: finishing}
+
+    if root && not Map.has_key?(caster.pending, cast_id) do
+      {caster, release} = release_child(caster, Map.get(root, :parent))
+      {caster, ended_early(cast_id, result, guid) ++ release ++ field_unit_gone(root)}
+    else
+      {caster, []}
+    end
   end
 
   @doc "Is anything being cast?"
@@ -2443,7 +2726,7 @@ defmodule BezgelorWorld.Spell.Caster do
     vital_override? = requirements not in [nil, []] and vital_prerequisite_override?(casting)
 
     with :ok <- check_caster_state(spell4, request, unit),
-         false <- active?(Map.get(caster.cooldowns, spell4.id), now),
+         false <- on_spell_cooldown?(caster, spell4, request, now),
          true <- Charges.available?(caster.charges, spell4) || :no_charges,
          :ok <- check_cast_vitals(requirements, casting, vital_override?, request, unit, world),
          :ok <- Vital.check_costs(unit, Vital.scale_costs(Vital.costs(spell4), unit)),
@@ -2457,6 +2740,35 @@ defmodule BezgelorWorld.Spell.Caster do
       {:prerequisite, result} -> {:error, result, spell4.id}
       {:error, vital} -> {:error, Vital.cast_result(vital, Map.get(unit, :class)), spell4.id}
     end
+  end
+
+  # Keep the source Spell4 for exact-rank effects and packets, but a player
+  # cannot bypass its personal cooldown by switching to another rank.
+  defp on_spell_cooldown?(caster, spell4, request, now) do
+    active?(caster.cooldowns[spell4.id], now) or
+      (ability_cooldown?(request) and
+         (rank_on_cooldown?(caster.cooldowns, Map.get(spell4, :base_spell_id), now) or
+            Enum.any?(Store.get_spell4_cooldown_ids(spell4.id), fn group ->
+              case caster.shared_cooldowns[group] do
+                {_source, until} -> active?(until, now)
+                nil -> false
+              end
+            end)))
+  end
+
+  defp rank_on_cooldown?(cooldowns, base_id, now) when is_integer(base_id) and base_id > 0 do
+    Enum.any?(cooldowns, fn {id, until} ->
+      active?(until, now) and CooldownModifier.matches?(0, base_id, id)
+    end)
+  end
+
+  defp rank_on_cooldown?(_cooldowns, _base_id, _now), do: false
+
+  # A generated spell, a threshold follow-up or an item/activation keeps its
+  # existing exact-spell rules, even if its data names an ability's group.
+  defp ability_cooldown?(request) do
+    user_initiated?(request) and Map.get(request, :parent_spell4_id, 0) in [0, nil] and
+      is_nil(Map.get(request, :item_use)) and not activation?(request)
   end
 
   # The caster's state, for casts a player starts or a unit's activation:
@@ -2681,9 +2993,9 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   # A player-started cast of an ability with charges uses one.
-  defp use_charge(caster, spell4, request) do
+  defp use_charge(caster, spell4, request, now) do
     if user_initiated?(request) do
-      {charges, actions} = Charges.use(caster.charges, spell4)
+      {charges, actions} = Charges.use(caster.charges, spell4, now)
       {%{caster | charges: charges}, actions}
     else
       {caster, []}
@@ -2875,6 +3187,7 @@ defmodule BezgelorWorld.Spell.Caster do
       user_initiated: user_initiated?(request),
       # The spell the press named when this cast is its class-mechanic alternate (`with_pressed/3`).
       pressed_spell4_id: Map.get(request, :pressed_spell4_id),
+      ability_cooldown?: ability_cooldown?(request),
       # SpellParameters.TaxiNode (Rapid Transport), for the RapidTransport effect.
       taxi_node: Map.get(request, :taxi_node),
       # (a cast for its visuals alone, `visual_only: true`: a staged scene's; no effect row runs)
@@ -2940,6 +3253,7 @@ defmodule BezgelorWorld.Spell.Caster do
       # The most its lasting effects may last, in ms (nil: their durationTime): a buff put
       # back with the time it had left (BezgelorWorld.Zone.RentalMountHooks).
       aura_duration_ms: Map.get(request, :aura_duration_ms),
+      restore_cooldown_auras: Map.get(request, :restore_cooldown_auras, %{}),
       # Set off by an execution that struck a hostile unit: its caster is in combat (`strikes?/5`).
       engaged: Map.get(request, :engaged, false),
       # A default attack paced by its builder (`paces_builder?/2`): the channel the builders
@@ -4312,35 +4626,23 @@ defmodule BezgelorWorld.Spell.Caster do
         |> Enum.with_index()
         |> Enum.reduce({targets, actions, proxies}, fn {t, index}, acc ->
           if Bitwise.band(t.flags, flags) != 0 do
-            acc
-            |> then(
-              &on_impact(
-                &1,
-                SupportEffects.apply(
-                  type,
-                  effect,
-                  effect_id,
-                  current_target(&1, index),
-                  index,
-                  spell4,
-                  caster_unit,
-                  calc_opts,
-                  &1
-                ),
-                timing,
-                t,
+            on_impact(
+              acc,
+              SupportEffects.apply(
+                type,
+                effect,
+                effect_id,
+                current_target(acc, index),
+                index,
+                spell4,
                 caster_unit,
-                params
-              )
-            )
-            # A lasting ModifySpellCooldown that only shortens is also kept on its holder as an aura;
-            # its gates (target prerequisite, persistence, duel) hold the aura back, not the instant part.
-            |> AuraEffects.keep_cooldown_mod(
-              effect,
-              effect_id,
-              current_target(acc, index),
-              spell4,
-              caster_unit
+                calc_opts,
+                acc
+              ),
+              timing,
+              t,
+              caster_unit,
+              params
             )
           else
             acc

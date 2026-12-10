@@ -18,27 +18,111 @@ defmodule BezgelorWorld.Spell.CooldownModifier do
       product leaves it); 1 `remaining x value`; 2 `remaining + value` (at least 0);
       3 `value`. Other modes leave it unchanged.
 
-  Only running cooldowns change, those of the unit the row lands on: the caster's own for a row
-  on the caster, the target's for one on another unit (`Spell.Caster.modify_cooldown/3`: the
-  Spellslinger's Affinity heal shortens the healed ally's group 8 cooldowns). The developers' test spells say the same in
+  The immediate pass changes only running cooldowns on the unit the row lands
+  on. For a row on another unit (such as Spellslinger's Affinity shortening a
+  healed ally's group 8 cooldowns), see Spell.Caster.modify_cooldown/3. The
+  developers' test spells say the same in
   their tooltips: "Reduces 29212 by 30 seconds" (29214: selector 1, mode 2,
   -30000), "Sets 29212 to 5s" (29215: 1, 3, 5000), "Reduces Spell Group by 50%"
   (29213: 2, 1, 0.5).
 
   A row with a duration (or Spell4Effects flags 0x2) is also kept on the unit
   while it lasts and applied to cooldowns as they start (0x14046a890, used by
-  `Spell:GetCooldownTime`). `fold/3` is that function. Only the rows that
-  shorten (`Spell.AuraEffects.shortens_cooldown?/1`) are kept; the set-to rows
-  (mode 3) and the ones that could lengthen are not (designed-values.md). The
-  selector 3 ids are the spell's spellCoolDownId00-02, so a timed reduction that
-  names a global cooldown id is not applied to the global cooldown.
+  `Spell:GetCooldownTime`). The server reads these auras when starting personal
+  and shared cooldowns. Finite shared-group resets to zero keep their separate
+  deadline so a tap window or stack replacement cannot end the reset early.
+  Only reductions that pass `AuraEffects.shortens_cooldown?/1` are kept
+  as auras. The global cooldown has its own evaluator.
   """
 
   alias BezgelorData.Store
+  alias BezgelorWorld.Spell.Auras
 
   @type modifier ::
           {:modify_cooldown, selector :: integer(), id :: integer(), mode :: integer(),
            value :: float()}
+
+  @doc "Decode the fields used both for the immediate update and for cooldown starts."
+  @spec from_effect(map()) :: modifier()
+  def from_effect(effect) do
+    bits = Map.get(effect, :dataBits03) || 0
+
+    value =
+      case is_integer(bits) && <<bits::unsigned-32>> do
+        <<value::float-32>> -> value
+        _ -> 0.0
+      end
+
+    {:modify_cooldown, Map.get(effect, :dataBits00) || 0, Map.get(effect, :dataBits01) || 0,
+     Map.get(effect, :dataBits02) || 0, value}
+  end
+
+  @doc false
+  def timed_shared_reset?(%{dataBits00: 3, dataBits02: 3, durationTime: duration} = effect)
+      when is_integer(duration) and duration > 0,
+      do: (Map.get(effect, :dataBits03) || 0) == 0
+
+  def timed_shared_reset?(_effect), do: false
+
+  @doc "The cooldown-modifier records to include in a unit view."
+  def auras(auras), do: for(%{cooldown_mod: _} = aura <- auras, do: aura)
+
+  @doc "The self-applied modifier effects already running when a player transfers."
+  def active_effects(container, guid, now) do
+    for {_, %{cooldown_mod: _, caster_guid: ^guid} = aura} <- container,
+        not Auras.expired?(aura, now),
+        into: %{},
+        do: {{aura.spell4_id, aura.effect_id}, aura.expires_at}
+  end
+
+  @doc "Modifiers on the caster that still apply to this source Spell4 at cooldown start."
+  @spec active_for(map() | nil, non_neg_integer(), integer()) :: [modifier()]
+  def active_for(unit, spell4_id, now) do
+    if Application.get_env(:bezgelor_world, :lasting_cooldown_mods, true) == true,
+      do: matching_modifiers(unit, spell4_id, now),
+      else: []
+  end
+
+  defp matching_modifiers(%{cooldown_modifier_auras: auras}, spell4_id, now) do
+    for %{cooldown_mod: {:modify_cooldown, selector, id, _, _}} = aura <- auras,
+        not Auras.expired?(aura, now),
+        matches?(selector, id, spell4_id) do
+      aura
+    end
+    |> Enum.sort_by(&{&1.applied_at, &1.effect_unique_id})
+    |> Enum.map(& &1.cooldown_mod)
+  end
+
+  # Older unit views expose the modifier tuples without their aura records.
+  defp matching_modifiers(%{cooldown_mods: mods}, spell4_id, _now) when is_list(mods) do
+    for {:modify_cooldown, selector, id, _, _} = mod <- mods,
+        matches?(selector, id, spell4_id),
+        do: mod
+  end
+
+  defp matching_modifiers(_unit, _spell4_id, _now), do: []
+
+  @doc "Modify the duration of a timer that would otherwise start."
+  @spec starting_time(integer(), [modifier()]) :: integer()
+  def starting_time(original, modifiers) when original > 0 do
+    Enum.reduce(modifiers, original, fn
+      # The start-time evaluator walks in application order. Mode 0 replaces the
+      # result with a capped fraction of the original duration, not the running result.
+      {:modify_cooldown, _, _, 0, value}, _ms ->
+        case scaled_ms(original, value) do
+          ms when ms >= 0 and ms < original -> ms
+          _ -> original
+        end
+
+      {:modify_cooldown, _, _, 1, value}, ms ->
+        clamp(scaled_ms(ms, value))
+
+      {:modify_cooldown, _, _, mode, value}, ms ->
+        remaining(mode, ms, value)
+    end)
+  end
+
+  def starting_time(ms, _modifiers), do: ms
 
   @doc "Does the modifier's selector (dataBits00, dataBits01) match the cooldown of `spell4_id`?"
   @spec matches?(integer(), integer(), non_neg_integer()) :: boolean()
@@ -83,6 +167,22 @@ defmodule BezgelorWorld.Spell.CooldownModifier do
   end
 
   @max_ms 0x7FFF_FFFF
+
+  @doc "An input that keeps a restored timer live when the client reapplies a reduction."
+  def restoration_input(mode, ms, value) when mode in [0, 1] and value > 0 and value < 1,
+    do: clamp(ceil(ms / value))
+
+  def restoration_input(2, ms, value) when value < 0, do: clamp(ceil(ms - value))
+  def restoration_input(_mode, ms, _value), do: ms
+
+  defp scaled_ms(ms, value), do: trunc(float32(float32(ms) * value))
+
+  defp float32(value) do
+    case <<value::float-32>> do
+      <<rounded::float-32>> -> rounded
+      _ -> value
+    end
+  end
 
   defp clamp(ms), do: ms |> trunc() |> max(0) |> min(@max_ms)
 

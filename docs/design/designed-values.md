@@ -317,39 +317,54 @@ Within each area the most gameplay-relevant entries come first.
   0, 0.5, for 10 s). Surged Charged Shot: C1 sets 0 s, the second stage 4 s. Rows
   (selector, mode): 0/0 53, 0/2 37, 0/3 178, 1/0 11, 1/2 22, 1/3 47, 2/0 10,
   2/1 13, 2/2 76, 2/3 6, 3/0 26, 3/2 10, 3/3 32, and one malformed row (29191,
-  mode 219). The new cooldowns are sent after ServerSpellGo, since the client
-  applies the effect itself when the Go lists it. A row with a duration or Spell4Effects flags 0x2 (Well Equipped,
-  Stalwart, Technician, timed GCD reductions) also stays on the unit while it
-  lasts and changes cooldowns as they start (0x14046a890, also used by
-  `Spell:GetCooldownTime`; the client folds the unit's modifiers in order over
-  the cooldown already scaled by property 136: mode 0 `min(base x v, base)` from
-  the original, 1 multiplies, 2 adds, 3 sets). **Designed scope: only the
-  such rows (of 79) of which each alone cannot lengthen the base are kept** (mode 0 with v from 0 to
-  1, mode 2 with a negative v: AMPs, the PvP and rune set bonuses, the
-  Warrior's Power Strike counters and the test spells' timed cuts); set-to rows
-  (mode 3: Rapid Fire's 0 s, Crisis Wave's 50 ms, the Technician's 1 s and 10 s
-  on groups 311 and 282) and any row that could lengthen the base are left out, as a
-  set could lengthen a short cooldown and no source says how the retail server
-  bounded it. Known limit: selector 3 matches a spell's spellCoolDownId00-02
-  only; whether the client's three compared ids include spellCoolDownIdGlobal
-  is not established (the rows naming a global-only id suggest so), so a timed
-  reduction of the global cooldown itself is not applied. Switch:
-  `:lasting_cooldown_mods` / `LASTING_COOLDOWN_MODS` (default on; off keeps
-  only the change of running cooldowns). Several kept rows fold in the order they landed, as in the client (a x0.5 row then a x0.8 row gives x0.8 of the base, the last mode 0 wins). Where:
-  `spell/cooldown_modifier.ex` `fold/3`, `spell/aura_effects.ex`, `spell/caster.ex` `modify_cooldowns/3`, `lasting_cooldown/3`. Status:
-  from the client (modes, selectors 0-2), derived (selector 3's columns); the
-  shortening-only scope of the lasting rows is designed.
+  mode 219). Updates to running cooldowns are sent after ServerSpellGo, since
+  the client applies the listed effect itself. A shortening row with a duration or
+  Spell4Effects flags 0x2 also stays on the unit while it lasts and changes
+  cooldowns as they start (0x14046a890, also used by `Spell:GetCooldownTime`).
+  At start, modifiers run in application order. Mode 0 uses the original
+  duration, not the accumulated result. Mode 1 uses the accumulated result.
+  Both multiply in single precision. The server uses active self-applied
+  auras for matching personal and shared cooldown starts. Finite shared-group
+  resets to zero keep a separate deadline so they can outlast a tap window.
+  The `:lasting_cooldown_mods` switch (`LASTING_COOLDOWN_MODS`, on by default)
+  controls reductions at cooldown start. The server keeps mode 0 factors
+  from 0 to 1 and negative mode 2 values as auras. This designed limit
+  excludes set-to durations such as Technician that could extend a timer.
+  Packets that create timers before SpellGo carry the duration before lasting
+  effects, but after the Cooldown Reduction property. The client applies
+  lasting effects on timer creation (0x14046a3d0). Updates to existing timers,
+  including after ThresholdClear, carry the final duration.
+  The server does not implement the client's separate selector-3 evaluator for
+  global cooldown IDs (0x14046a760). Where:
+  `spell/cooldown_modifier.ex`, `spell/caster.ex` `modify_cooldowns/4`. Status:
+  from the client (modes, selectors 0-2), derived (selector 3's columns).
+- **Shared cooldowns** start a separate timer for each Spell4
+  spellCoolDownId00–02 group listed on an ability. Build 16042's routine at 0x14046b1e0
+  starts Type 1 on the casting Spell4 and Type 2 on each group using the
+  SpellCoolDown row. For example, group 229 lasts 8 s for both Haunt and
+  Pyrokinetic Flame, but Flame's personal cooldown lasts 10 s. For spells
+  tagged 1, 2 or 7, the client uses the personal duration for a zero-valued
+  group row and scales positive group durations by CooldownReductionModifier
+  (0x14046b2d0–0x14046b32b, predicate 0x1404823c0). Re-extract
+  Spell4Aura.json to enable shared cooldowns. Without the flag, a legacy
+  row starts only its personal cooldown.
+  Personal cooldowns keep the original Spell4 for exact-rank effects and
+  packets, but admission also checks its Spell4Base so switching ranks does
+  not clear it. One-shot modifiers use the source Spell4 for either type,
+  as the client does (0x14046b96a–0x14046ba1f). Status: client timing and
+  packet types, server rank continuity safeguard.
 - **AMP property effects on other spells** (`docs/design/amp-spell-effects.md`).
   Four UnitProperty2 values that AMP augment spells modify are read by the spell
   system, each a multiplier that defaults to 1.0 (so no AMP, no change):
-  136 CooldownReductionModifier scales a spell's own Spell4 cooldown (rounded;
-  0 starts none; not the global cooldown, charges or ModifySpellCooldown);
+  136 CooldownReductionModifier scales a spell's personal cooldown (rounded)
+  and its shared cooldowns (see above). It does not scale the global cooldown,
+  charges or ModifySpellCooldown.
   135 FocusCostModifier scales Focus costs only (the client's Character window
   shows it times 100); 162 HealingMultiplierOutgoing (healer) and 163
   HealingMultiplierIncoming (healed unit) scale what a Heal effect restores,
   after the crit (not HealShields or absorbs). Which spells each applies to is
   our reading of the property names; no table or client text lists them. Where:
-  `spell/caster.ex` `start_cooldown/4`, `spell/vital.ex` `scale_costs/2`,
+  `spell/caster.ex` `start_cooldown/5`, `spell/vital.ex` `scale_costs/2`,
   `spell/damage_calculator.ex` `heal/4`. Status: designed (values from the
   tables, scope ours).
 - **Spell search margin: 20 units** beyond a telegraph's radius when
@@ -1229,8 +1244,14 @@ Within each area the most gameplay-relevant entries come first.
   float, 1.0 in the kits), per hit and per DoT tick; only player casters.
   Where: `spell/caster.ex` `transfer_heal/3`. Status: designed.
 - **ModifyAbilityCharges:** dataBits00 a Spell4Base, dataBits01 the charges
-  added (capped at the maximum). Where: `spell/support_effects.ex`,
+  added (capped at the held rank's maximum). Where: `spell/support_effects.ex`,
   `spell/charges.ex` `add/3`. Status: designed (from the Onslaught rows).
+- **Spent ability charges stay spent across ranks, action sets and map changes.**
+  The charge packet identifies the base ability. The active rank supplies the
+  cap and recharge quantity, and map loading does not restart the recharge
+  interval. If the active rank has no charges, recovery continues without a
+  packet using the last charged rank. This avoids refilling a pool by changing
+  builds or maps. Status: designed. Retail map-transfer behavior is unverified.
 - **An instant CCStateSet** (no duration, no flag 0x2: Interrupt, a grab's
   Pull) interrupts the target's casts when the state interrupts; armor
   blocks it like any interrupting CC. Where: `spell/aura_effects.ex`.

@@ -13,6 +13,8 @@ defmodule BezgelorWorld.Travel.TeleportTest do
   alias BezgelorProtocol.Handler.{CharacterSelectHandler, WorldEntryHandler}
   alias BezgelorWorld.Handler.{ClientChatHandler, ClientCheatHandler}
   alias BezgelorWorld.Quest.MemoryStore
+  alias BezgelorWorld.Spell.Caster
+  alias BezgelorWorld.TestHelpers
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
   # Small real worlds (World table entries without creature spawns).
@@ -21,7 +23,7 @@ defmodule BezgelorWorld.Travel.TeleportTest do
   # Palaver Point (Map\MordechaiReturns): no creature spawns, no zone map.
   @palaver_point 3519
 
-  setup do
+  setup context do
     {:ok, account} =
       Accounts.create_account("tele#{System.unique_integer([:positive])}@test.com", "password123")
 
@@ -43,7 +45,7 @@ defmodule BezgelorWorld.Travel.TeleportTest do
         name: "Teletester#{System.unique_integer([:positive])}",
         sex: 0,
         race: 1,
-        class: 1,
+        class: Map.get(context, :class, 1),
         faction_id: 167,
         world_id: @world_a,
         world_zone_id: 0,
@@ -311,6 +313,195 @@ defmodule BezgelorWorld.Travel.TeleportTest do
     # Logging out afterwards saves the new world.
     _state = Connection.leave_world(state)
     assert Characters.get_character(character.id).world_id == @world_b
+  end
+
+  @tag class: 3
+  test "spent charges and shared cooldowns travel to the next map",
+       %{character: character, state: state} do
+    {:ok, character} = Characters.admin_set_level(character, 4)
+    state = log_in(state, character)
+    guid = EntityId.player(character.id)
+    base = 28_756
+    spell4 = 44_641
+    request = %{spell4_base_id: base, target_id: 0, client_cast_id: 17}
+    source = {@world_a, 1}
+    destination = {@world_b, 1}
+
+    # The client has a full pool on login. Spend one before starting the transfer.
+    assert_ability_charges(base, 2)
+    Instance.cast_spell(source, guid, request)
+    assert_ability_charges(base, 1)
+
+    source_caster = live_caster(source, guid)
+    assert %{spent: 1, due_at: deadline} = source_caster.charges[base]
+    assert_receive {:"$gen_cast", {:send_packet, :server_spell_cooldown_start, _}}, 1_000
+
+    # Seed Haunt's real shared group independently of its cast and targeting.
+    haunt = 32_943
+    group = 229
+
+    :sys.replace_state(Instance.via_tuple(@world_a, 1), fn zone ->
+      update_in(zone.player_info[guid].caster, fn caster ->
+        Caster.with_shared_cooldowns(
+          caster,
+          %{group => {haunt, 8_000}},
+          System.monotonic_time(:millisecond)
+        )
+      end)
+    end)
+
+    assert {:ok, packets, state} =
+             Teleport.teleport_to(state, %{world_id: @world_b, position: {-5.0, 1.0, 7.0}})
+
+    assert {:server_cooldown_list, payload} = List.keyfind(packets, :server_cooldown_list, 0)
+    assert {:ok, count, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+
+    {entries, _reader} =
+      Enum.map_reduce(1..count//1, reader, fn _, reader ->
+        assert {:ok, type, reader} = PacketReader.read_bits(reader, 3)
+        assert {:ok, spell, reader} = PacketReader.read_bits(reader, 18)
+        assert {:ok, id, reader} = PacketReader.read_uint32(reader)
+        assert {:ok, ms, reader} = PacketReader.read_uint32(reader)
+        {{type, spell, id, ms}, reader}
+      end)
+
+    assert [{2, ^haunt, ^group, remaining}] = Enum.filter(entries, &(elem(&1, 0) == 2))
+    assert remaining in 1..8_000
+
+    state = enter_world(state)
+    assert_ability_charges(base, 1)
+
+    destination_caster = live_caster(destination, guid)
+    assert %{spent: 1, due_at: ^deadline} = destination_caster.charges[base]
+    now = System.monotonic_time(:millisecond)
+
+    assert %{^group => {^haunt, remaining}} =
+             Caster.remaining_shared_cooldowns(destination_caster, now)
+
+    assert remaining in 1..8_000
+    refute Map.has_key?(state.session_data, :pending_teleport)
+
+    # The count on the base ability's packet matches what the server accepts.
+    wait_for_personal_cooldown(destination_caster, spell4)
+    Instance.cast_spell(destination, guid, request)
+    assert_ability_charges(base, 0)
+    assert_receive {:"$gen_cast", {:send_packet, :server_spell_cooldown_start, _}}, 1_000
+    wait_for_personal_cooldown(live_caster(destination, guid), spell4)
+    Instance.cast_spell(destination, guid, %{request | client_cast_id: 18})
+
+    assert_receive {:"$gen_cast", {:send_packet, :server_spell_cast_result, payload}}, 1_000
+    assert {:ok, 18, reader} = PacketReader.read_uint32(PacketReader.new(payload))
+    assert {:ok, ^spell4, reader} = PacketReader.read_bits(reader, 18)
+    assert {:ok, 0xB6, _reader} = PacketReader.read_bits(reader, 9)
+  end
+
+  @tag class: 7
+  test "active shared cooldown resets keep their original deadlines across a world transfer",
+       %{character: character, state: state} do
+    state = log_in(state, character)
+    guid = EntityId.player(character.id)
+    now = System.monotonic_time(:millisecond)
+    active_resets = %{212 => now + 8_000}
+
+    :sys.replace_state(Instance.via_tuple(@world_a, 1), fn zone ->
+      put_in(zone.player_info[guid].caster.shared_cooldown_resets, Map.put(active_resets, 271, now - 1))
+    end)
+
+    assert {:ok, _, state} =
+             Teleport.teleport_to(state, %{world_id: @world_b, position: {-5.0, 1.0, 7.0}})
+
+    enter_world(state)
+    assert live_caster({@world_b, 1}, guid).shared_cooldown_resets == active_resets
+    assert state.session_data.pending_teleport.shared_cooldown_resets == active_resets
+  end
+
+  @tag class: 5
+  test "round trips restore Stealth Mastery without reducing running cooldowns again",
+       %{character: character, state: state} do
+    previous_store = Application.get_env(:bezgelor_world, :ability_store, :memory)
+    previous_passives = Application.get_env(:bezgelor_world, :innate_passives, false)
+    Application.put_env(:bezgelor_world, :ability_store, :db)
+    Application.put_env(:bezgelor_world, :innate_passives, true)
+
+    on_exit(fn ->
+      Application.put_env(:bezgelor_world, :ability_store, previous_store)
+      Application.put_env(:bezgelor_world, :innate_passives, previous_passives)
+    end)
+
+    {:ok, character} = Characters.admin_set_level(character, 50)
+    stealth_mastery = 59_417
+    nano_skin = 46_073
+    group = 182
+    build = ActionSets.new_state()
+    set = %{ActionSets.empty_set() | amps: [881]}
+    :ok = ActionSets.save(character.id, %{build | sets: %{1 => set}})
+
+    state = log_in(state, character)
+    guid = EntityId.player(character.id)
+    source = {@world_a, 1}
+    refute has_aura?(source, guid, stealth_mastery)
+
+    started = System.monotonic_time(:millisecond)
+    initial_deadline = started + 30_000
+
+    :sys.replace_state(Instance.via_tuple(@world_a, 1), fn zone ->
+      update_in(zone.player_info[guid].caster, fn caster ->
+        caster
+        |> Caster.with_cooldowns(%{nano_skin => 30_000}, started)
+        |> Caster.with_shared_cooldowns(%{group => {nano_skin, 30_000}}, started)
+      end)
+    end)
+
+    # Applying the AMP for the first time really does shorten both running timers.
+    assert :ok = Instance.spec_request(source, guid, {:set_spec, 1})
+    TestHelpers.wait_until(fn -> has_aura?(source, guid, stealth_mastery) end)
+    expected_deadline = initial_deadline - 3_000
+    caster = live_caster(source, guid)
+    assert caster.cooldowns[nano_skin] == expected_deadline
+    assert caster.shared_cooldowns[group] == {nano_skin, expected_deadline}
+
+    Enum.reduce([@world_b, @world_a, @world_b, @world_a], state, fn world, state ->
+      assert {:ok, _, state} =
+               Teleport.teleport_to(state, %{world_id: world, position: {1.0, 2.0, 3.0}})
+
+      state = enter_world(state)
+      zone = {world, 1}
+      TestHelpers.wait_until(fn -> has_aura?(zone, guid, stealth_mastery) end)
+      now = System.monotonic_time(:millisecond)
+      caster = live_caster(zone, guid)
+      assert caster.cooldowns[nano_skin] == expected_deadline
+      assert caster.shared_cooldowns[group] == {nano_skin, expected_deadline}
+      assert Caster.remaining_cooldowns(caster, now)[nano_skin] in 1..26_999
+      assert {^nano_skin, remaining} = Caster.remaining_shared_cooldowns(caster, now)[group]
+      assert remaining == expected_deadline - now
+      state
+    end)
+  end
+
+  defp has_aura?(zone, guid, spell4) do
+    auras = Map.get(live_info(zone, guid) || %{}, :auras, %{})
+    Enum.any?(auras, fn {_, aura} -> aura.spell4_id == spell4 end)
+  end
+
+  defp live_caster(zone, guid), do: live_info(zone, guid).caster
+
+  defp live_info({world, instance}, guid) do
+    GenServer.call(Instance.via_tuple(world, instance), :get_state).player_info[guid]
+  end
+
+  defp wait_for_personal_cooldown(caster, spell4) do
+    TestHelpers.wait_until(fn ->
+      not Map.has_key?(
+        Caster.remaining_cooldowns(caster, System.monotonic_time(:millisecond)),
+        spell4
+      )
+    end)
+  end
+
+  defp assert_ability_charges(base, count) do
+    assert_receive {:"$gen_cast", {:send_packet, :server_spell_ability_charges, payload}}, 1_000
+    assert {:ok, ^base, reader} = PacketReader.read_bits(PacketReader.new(payload), 18)
+    assert {:ok, ^count, _reader} = PacketReader.read_uint32(reader)
   end
 
   test "a world transfer announces the restored or fallback action set after joining",

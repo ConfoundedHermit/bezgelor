@@ -264,6 +264,16 @@ defmodule BezgelorWorld.E2E.KitAurasTest do
     wait_until(fn -> MapSet.member?(zone_state().players_in_combat, player) end, 5_000)
   end
 
+  # Juggernaut and Provoke follow their paired stance in the sweep.
+  defp prepare_prerequisite(spell, player, _target) when spell in [47_022, 47_881] do
+    groups = Store.get_spell4_cooldown_ids(spell)
+    {zone, instance} = @zone
+
+    :sys.replace_state(Instance.via_tuple(zone, instance), fn state ->
+      update_in(state.player_info[player].caster.shared_cooldowns, &Map.drop(&1, groups))
+    end)
+  end
+
   defp prepare_prerequisite(_spell, _player, _target), do: :ok
 
   defp zone_state do

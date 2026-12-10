@@ -561,6 +561,41 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
       assert {@tremor_base, 2} in charges(packets)
     end
 
+    test "switching between charged ranks reports the same spends under the new cap", %{zone: zone, pid: pid} do
+      blade = 28756
+      character = %{id: @id, name: "Spec", race: 1, sex: 0, class: 3, level: 50, faction_id: 167}
+      spec = Persistence.load(character)
+      set = %{spec.sets[0] | slots: %{0 => blade}, tiers: %{blade => 9}}
+      spec = put_in(spec.sets[0], set)
+      :ok = Persistence.save(@id, put_in(spec.sets[1], %{set | tiers: %{blade => 5}}))
+
+      entry_ref = make_ref()
+      enter(zone, 50, 3, entry_ref)
+      settle(pid)
+      assert {blade, 3} in charges(sent())
+
+      Instance.cast_spell(zone, @guid, %{spell4_base_id: blade, target_id: 0})
+      settle(pid)
+      assert {blade, 2} in charges(sent(300))
+
+      Instance.spec_request(zone, @guid, {:set_spec, 1})
+      settle(pid)
+      assert info(pid).spec.active == 1
+      assert_receive {:map_entry_packets, ^entry_ref, [{:server_spell_ability_charges, _} | _] = packets}, 1_000
+      assert {blade, 1} in charges(packets)
+      _ = sent()
+
+      Instance.cast_spell(zone, @guid, %{spell4_base_id: blade, target_id: 0})
+      settle(pid)
+      assert {blade, 0} in charges(sent(300))
+
+      Instance.cast_spell(zone, @guid, %{spell4_base_id: blade, target_id: 0, client_cast_id: 44})
+      settle(pid)
+      packets = sent()
+      assert :server_spell_cast_result in opcodes(packets)
+      refute :server_spell_start in opcodes(packets)
+    end
+
     test "a level 15 character gets no gated ability with the AMP (levels 1-15 unchanged)", %{
       zone: zone,
       pid: pid

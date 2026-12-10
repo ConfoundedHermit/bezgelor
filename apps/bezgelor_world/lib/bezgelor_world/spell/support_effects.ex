@@ -54,7 +54,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   alias BezgelorProtocol.PacketWriter
   alias BezgelorProtocol.Packets.World.ServerCombatLog
   alias BezgelorWorld.Faction
-  alias BezgelorWorld.Spell.DamageCalculator
+  alias BezgelorWorld.Spell.{AuraEffects, CooldownModifier, DamageCalculator}
   alias BezgelorWorld.Zone.HealThreat
 
   @effect_forced_move 0x03
@@ -311,36 +311,29 @@ defmodule BezgelorWorld.Spell.SupportEffects do
     {List.replace_at(targets, index, %{t | effects: t.effects ++ [info]}), actions, proxies}
   end
 
-  def apply(@effect_modify_spell_cooldown, effect, effect_id, t, index, _spell4, caster_unit, _opts, acc) do
+  def apply(@effect_modify_spell_cooldown, effect, effect_id, t, index, spell4, caster_unit, _opts, acc) do
     {targets, actions, proxies} = acc
 
-    if t.unit.guid == caster_unit.guid do
+    if t.unit.guid == caster_unit.guid or Map.get(t.unit, :type) in [:player, :creature] do
       info = %{entry: effect, effect_unique_id: effect_id}
+      modifier = CooldownModifier.from_effect(effect)
 
-      action =
-        {:modify_cooldown, Map.get(effect, :dataBits00) || 0, Map.get(effect, :dataBits01) || 0,
-         Map.get(effect, :dataBits02) || 0, bits_to_float(Map.get(effect, :dataBits03) || 0)}
+      changes =
+        if t.unit.guid == caster_unit.guid do
+          # Identify a restored aura so travel cannot shorten a running timer twice.
+          case AuraEffects.cooldown_aura(effect, effect_id, t, spell4, caster_unit, modifier) do
+            nil -> [modifier]
+            aura -> [{:apply_aura, t.unit.guid, aura}, {:lasting_cooldown_modifier, {spell4.id, effect.id}, modifier}]
+          end
+        else
+          # Affinity and the Engineer's bots change the target's running timers.
+          {:modify_cooldown, selector, id, mode, value} = modifier
+          [{:modify_cooldown_of, t.unit.guid, selector, id, mode, value}]
+        end
 
-      {List.replace_at(targets, index, %{t | effects: t.effects ++ [info]}), actions ++ [action],
-       proxies}
+      {List.replace_at(targets, index, %{t | effects: t.effects ++ [info]}), actions ++ changes, proxies}
     else
-      # On another unit (targetFlags 2 or 4): that unit's cooldowns change, as the client's apply
-      # walks the cooldowns of the unit the effect lands on (Spell.CooldownModifier). The
-      # Spellslinger's Affinity heal takes 0.5 or 1 s off the healed ally's spell group 8; the
-      # Engineer's bots set their owner's Blitz and Artillery commands to 3 s.
-      if Map.get(t.unit, :type) in [:player, :creature] do
-        info = %{entry: effect, effect_unique_id: effect_id}
-
-        action =
-          {:modify_cooldown_of, t.unit.guid, Map.get(effect, :dataBits00) || 0,
-           Map.get(effect, :dataBits01) || 0, Map.get(effect, :dataBits02) || 0,
-           bits_to_float(Map.get(effect, :dataBits03) || 0)}
-
-        {List.replace_at(targets, index, %{t | effects: t.effects ++ [info]}), actions ++ [action],
-         proxies}
-      else
-        acc
-      end
+      acc
     end
   end
 

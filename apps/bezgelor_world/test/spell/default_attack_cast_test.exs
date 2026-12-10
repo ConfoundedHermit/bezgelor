@@ -159,6 +159,34 @@ defmodule BezgelorWorld.Spell.DefaultAttackCastTest do
       # ...and the abilities' global cooldown doesn't hold up the next swing.
       {_c, _a, true} = press(c, %{spell4_id: @sword_strike}, 1000)
     end
+
+    test "a default attack queued on the wrong side of a Disarm change is dropped" do
+      armed = Map.merge(player([]), %{class: 1, cc_states: []})
+      disarmed = %{armed | cc_states: [3]}
+      manual = %{spell4_id: @relentless}
+
+      # Sword Strike and Punch use different channels. Moving a stale press
+      # across channels could replace a separate queued ability press.
+      for {spell4_id, channel, other, pressed_as, cast_as} <- [
+            {@sword_strike, 2, 0, armed, disarmed},
+            {26_434, 0, 2, disarmed, armed}
+          ] do
+        attack = %{spell4_id: spell4_id, default_attack: @sword_strike}
+
+        caster = %{
+          Caster.new()
+          | global_cooldowns: %{channel => 1_000, other => 2_000},
+            queued: %{other => manual}
+        }
+
+        assert {queued, [{:schedule_queued, 1_000, ^channel}]} =
+                 Caster.cast(caster, attack, pressed_as, 0)
+
+        assert {replayed, []} = Caster.cast_queued(queued, channel, cast_as, 1_000)
+        assert replayed.pending == %{}
+        assert replayed.queued == %{other => manual}
+      end
+    end
   end
 
   # The Esper's and the Engineer's default attacks (Psyblade Strike 960, Heavy Shot 40510)

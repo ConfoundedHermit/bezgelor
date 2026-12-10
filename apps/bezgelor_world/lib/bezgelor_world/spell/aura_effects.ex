@@ -25,6 +25,8 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       06 a condition on the proc's target, 07 and 08 the spells that set it off,
       09 a condition on the holder); see `BezgelorWorld.Spell.Procs`.
     * ModifyInterruptArmor (52): `interrupt_armor` dataBits00 points.
+    * ModifySpellCooldown (73): `cooldown_mod` changes matching personal and
+      shared cooldowns as they start, as well as updating running timers on application.
     * SpellEffectImmunity (79): `effect_immunity` dataBits00, the SpellEffectType the
       holder is immune to (229 rows: 8 Damage in "Boss Immunity - Immune to Damage" and the
       tutorial's "Turret Immune" 85474, 4 CCStateSet in "Immune to CCStates", 3 ForcedMove
@@ -248,26 +250,17 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   end
 
   @doc """
-  A lasting ModifySpellCooldown (73) row that only shortens (an AMP's, a timed global cooldown
-  reduction) is also kept on its holder as an aura that cooldown start consults
-  (`Auras.cooldown_mods/1`). `Spell.Caster` runs its instant part (`SupportEffects`) as for any
-  row; the gates of an aura (target prerequisite, caster persistence, a duel) hold back only this
-  aura. Returns `acc` with the `{:apply_aura, guid, aura}` action added.
+  A lasting cooldown reduction is kept only while its aura gates hold.
+  SupportEffects still applies the instant change when the aura is gated.
   """
-  def keep_cooldown_mod(acc, effect, effect_id, t, spell4, caster) do
+  def cooldown_aura(effect, effect_id, t, spell4, caster, modifier) do
     effect = bounded(effect, spell4)
 
-    if handles?(effect) and Map.get(effect, :effectType) == @effect_modify_spell_cooldown and
+    if handles?(effect) and
          Prerequisite.met?(Map.get(effect, :prerequisiteIdTargetApply, 0), t.unit, caster) and
          caster_persistence_holds?(effect, caster) and
          not BezgelorWorld.Zone.Duels.interferes?(t.unit, caster) do
-      mod =
-        {:modify_cooldown, Map.get(effect, :dataBits00) || 0, Map.get(effect, :dataBits01) || 0,
-         Map.get(effect, :dataBits02) || 0, SupportEffects.bits_to_float(Map.get(effect, :dataBits03) || 0)}
-
-      add_action(acc, {:apply_aura, t.unit.guid, aura(effect, effect_id, spell4, caster, %{cooldown_mod: mod})})
-    else
-      acc
+      aura(effect, effect_id, spell4, caster, %{cooldown_mod: modifier})
     end
   end
 

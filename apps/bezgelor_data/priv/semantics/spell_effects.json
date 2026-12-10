@@ -11017,7 +11017,7 @@
     },
     "73": {
       "name": "ModifySpellCooldown",
-      "meaning": "Changes the remaining cooldown of Spell4Base dataBits01: dataBits02 the mode, dataBits03 the amount (a float: a share, or milliseconds).",
+      "meaning": "Changes matching personal and shared cooldowns. dataBits00 selects how dataBits01 identifies the spells, dataBits02 selects the mode, and dataBits03 gives its value. A lasting modifier also affects new matching timers while its aura is active.",
       "status": "probable",
       "hypotheses": [],
       "evidence": [
@@ -11044,10 +11044,12 @@
         }
       ],
       "consumers": [
-        "BezgelorWorld.Spell.SupportEffects (ModifySpellCooldown)"
+        "BezgelorWorld.Spell.SupportEffects (ModifySpellCooldown)",
+        "BezgelorWorld.Spell.AuraEffects (lasting cooldown modifiers)"
       ],
       "tests": [
         "apps/bezgelor_world/test/spell/class_mechanics_test.exs",
+        "apps/bezgelor_world/test/spell/lasting_cooldown_modifier_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
       "special_cases": [],

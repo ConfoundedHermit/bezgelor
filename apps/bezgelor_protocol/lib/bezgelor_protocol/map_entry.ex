@@ -65,7 +65,8 @@ defmodule BezgelorProtocol.MapEntry do
   The add-to-map packets for `character` at `spawn`, and the session with the
   character, spawn and ability order recorded for world entry. `cooldowns`
   (`%{spell4_id => remaining_ms}`) are spell cooldowns still running (carried
-  over by a teleport).
+  over by a teleport). A teleport supplies absolute timers in the
+  `cooldown_deadlines` and `shared_cooldown_deadlines` options.
 
   `opts`: `player_create: false` leaves out ServerPlayerCreate, for a world change
   after login (`BezgelorProtocol.Teleport`). The client keeps what it carries across
@@ -77,7 +78,7 @@ defmodule BezgelorProtocol.MapEntry do
   first-entry code of 25 addons: retail showed the window at login only. The loading
   screen waits for ServerInstanceSettings (0x1403b67e0 sets +0x6420), not for
   ServerPlayerCreate. The Ability items are re-sent with ServerItemAdd
-  (`AbilityPackets.initial_packets/3`) on every entry. NexusForever sends
+  (`AbilityPackets.initial_packets/4`) on every entry. NexusForever sends
   ServerPlayerCreate on every map entry.
   (docs/research/2026-10-14-teleport-arrival-and-welcome.md)
   """
@@ -85,7 +86,17 @@ defmodule BezgelorProtocol.MapEntry do
   def add_to_map(state, character, spawn, cooldowns \\ %{}, opts \\ []) do
     player_create? = Keyword.get(opts, :player_create, true)
     player_guid = BezgelorCore.EntityId.player(character.id)
-    cooldowns = recall_cooldowns(character, cooldowns)
+    now = System.monotonic_time(:millisecond)
+    carried = Keyword.get(opts, :cooldown_deadlines, state.session_data[:carried_cooldowns] || %{})
+    deadlines = carried_deadlines(carried, recall_cooldowns(character, cooldowns), now)
+
+    cooldowns = for {id, at} <- deadlines, at > now, into: %{}, do: {id, at - now}
+
+    shared_cooldowns =
+      for {id, {source, at}} <- Keyword.get(opts, :shared_cooldown_deadlines, %{}),
+          at > now,
+          into: %{},
+          do: {id, {source, at - now}}
 
     # The 2-Step Verification reward (entitlement 9 and its title) follows the account's
     # 2FA state; synced before the entitlements and titles below are read (#119).
@@ -160,7 +171,7 @@ defmodule BezgelorProtocol.MapEntry do
         player_create(player_create?, character, inventory) ++
         # NexusForever sends TitleManager.SendTitles right after ServerPlayerCreate.
         [{:server_titles, encode(titles(character.id))}] ++
-        AbilityPackets.initial_packets(character, cooldowns, spec) ++
+        AbilityPackets.initial_packets(character, cooldowns, spec, shared_cooldowns) ++
         # Pet flair, account currencies, reward properties and the account inventory follow.
         account_packets(BezgelorWorld.Account.Login.after_player_create(character)) ++
         # The quest log with the map entry (NexusForever QuestManager.SendInitialPackets in
@@ -196,7 +207,7 @@ defmodule BezgelorProtocol.MapEntry do
         instance_settings: Map.get(spawn, :instance),
         # Spell cooldowns the zone instance's caster starts with (deadlines):
         # the Recall cooldown survives a logout.
-        carried_cooldowns: carried_deadlines(state, cooldowns),
+        carried_cooldowns: deadlines,
         # Every inventory rebuild starts a new slot layout, even on the same map.
         map_entry_ref: make_ref(),
         # Ability inventory order: a cast's BagIndex indexes this list.
@@ -279,10 +290,8 @@ defmodule BezgelorProtocol.MapEntry do
     end)
   end
 
-  defp carried_deadlines(state, cooldowns) do
-    now = System.monotonic_time(:millisecond)
-
-    Enum.reduce(cooldowns, state.session_data[:carried_cooldowns] || %{}, fn {id, ms}, acc ->
+  defp carried_deadlines(carried, cooldowns, now) do
+    Enum.reduce(cooldowns, carried, fn {id, ms}, acc ->
       Map.update(acc, id, now + ms, &max(&1, now + ms))
     end)
   end

@@ -160,12 +160,12 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   end
 
   @doc "A player just entered: its lasting spells go on."
-  @spec entered(map(), non_neg_integer()) :: map()
-  def entered(state, guid) do
+  @spec entered(map(), non_neg_integer(), {reference(), map()}) :: map()
+  def entered(state, guid, entry) do
     with %{spec: spec, character: character} <- state.player_info[guid],
          %Entity{} = entity <- state.entities[guid] do
       spells = aura_spells(character, spec, entity.level || 1)
-      if spells != [], do: send(self(), {:spec_auras, guid, [], spells})
+      if spells != [], do: send(self(), {:spec_auras, guid, [], spells, entry})
       state
     else
       _ -> state
