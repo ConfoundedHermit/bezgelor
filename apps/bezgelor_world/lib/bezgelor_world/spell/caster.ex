@@ -1747,11 +1747,13 @@ defmodule BezgelorWorld.Spell.Caster do
   defp activation_actions(
          actions,
          %{item_use: %{item_id: item_id}, target_id: unit_id},
-         _spell4,
+         %{id: spell4_id},
          unit,
          index
        )
        when is_integer(item_id) and is_integer(unit_id) and unit_id > 0 do
+    actions = item_advances_by_unit(actions, spell4_id, item_id, unit.guid, unit_id)
+
     if index == 0 and Map.get(unit, :type) == :player and
          Store.item_quest_activation_required(item_id) > 0 and
          not Enum.any?(actions, &match?({:unit_activated, _, ^unit_id}, &1)),
@@ -1760,6 +1762,31 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   defp activation_actions(actions, _cast, _spell4, _unit, _index), do: actions
+
+  # The Loftite Railgun and Targeting Laser also advance their own objective
+  # directly. Key that credit to the target, just like ordinary unit activation,
+  # so both paths can run without counting that unit twice.
+  defp item_advances_by_unit(actions, spell4_id, item_id, caster_guid, unit_id) do
+    case item_advance_quest(spell4_id, item_id) do
+      nil ->
+        actions
+
+      quest_id ->
+        Enum.map(actions, fn
+          {:quest_advance_step, ^caster_guid, ^quest_id, index, amount} ->
+            {:quest_advance_by_unit, caster_guid, quest_id, index, amount, unit_id}
+
+          action ->
+            action
+        end)
+    end
+  end
+
+  # Reverse Polarity Beam (12635) shares 24501 but relies on generic activation.
+  # The Railgun's separate credit for 3785 is not part of its own activation.
+  defp item_advance_quest(24_501, item_id) when item_id in [6938, 12_639], do: 3769
+  defp item_advance_quest(27_724, 12_689), do: 4982
+  defp item_advance_quest(_spell4_id, _item_id), do: nil
 
   # One cast credits a unit once: the casts a spell proxies (`activate_root`) and a
   # channel's or multiphase cast's later executions repeat the Activate row (15 spells

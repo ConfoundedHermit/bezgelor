@@ -2023,11 +2023,13 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
   end
 
   @doc """
-  Whether `spell4_id` is a quest ability the player has now (an unfinished
-  SpellSuccess objective of an Accepted quest): ClientCastObjectiveAbility.
+  Whether `spell4_id` is a quest shortcut the player has now.
   """
   @spec quest_ability?(map(), non_neg_integer()) :: boolean()
   def quest_ability?(info, spell4_id), do: Abilities.allowed?(log(info), spell4_id)
+
+  @doc "The cast source of an open quest shortcut."
+  def quest_cast_source(info, spell4_id), do: Abilities.cast_source(log(info), spell4_id)
 
   # A state change also runs what follows from it (`state_changed/3`).
   defp perform(info, {:send, %ServerQuestStateChange{quest_id: id, state: state} = packet}) do

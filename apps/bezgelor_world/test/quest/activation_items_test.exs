@@ -18,15 +18,19 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
 
   alias BezgelorCore.{Entity, EntityId}
   alias BezgelorDb.{Accounts, Characters, Realms}
-  alias BezgelorProtocol.PacketWriter
+  alias BezgelorProtocol.{PacketReader, PacketWriter}
+  alias BezgelorWorld.DayOne.Wire
   alias BezgelorWorld.Handler.ItemUseHandler
+  alias BezgelorWorld.Handler.QuestHandler.CastObjectiveAbility
   alias BezgelorWorld.Inventory
-  alias BezgelorWorld.Quest.{Info, MemoryStore}
+  alias BezgelorWorld.Quest.{Abilities, Info, MemoryStore, QuestLog}
+  alias BezgelorWorld.Test.SpellPacketDecode
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
   @quest 4743
   @item 12_444
   @spell 26_663
+  @shack_objective 6553
   @giver 17_402
   # An item with no use spell and no quest: a filler for the bags.
   @filler 17_581
@@ -34,7 +38,27 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
 
   @pos {1000.0, -800.0, 1000.0}
 
-  setup do
+  @railgun_quest 3769
+  @railgun_objective 4849
+  @railgun_spell 24_501
+  @railguns [6938, 12_639]
+  @railgun_pos {3602.639, -1063.119, -4101.916}
+  @railgun_target 20_795
+  @railgun_target_pos {3601.139, -1063.119, -4101.916}
+
+  @laser_quest 4982
+  @laser_objective 7091
+  @laser_item 12_689
+  @laser_spell 27_724
+  @laser_pos {4654.109, -1010.044, -3696.472}
+  @laser_target 19_308
+  @laser_target_pos {4652.609, -1010.044, -3696.472}
+
+  setup context do
+    if context[:entry_shortcut], do: :ok, else: setup_player(context[:native_item])
+  end
+
+  defp setup_player(native_item) do
     {:ok, account} =
       Accounts.create_account(
         "activation#{System.unique_integer([:positive])}@test.com",
@@ -65,8 +89,18 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
         world_zone_id: 1
       })
 
-    world_id = 930_000 + System.unique_integer([:positive])
-    {:ok, _} = InstanceSupervisor.start_instance(world_id, 1, %{id: world_id, name: "Test"})
+    unique = 930_000 + System.unique_integer([:positive])
+
+    {world_id, instance_id, pos, level, health} =
+      case native_item do
+        {_, _, _, pos} -> {51, unique, pos, 24, 100_000}
+        nil -> {unique, 1, @pos, 11, 600}
+      end
+
+    zone = {world_id, instance_id}
+
+    {:ok, _} =
+      InstanceSupervisor.start_instance(world_id, instance_id, %{id: world_id, name: "Test"})
 
     # The quest's accept prerequisite (7467) is an OR of quest 4737's states: completed satisfies it.
     MemoryStore.save_quest(character.id, %{
@@ -78,9 +112,18 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
     })
 
     on_exit(fn ->
-      InstanceSupervisor.stop_instance(world_id, 1)
+      InstanceSupervisor.stop_instance(world_id, instance_id)
       MemoryStore.reset(character.id)
     end)
+
+    if native_item do
+      {quest_id, objective_id, item_id, _pos} = native_item
+      {:ok, info} = Info.get(quest_id)
+      {entry, _index, _maximum} = open_objective(info, objective_id)
+      MemoryStore.save_quest(character.id, entry)
+      {:ok, model} = Inventory.create(Inventory.load(character.id), item_id, 1, :quest)
+      {:ok, _packets} = Inventory.commit(model)
+    end
 
     guid = EntityId.player(character.id)
 
@@ -88,26 +131,26 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
       guid: guid,
       type: :player,
       name: character.name,
-      level: 11,
-      position: @pos,
+      level: level,
+      position: pos,
       rotation: {0.0, 0.0, 0.0},
-      health: 600,
-      max_health: 600
+      health: health,
+      max_health: health
     }
 
-    char = %{id: character.id, class: 1, race: 1, level: 11, total_xp: 0, faction_id: 167}
-    :ok = Instance.enter({world_id, 1}, entity, char, fake_connection())
+    char = %{id: character.id, class: 1, race: 1, level: level, total_xp: 0, faction_id: 167}
+    :ok = Instance.enter(zone, entity, char, fake_connection())
 
     state = %{
       session_data: %{
         character_id: character.id,
         world_id: world_id,
-        instance_id: 1,
+        instance_id: instance_id,
         entity_guid: guid
       }
     }
 
-    {:ok, character: character, state: state, zone: {world_id, 1}, guid: guid}
+    {:ok, character: character, state: state, zone: zone, guid: guid}
   end
 
   defp fake_connection do
@@ -173,7 +216,7 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
   end
 
   # ClientItemUse: CastingId, Location (bags), TargetUnitId, no target location, position.
-  defp use_item(state, slot, target) do
+  defp use_item(state, slot, target, {x, y, z} \\ {0.0, 0.0, 0.0}) do
     payload =
       PacketWriter.new()
       |> PacketWriter.write_uint32(1)
@@ -182,13 +225,25 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
       |> PacketWriter.write_uint32(target)
       |> PacketWriter.write_bits(0, 9)
       |> PacketWriter.write_uint32(0)
-      |> PacketWriter.write_float32(0.0)
-      |> PacketWriter.write_float32(0.0)
-      |> PacketWriter.write_float32(0.0)
+      |> PacketWriter.write_float32(x)
+      |> PacketWriter.write_float32(y)
+      |> PacketWriter.write_float32(z)
       |> PacketWriter.flush_bits()
       |> PacketWriter.to_binary()
 
     ItemUseHandler.handle(payload, state)
+  end
+
+  defp cast_shortcut(state, cast_id, target) do
+    CastObjectiveAbility.handle(Wire.cast_objective_ability(cast_id, @spell, target, @pos), state)
+  end
+
+  defp decode_shortcut(payload) do
+    {:ok, spell, reader} = PacketReader.read_bits(PacketReader.new(payload), 18)
+    {:ok, reason, reader} = PacketReader.read_bits(reader, 3)
+    {:ok, source, reader} = PacketReader.read_uint32(reader)
+    {:ok, add, _reader} = PacketReader.read_bits(reader, 1)
+    {spell, reason, source, add == 1}
   end
 
   defp use_on(state, character_id, creature_guid) do
@@ -319,6 +374,175 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
   end
 
   defp quest_state(character_id), do: get_in(MemoryStore.dump(character_id), [:quests, @quest, :state])
+
+  test "the tracker hotkey uses the bag grenade only for an open quest objective", %{
+    character: character,
+    state: state,
+    zone: zone,
+    guid: guid
+  } do
+    spawn_creature(zone, @giver, offset(@pos, 1))
+    shack = spawn_creature(zone, hd(@shacks), offset(@pos, 2))
+
+    # Owning the item alone does not authorize its quest shortcut.
+    assert {:ok, model} = Inventory.create(Inventory.load(character.id), @item, 1, :quest)
+    assert {:ok, _} = Inventory.commit(model)
+    assert {:ok, ^state} = cast_shortcut(state, 21, shack)
+    refute_receive {:sent, :server_spell_confirm_cast, _}
+
+    Instance.quest_accept(zone, guid, @quest)
+    assert_receive {:sent, :server_quest_spell_shortcut, add}, 2_000
+    assert decode_shortcut(add) == {@spell, 2, @shack_objective, true}
+
+    # Stale shortcut: remove the bag item without notifying the zone to resupply it.
+    take_from_bags(character.id, @item, 1)
+    assert item_count(character.id, @item) == 0
+    assert {:ok, ^state} = cast_shortcut(state, 22, shack)
+    assert_receive {:sent, :server_spell_cast_result, result}, 2_000
+    assert {:ok, 22, reader} = PacketReader.read_uint32(PacketReader.new(result))
+    assert {:ok, @spell, reader} = PacketReader.read_bits(reader, 18)
+    assert {:ok, 0x04, _reader} = PacketReader.read_bits(reader, 9)
+    assert objective(character.id, 0) == 0
+
+    Instance.items_changed(zone, guid, :all)
+    wait_until(fn -> item_count(character.id, @item) == 1 end)
+    assert {:ok, ^state} = cast_shortcut(state, 23, shack)
+    wait_until(fn -> objective(character.id, 0) == 1 end)
+    assert objective(character.id, 0) == 1
+    assert item_count(character.id, @item) == 1
+
+    Instance.quest_abandon(zone, guid, @quest)
+    assert_receive {:sent, :server_quest_spell_shortcut, remove}, 2_000
+    assert decode_shortcut(remove) == {@spell, 2, @shack_objective, false}
+  end
+
+  for {quest_id, objective_id, item_ids} <- [
+        {@quest, @shack_objective, [@item]},
+        {@laser_quest, @laser_objective, [@laser_item]},
+        {4944, 7038, [12_573]},
+        {@railgun_quest, @railgun_objective, @railguns},
+        {4771, 6603, [12_452]},
+        {4748, 6589, [12_448]},
+        {4766, 6606, [12_464]},
+        {4663, 6434, [12_397]},
+        {3907, 5205, [7142]}
+      ] do
+    @tag :entry_shortcut
+    test "world entry offers the item shortcut for quest #{quest_id} only while the objective is open" do
+      assert_entry_shortcut(unquote(quest_id), unquote(objective_id), unquote(item_ids))
+    end
+  end
+
+  for {item_id, route} <- [{6938, :bag}, {12_639, :bag}, {12_639, :hotkey}] do
+    @tag native_item: {@railgun_quest, @railgun_objective, item_id, @railgun_pos}
+    test "railgun #{item_id} using #{route} gives exactly one credit for one Analyst", ctx do
+      assert_railgun_credit(ctx, unquote(item_id), unquote(route))
+    end
+  end
+
+  for route <- [:bag, :hotkey] do
+    @tag native_item: {@laser_quest, @laser_objective, @laser_item, @laser_pos}
+    test "Targeting Laser using #{route} gives exactly one credit for one Repair Construct",
+         ctx do
+      assert_laser_credit(ctx, unquote(route))
+    end
+  end
+
+  defp assert_railgun_credit(%{character: character, zone: zone} = ctx, item_id, route) do
+    assert [%{item_id: ^item_id, slot: slot}] =
+             Enum.filter(bag_items(character.id), &(&1.item_id in @railguns))
+
+    target = native_target(zone, @railgun_target_pos, @railgun_target)
+    cast_id = begin_item_cast(ctx, route, slot, @railgun_spell, target, @railgun_pos)
+
+    # Credit can arrive after SpellGo. Finish waits for the cast's effects and child casts.
+    assert_receive {:sent, :server_spell_finish, <<^cast_id::little-32>>}, 12_000
+    {:ok, info} = Info.get(@railgun_quest)
+    {_entry, index, _maximum} = open_objective(info, @railgun_objective)
+    assert Enum.at(MemoryStore.dump(character.id).quests[@railgun_quest].objectives, index) == 1
+  end
+
+  defp assert_laser_credit(%{character: character, zone: zone} = ctx, route) do
+    assert %{slot: slot} = Enum.find(bag_items(character.id), &(&1.item_id == @laser_item))
+    target = native_target(zone, @laser_target_pos, @laser_target)
+    cast_id = begin_item_cast(ctx, route, slot, @laser_spell, target, @laser_pos)
+
+    # Painting the target has a cast and a channel. Count only after the full cast settles.
+    assert_receive {:sent, :server_spell_finish, <<^cast_id::little-32>>}, 20_000
+    {:ok, info} = Info.get(@laser_quest)
+    {_entry, index, _maximum} = open_objective(info, @laser_objective)
+    quest = MemoryStore.dump(character.id).quests[@laser_quest]
+    assert Enum.at(quest.objectives, index) == 1
+    assert [{@laser_objective, {@laser_target, _spawn_life}, _used_at}] = quest.used_units
+  end
+
+  defp native_target(zone, position, creature_id) do
+    assert %{entity: %{guid: guid}} =
+             Enum.find(Instance.creatures_in_range(zone, position, 1.0), fn creature ->
+               creature.entity.creature_id == creature_id
+             end)
+
+    guid
+  end
+
+  defp begin_item_cast(%{state: state, guid: guid}, :bag, slot, spell, target, position) do
+    assert {:ok, _} = use_item(state, slot, target, position)
+    assert_receive {:sent, :server_spell_start, data}, 2_000
+
+    assert %{server_unique_id: id, spell4_id: ^spell, caster_id: ^guid} =
+             SpellPacketDecode.start(data)
+
+    id
+  end
+
+  defp begin_item_cast(%{state: state}, :hotkey, _slot, spell, target, position) do
+    payload = Wire.cast_objective_ability(23, spell, target, position)
+    assert {:ok, ^state} = CastObjectiveAbility.handle(payload, state)
+    assert_receive {:sent, :server_spell_confirm_cast, data}, 2_000
+    assert %{client_cast_id: 23, server_unique_id: id} = SpellPacketDecode.confirm(data)
+    id
+  end
+
+  defp assert_entry_shortcut(quest_id, objective_id, item_ids) do
+    assert {:ok, info} = Info.get(quest_id)
+    granted = Info.activation_items(info) ++ Enum.map(Info.pushed_items(info), &elem(&1, 0))
+
+    spells =
+      Enum.map(item_ids, fn item_id ->
+        assert item_id in granted
+        assert %{spell4IdOnActivate: spell} = BezgelorData.Store.get_item_special(item_id)
+        spell
+      end)
+
+    assert [spell] = Enum.uniq(spells)
+    {entry, index, maximum} = open_objective(info, objective_id)
+    assert entry_shortcuts(entry, spell) == [{spell, 2, objective_id, true}]
+    assert Abilities.cast_source(QuestLog.new([entry]), spell) == {:item, item_ids}
+
+    finished = %{entry | objectives: List.replace_at(entry.objectives, index, maximum)}
+    assert entry_shortcuts(finished, spell) == []
+    assert Abilities.cast_source(QuestLog.new([finished]), spell) == nil
+  end
+
+  defp open_objective(info, objective_id) do
+    # Earlier objectives are complete so this one is open even if sequential.
+    {earlier, [objective | later]} = Enum.split_while(info.objectives, &(&1.id != objective_id))
+
+    entry = %{
+      id: info.id,
+      state: QuestLog.state(:accepted),
+      flags: QuestLog.tracked_flag(),
+      objectives: Enum.map(earlier, &Info.max_progress/1) ++ List.duplicate(0, length(later) + 1)
+    }
+
+    {entry, length(earlier), Info.max_progress(objective)}
+  end
+
+  defp entry_shortcuts(quest, spell) do
+    for {:server_quest_spell_shortcut, data} <- Abilities.entry_packets(QuestLog.new([quest])),
+        {^spell, _, _, _} = shortcut <- [decode_shortcut(data)],
+        do: shortcut
+  end
 
   test "a quest taken without its supplied item gets it once the bags have room, and at a zone change", %{
     character: character,

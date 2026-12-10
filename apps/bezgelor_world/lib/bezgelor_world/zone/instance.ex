@@ -60,6 +60,7 @@ defmodule BezgelorWorld.Zone.Instance do
     ServerUnitEnteredCombat
   }
 
+  alias BezgelorWorld.Inventory
   alias BezgelorWorld.{KillExperience, ObjectiveTeleports, Progress, VehicleRoutes, WorldManager}
   alias BezgelorWorld.Zone.{Harvest, Loot}
   alias BezgelorWorld.Zone.HealThreat
@@ -2130,10 +2131,8 @@ defmodule BezgelorWorld.Zone.Instance do
   def handle_cast({:cast_objective_ability, guid, %{spell4_id: spell4_id} = request}, state) do
     info = state.player_info[guid]
     # A quest objective's spell, or a started path mission's tool (a SWAT gun on the path tracker)
-    allowed =
-      info != nil and
-        (PlayerQuests.quest_ability?(info, spell4_id) or
-           PlayerPaths.mission_ability?(info, spell4_id))
+    source = info && PlayerQuests.quest_cast_source(info, spell4_id)
+    allowed = info != nil and (source != nil or PlayerPaths.mission_ability?(info, spell4_id))
 
     # A zone ability (Quest.ZoneAbilities) is for one of its objective's units in reach; the
     # client checks only the subzone, so a press with none in reach is refused here, before the
@@ -2149,6 +2148,10 @@ defmodule BezgelorWorld.Zone.Instance do
     })
 
     cond do
+      in_reach and match?({:item, _}, source) ->
+        {:item, item_ids} = source
+        {:noreply, cast_quest_item(state, guid, info.character, request, item_ids)}
+
       allowed and in_reach ->
         handle_cast({:cast_spell, guid, request}, state)
 
@@ -2479,38 +2482,8 @@ defmodule BezgelorWorld.Zone.Instance do
   # sent its ServerSpellCastResult) or `:not_found`.
   @impl true
   def handle_call({:use_item, guid, request, prerequisite_id, unit_extra}, _from, state) do
-    with %{ghost: nil} = info <- Map.get(state.player_info, guid),
-         %Entity{} = entity <- Map.get(state.entities, guid) do
-      # spell_unit carries every field the prerequisite reads (the player's
-      # path, quests, achievements, titles and the zone's world); unit_extra is
-      # anything the caller knows on top.
-      unit = Map.merge(spell_unit(state, entity, info), unit_extra)
-
-      cond do
-        # A cast for this item is still going: a second press would cancel and restart it.
-        Caster.item_use_pending?(info.caster, get_in(request, [:item_use, :guid])) ->
-          {:reply, :in_flight, state}
-
-        not BezgelorWorld.Spell.Prerequisite.met?(prerequisite_id, unit) ->
-          {:reply, :prerequisite, state}
-
-        true ->
-          now = System.monotonic_time(:millisecond)
-          state = dismount_player(state, guid)
-
-          {state, actions} =
-            update_caster_actions(state, guid, fn caster, unit, info ->
-              traced_cast(caster, SpecHooks.with_tier(request, info), unit, now)
-            end)
-
-          refused? =
-            Enum.any?(actions || [], &match?({:to_caster, :server_spell_cast_result, _}, &1))
-
-          {:reply, if(refused?, do: :refused, else: :started), state}
-      end
-    else
-      _ -> {:reply, :not_found, state}
-    end
+    {result, state} = cast_inventory_item(state, guid, request, prerequisite_id, unit_extra)
+    {:reply, result, state}
   end
 
   @impl true
@@ -8401,6 +8374,103 @@ defmodule BezgelorWorld.Zone.Instance do
       end)
     else
       _ -> state
+    end
+  end
+
+  # An item shortcut uses the same zone cast path as a click from the bags.
+  defp cast_quest_item(state, guid, character, request, item_ids) do
+    {result, state} =
+      case quest_item_request(state, guid, character, request, item_ids) do
+        {:ok, cast} -> cast_inventory_item(state, guid, cast, 0, %{})
+        :error -> {:not_found, state}
+      end
+
+    case result do
+      :prerequisite ->
+        refuse_cast(state, guid, request, @cast_result_spell_prerequisites)
+
+      :in_flight ->
+        refuse_cast(state, guid, request, Map.fetch!(Caster.cast_results(), :spell_cooldown))
+
+      :not_found ->
+        refuse_cast(state, guid, request, Map.fetch!(Caster.cast_results(), :spell_unknown))
+
+      _ ->
+        :ok
+    end
+
+    state
+  end
+
+  defp quest_item_request(state, guid, character, request, item_ids) do
+    with %{id: character_id} when is_integer(character_id) <- character,
+         model = Inventory.load(character_id),
+         %{} = item <- usable_quest_item(model, item_ids) do
+      # The caster uses this to credit the activation and to spend the item only on execution.
+      item_use = %{
+        guid: item.id,
+        item_id: item.item_id,
+        character_id: character_id,
+        zone: {state.zone_id, state.instance_id},
+        entity_guid: guid
+      }
+
+      {:ok, Map.merge(request, %{tier: 1, item_use: item_use})}
+    else
+      _ -> :error
+    end
+  rescue
+    error ->
+      Logger.warning(
+        "[Quest] Cannot load shortcut items #{inspect(item_ids)} for player #{guid}: #{Exception.message(error)}"
+      )
+
+      :error
+  end
+
+  defp usable_quest_item(model, item_ids) do
+    Enum.find_value(item_ids, fn id ->
+      with %{} = item <- Inventory.find_bag_item(model, id),
+           {:ok, _} <- Inventory.use_item(model, item) do
+        item
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  defp cast_inventory_item(state, guid, request, prerequisite_id, unit_extra) do
+    with %{ghost: nil} = info <- Map.get(state.player_info, guid),
+         %Entity{} = entity <- Map.get(state.entities, guid) do
+      # spell_unit carries every field the prerequisite reads (the player's
+      # path, quests, achievements, titles and the zone's world); unit_extra is
+      # anything the caller knows on top.
+      unit = Map.merge(spell_unit(state, entity, info), unit_extra)
+
+      cond do
+        # A cast for this item is still going: a second press would cancel and restart it.
+        Caster.item_use_pending?(info.caster, get_in(request, [:item_use, :guid])) ->
+          {:in_flight, state}
+
+        not BezgelorWorld.Spell.Prerequisite.met?(prerequisite_id, unit) ->
+          {:prerequisite, state}
+
+        true ->
+          now = System.monotonic_time(:millisecond)
+          state = dismount_player(state, guid)
+
+          {state, actions} =
+            update_caster_actions(state, guid, fn caster, unit, info ->
+              traced_cast(caster, SpecHooks.with_tier(request, info), unit, now)
+            end)
+
+          refused? =
+            Enum.any?(actions || [], &match?({:to_caster, :server_spell_cast_result, _}, &1))
+
+          {if(refused?, do: :refused, else: :started), state}
+      end
+    else
+      _ -> {:not_found, state}
     end
   end
 
