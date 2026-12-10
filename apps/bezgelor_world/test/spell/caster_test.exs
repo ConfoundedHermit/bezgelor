@@ -4,7 +4,7 @@ defmodule BezgelorWorld.Spell.CasterTest do
   alias BezgelorData.Store
   alias BezgelorProtocol.{PacketReader, PacketWriter}
   alias BezgelorProtocol.Packets.World.{ServerSpellCastResult, ServerSpellInterrupted1}
-  alias BezgelorWorld.Spell.Caster
+  alias BezgelorWorld.Spell.{Auras, Caster}
 
   # Warrior spells (Spell4Base ids): Kick (instant, 20s cooldown, global cooldown
   # enum 3), Relentless Strikes (instant, global cooldown enum 0, GCD 750 ms).
@@ -281,13 +281,12 @@ defmodule BezgelorWorld.Spell.CasterTest do
     end
 
     test "reactive casts stay usable without a readiness aura the server cannot grant" do
-      # Atomic Spear, Quick Burst, Feedback, Dual Shock and Flame Burst.
+      # Atomic Spear, Quick Burst, Feedback and Dual Shock.
       for {spell, prerequisite, class} <- [
             {32_129, 20_897, 1},
             {41_477, 23_773, 2},
             {41_864, 29_798, 2},
-            {70_975, 36_529, 4},
-            {46_690, 29_143, 7}
+            {70_975, 36_529, 4}
           ] do
         assert %{prerequisiteIdCasterCast: ^prerequisite} = Store.get_spell4_casting(spell)
         unit = Map.merge(@unit, %{type: :player, class: class, vitals: %{15 => 100}, auras: []})
@@ -309,6 +308,44 @@ defmodule BezgelorWorld.Spell.CasterTest do
 
       assert {_caster, [{:to_all, :server_spell_start, _} | _]} =
                Caster.cast(Caster.new(), Map.put(request, :user_initiated, false), unit, 0)
+    end
+
+    test "Flame Burst is only admitted during its five-second readiness window" do
+      caster = Caster.new()
+      unit = Map.merge(@unit, %{type: :player, class: 7, action_set: [30_666], auras: []})
+      request = %{spell4_base_id: 30_666, client_cast_id: 9}
+
+      for id <- [46_690 | Enum.to_list(53_083..53_090)] do
+        assert %{prerequisiteIdCasterCast: 29_143} = Store.get_spell4_casting(id)
+      end
+
+      refusal = encode_result(9, 46_690, 0x97)
+
+      assert {^caster, [{:to_caster, :server_spell_cast_result, ^refusal}]} =
+               Caster.cast(caster, request, unit, 0)
+
+      {proc_cast, actions} =
+        Caster.cast(Caster.new(), %{spell4_id: 69_706, user_initiated: false}, unit, 0)
+
+      assert {:schedule, opens, cast_id} = Enum.find(actions, &match?({:schedule, _, _}, &1))
+      {_proc_cast, actions} = Caster.execute(proc_cast, cast_id, unit, opens)
+
+      assert {:apply_aura, _, %{spell4_id: 69_706, duration: 5_000} = aura} =
+               Enum.find(actions, &match?({:apply_aura, _, _}, &1))
+
+      {auras, _events} = Auras.add(%{}, aura, opens)
+      {active, []} = Auras.expire(auras, opens + 4_999)
+      ready = %{unit | auras: Enum.map(Map.values(active), & &1.spell4_id)}
+
+      assert {_, [{:to_all, :server_spell_start, _} | _]} =
+               Caster.cast(caster, request, ready, opens + 4_999)
+
+      # Use the original caster so the rejection cannot be due to a cooldown.
+      {expired, [{:removed, %{spell4_id: 69_706}, :expired}]} = Auras.expire(auras, opens + 5_000)
+      closed = %{unit | auras: Enum.map(Map.values(expired), & &1.spell4_id)}
+
+      assert {^caster, [{:to_caster, :server_spell_cast_result, ^refusal}]} =
+               Caster.cast(caster, request, closed, opens + 5_000)
     end
 
     test "Restraint checks its selected target for an existing Restraint aura" do

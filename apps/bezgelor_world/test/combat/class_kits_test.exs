@@ -89,8 +89,11 @@ defmodule BezgelorWorld.Combat.ClassKitsTest do
     end
   end
 
-  # The focused proc tests cover earning readiness. In the sweep, apply the
-  # corresponding self aura after checking the refusal without it.
+  # Focused tests cover Flame Burst's readiness window. Seed it for the sweep.
+  defp prepare_cast(zone, player, _id, %{id: 46_690}, _target, _n),
+    do: apply_cast_aura(zone, player, 69_706)
+
+  # For the other gated casts, check the refusal before supplying the aura.
   defp prepare_cast(zone, player, id, spell4, target, n) do
     if aura = @cast_auras[spell4.id] do
       refused = n + 10_000
@@ -98,16 +101,16 @@ defmodule BezgelorWorld.Combat.ClassKitsTest do
       deadline = System.monotonic_time(:millisecond) + 3_000
       assert await(id, player, spell4, refused, deadline) == {:rejected, [0x97]}
 
-      Instance.cast_spell(zone, player, %{
-        spell4_id: aura,
-        target_id: player,
-        user_initiated: false
-      })
-
-      eventually(fn ->
-        Enum.any?(Map.values(zone_state(zone).player_info[player].auras), &(&1.spell4_id == aura))
-      end)
+      apply_cast_aura(zone, player, aura)
     end
+  end
+
+  defp apply_cast_aura(zone, player, aura) do
+    Instance.cast_spell(zone, player, %{spell4_id: aura, target_id: player, user_initiated: false})
+
+    eventually(fn ->
+      Enum.any?(Map.values(zone_state(zone).player_info[player].auras), &(&1.spell4_id == aura))
+    end)
   end
 
   defp sweep(ctx, class, id) do

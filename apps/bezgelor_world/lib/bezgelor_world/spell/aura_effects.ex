@@ -76,13 +76,14 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     * SpellCounter (2): the target's cast stops (`{:interrupt_cast, guid}`).
     * RemoveStealth (84): stealth auras.
 
-  **Other**: ThreatModification (46, dataBits00 2 drops the caster from the
-  target's threat list: `{:threat, guid, caster, :drop}`), SummonPet (98,
+  **Other**: ThreatModification (46) drops (mode 2) or scales (Calm's
+  mode-0 telegraph rows) the caster's threat on the creature, SummonPet (98,
   `{:summon_pet, caster, effect}`).
   """
 
   alias BezgelorWorld.Faction
   alias BezgelorWorld.Spell.{CCResilience, InterruptArmor, Prerequisite, PropertyModifiers, SupportEffects, Tether}
+  alias BezgelorWorld.Spell.ThreatControl
 
   @effect_vital_modifier 0x01
   @effect_heal_shields 0x76
@@ -306,7 +307,11 @@ defmodule BezgelorWorld.Spell.AuraEffects do
         extra =
           if cc == Tether.cc_state(),
             do: %{cc_state: cc, tether: Tether.for_effect(effect, caster)},
-            else: cc |> snare_share(effect) |> Map.put(:cc_state, cc)
+            else:
+              cc
+              |> snare_share(effect)
+              |> Map.merge(ThreatControl.aura_fields(cc, effect))
+              |> Map.put(:cc_state, cc)
 
         # The holder's CC resilience shortens it and its CC Duration Modifier can lengthen it
         # (Spell.CCResilience); with nothing of it left the state does not land.
@@ -330,8 +335,10 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     end
   end
 
-  defp run(@effect_unit_property_modifier, effect, effect_id, t, index, spell4, caster, acc),
-    do: lasting(effect, effect_id, t, index, spell4, caster, acc, %{modifier: PropertyModifiers.from_effect(effect)})
+  defp run(@effect_unit_property_modifier, effect, effect_id, t, index, spell4, caster, acc) do
+    modifier = PropertyModifiers.from_effect(effect, caster)
+    lasting(effect, effect_id, t, index, spell4, caster, acc, %{modifier: modifier})
+  end
 
   # A VitalModifier with a tickTime (the Medic's Energize: +1 Actuator every
   # 2 s for 8 s): each tick changes the holder's vital. Not listed (instant
@@ -344,7 +351,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
 
   # HealShields with a tickTime (the Juggernaut stance's shield regeneration).
   defp run(@effect_heal_shields, effect, effect_id, t, index, spell4, caster, acc) do
-    if SupportEffects.healable?(t.unit, caster),
+    if SupportEffects.resource_healable?(t.unit, caster),
       do:
         lasting(effect, effect_id, t, index, spell4, caster, acc, %{
           periodic: periodic(:heal_shield, effect, spell4, caster)
@@ -557,11 +564,26 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     |> add_action({:remove_auras, t.unit.guid, :stealth, :removed, []})
   end
 
-  # dataBits00 2: drop all threat on the target toward the caster (Stalker
-  # "Drop Threat for Tactical Retreat"). Other modes aren't in the starting kits.
+  # Calm's mode-0 telegraph rows scale current threat by dataBits01 (0.75
+  # on all ranks). Other mode-0 forms are not verified. Mode 2 is a full drop.
   defp run(@effect_threat_modification, effect, effect_id, t, index, _spell4, caster, acc) do
-    if Map.get(t.unit, :type) == :creature and Map.get(effect, :dataBits00, 0) == 2 do
-      acc |> listed(t, index, effect, effect_id) |> add_action({:threat, t.unit.guid, caster.guid, :drop})
+    change =
+      case {Map.get(effect, :dataBits00, 0), effect} do
+        {2, _} ->
+          :drop
+
+        {0, %{targetFlags: 0x04, dataBits01: bits}} ->
+          factor = float(bits, 1.0)
+          if factor > 0.0 and factor < 1.0, do: {:scale, factor}
+
+        _ ->
+          nil
+      end
+
+    if Map.get(t.unit, :type) == :creature and change != nil do
+      acc
+      |> listed(t, index, effect, effect_id)
+      |> add_action({:threat, t.unit.guid, caster.guid, change})
     else
       acc
     end
@@ -652,6 +674,8 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   # Rows limited to some spells (dataBits04/05: Ruin's and Unsteady Miasma's "$(spell=...) damage
   # increased", Nerve Induction tier 9's four spells) and the test codes 9 and 13 are not read.
   @personal_codes [3, 4, 5, 6, 7, 8, 12]
+  # Analyze Weakness is the mark settled against the target at impact.
+  @analyze_weakness_damage_rows 231_591..231_617
 
   defp run(@effect_personal_dmg_heal_mod, effect, effect_id, t, index, spell4, caster, acc) do
     code = Map.get(effect, :dataBits00, 0)
@@ -661,7 +685,11 @@ defmodule BezgelorWorld.Spell.AuraEffects do
          Map.get(effect, :dataBits05, 0) == 0 and multiplier > 0.0,
        do:
          lasting(effect, effect_id, t, index, spell4, caster, acc, %{
-           personal_mod: %{code: code, multiplier: multiplier}
+           personal_mod: %{
+             code: code,
+             multiplier: multiplier,
+             at_impact: Map.get(effect, :id) in @analyze_weakness_damage_rows
+           }
          }),
        else: acc
   end

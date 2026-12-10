@@ -20,7 +20,7 @@ defmodule BezgelorWorld.Zone.Creatures do
   alias BezgelorData.Store
   alias BezgelorProtocol.CreatureMovement
   alias BezgelorWorld.{CreatureViewers, WorldManager}
-  alias BezgelorWorld.Spell.{AuraPackets, Auras, InterruptArmor}
+  alias BezgelorWorld.Spell.{AuraPackets, Auras, DiminishingReturns, InterruptArmor}
   alias BezgelorWorld.Zone.{
     CorpseFall,
     CreatureActivity,
@@ -1124,11 +1124,16 @@ defmodule BezgelorWorld.Zone.Creatures do
   replaced applications, stack counts), and crowd control stops a moving
   creature.
   """
-  @spec apply_aura(t(), non_neg_integer(), map(), integer()) :: t()
-  def apply_aura(%__MODULE__{} = cs, guid, aura, now) do
-    case Map.get(cs.creatures, guid) do
-      %{ai: %{state: state}} = c when state not in [:dead, :evade] ->
-        apply_diminished(cs, c, guid, aura, now)
+  @spec apply_aura(t(), non_neg_integer(), map(), integer(), (non_neg_integer() -> boolean())) :: t()
+  def apply_aura(%__MODULE__{} = cs, guid, aura, now, eligible_threat? \\ fn _ -> false end) do
+    case {Map.get(cs.creatures, guid), aura} do
+      {%{ai: %{state: state}, script_flags: %{taunt_immune: true}}, %{cc_state: 13}}
+      when state not in [:dead, :evade] ->
+        refuse_cc(guid, aura, AuraPackets.cc_result(:target_immune))
+        cs
+
+      {%{ai: %{state: state}} = c, _aura} when state not in [:dead, :evade] ->
+        apply_diminished(cs, c, guid, aura, now, eligible_threat?)
 
       _ ->
         cs
@@ -1136,15 +1141,14 @@ defmodule BezgelorWorld.Zone.Creatures do
   end
 
   # Taunt and Pacify diminish (Spell.DiminishingReturns).
-  defp apply_diminished(cs, c, guid, aura, now) do
-    case BezgelorWorld.Spell.DiminishingReturns.apply(Map.get(c, :cc_dr, %{}), aura[:cc_state], now) do
+  defp apply_diminished(cs, c, guid, aura, now, eligible_threat?) do
+    case DiminishingReturns.apply_aura(Map.get(c, :cc_dr, %{}), aura, now) do
       {:immune, dr} ->
         refuse_cc(guid, aura, AuraPackets.cc_result(:diminishing_returns_trigger_cap))
         put(cs, Map.put(c, :cc_dr, dr))
 
-      {:ok, factor, dr} ->
-        aura = if factor < 1.0, do: Map.update(aura, :duration, 0, &trunc(&1 * factor)), else: aura
-        add_aura(cs, Map.put(c, :cc_dr, dr), guid, aura, now)
+      {:ok, aura, dr} ->
+        add_aura(cs, Map.put(c, :cc_dr, dr), guid, aura, now, eligible_threat?)
     end
   end
 
@@ -1154,7 +1158,7 @@ defmodule BezgelorWorld.Zone.Creatures do
 
   defp refuse_cc(_guid, _aura, _result), do: :ok
 
-  defp add_aura(cs, c, guid, aura, now) do
+  defp add_aura(cs, c, guid, aura, now, eligible_threat?) do
     {auras, events} = Auras.add(Map.get(c, :auras, %{}), aura, now)
     announce(guid, events, auras)
 
@@ -1166,8 +1170,31 @@ defmodule BezgelorWorld.Zone.Creatures do
         do: CreatureCombat.held(c, now),
         else: c
 
+    c = Enum.reduce(events, c, &match_threat(&1, &2, now, eligible_threat?))
     %{put(cs, c) | aura_holders: MapSet.put(cs.aura_holders, guid)}
   end
+
+  defp match_threat({:added, %{threat_match: true, caster_guid: caster}}, c, now, eligible_threat?) do
+    # Dead or departed players may still be listed until the next creature tick.
+    if caster != c.entity.guid and eligible_threat?.(caster) do
+      highest =
+        Enum.reduce(c.ai.threat_table, 0, fn {guid, threat}, highest ->
+          if threat > highest and eligible_threat?.(guid), do: threat, else: highest
+        end)
+
+      if highest > 0 do
+        # A match changes aggro, not the creature's list of players who dealt damage.
+        c = put_in(c.ai.threat_table[caster], highest)
+        CreatureCombat.touch(c, caster, now)
+      else
+        c
+      end
+    else
+      c
+    end
+  end
+
+  defp match_threat(_event, c, _now, _eligible_threat?), do: c
 
   @doc """
   Remove a creature's auras that `selector` picks (`Spell.Auras.selector/1`:

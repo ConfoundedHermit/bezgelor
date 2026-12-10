@@ -18,7 +18,8 @@ defmodule BezgelorWorld.Spell.Caster do
       whoever sees it (health update, death). `source` is the hit's spell
       (`%{spell4_id, root_spell4_id}`, the root 0 when not known), which procs
       that name spells check (`Spell.Procs`); `{:dealt_crit, attacker, victim,
-      source}` and `{:avoided, victim, attacker, source}` carry it too
+      source}`, `{:avoided, victim, attacker, source}` and `{:glanced, victim,
+      attacker, source}` carry it too
     * `{:schedule_queued, delay_ms, channel}` - call `cast_queued/4` for that
       global cooldown channel after the delay
     * `{:schedule_threshold, delay_ms, spell4_id}` - call `threshold_expired/4` after the delay
@@ -145,7 +146,7 @@ defmodule BezgelorWorld.Spell.Caster do
   alias BezgelorProtocol.{PacketWriter, Teleport}
   alias BezgelorWorld.Zone.HealThreat
   alias BezgelorWorld.Faction
-  alias BezgelorWorld.Zone.{ClientSideInteractions, Pets}
+  alias BezgelorWorld.Zone.{ClientSideInteractions, Pets, SpecHooks}
 
   alias BezgelorWorld.Spell.{
     AoeTargets,
@@ -2760,7 +2761,7 @@ defmodule BezgelorWorld.Spell.Caster do
          false <- on_spell_cooldown?(caster, spell4, request, now),
          true <- Charges.available?(caster.charges, spell4) || :no_charges,
          :ok <- check_cast_vitals(requirements, casting, vital_override?, request, unit, world),
-         :ok <- Vital.check_costs(unit, Vital.scale_costs(Vital.costs(spell4), unit)),
+         :ok <- Vital.check_costs(unit, Vital.costs(spell4, unit)),
          :ok <- check_bot_limit(spell4, request, unit),
          :ok <- check_cast_prerequisites(spell4, casting, vital_override?, request, unit, world) do
       check_global_cooldown(caster, spell4, request, now)
@@ -2857,13 +2858,16 @@ defmodule BezgelorWorld.Spell.Caster do
     end
   end
 
-  # Keep the prior admission behavior for these reactive abilities until
-  # their readiness effects can be gained through normal combat (CLS-19/21).
-  # Atomic Spear, Quick Burst, Flame Burst, Feedback and Dual Shock.
-  # Atomize is checked: the Medic's Multi-Hit passive grants its readiness aura.
+  # Keep the prior admission behavior until each reaction's full readiness
+  # and consumption rules are verified (CLS-08/19/21).
+  # Atomic Spear, Quick Burst, Feedback and Dual Shock.
+  # Atomize and Flame Burst have startup passives that grant readiness.
   # Each prerequisite id is shared by all nine ranks of the ability.
-  @unavailable_readiness_prerequisites [20_897, 23_773, 29_143, 29_798, 36_529]
+  @unavailable_readiness_prerequisites [20_897, 23_773, 29_798, 36_529]
   @target_type_self 0
+
+  defp readiness_unavailable?(29_143), do: not SpecHooks.spellslinger_on_start_enabled?()
+  defp readiness_unavailable?(id), do: id in @unavailable_readiness_prerequisites
 
   # Check player presses before queueing or changing cast state, not the server's
   # triggered casts. As with effect target gates, leave undecoded conditions alone.
@@ -2872,7 +2876,7 @@ defmodule BezgelorWorld.Spell.Caster do
       caster_id = Map.get(casting, :prerequisiteIdCasterCast)
       target_id = Map.get(casting, :prerequisiteIdTargetCast)
       check_caster? =
-        not vital_override? and caster_id not in @unavailable_readiness_prerequisites and
+        not vital_override? and not readiness_unavailable?(caster_id) and
           Prerequisite.handled?(caster_id)
       check_target? = Prerequisite.handled?(target_id)
 
@@ -3231,7 +3235,7 @@ defmodule BezgelorWorld.Spell.Caster do
       kind: schedule.kind,
       steps: schedule.steps,
       step: 0,
-      costs: Vital.scale_costs(Vital.costs(spell4), unit),
+      costs: Vital.costs(spell4, unit),
       telegraphs: if(start_telegraphs == [], do: nil, else: start_telegraphs),
       pre_move_origin: Map.get(request, :pre_move_origin),
       # ClientSideInteraction casts (castMethod 5): waiting for the client's answer
@@ -5483,11 +5487,12 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   @doc false
-  def resolve_hit(victim, hit) do
+  def resolve_hit(victim, hit, opts \\ []) do
     %{roll: d, caster: caster, effect: effect, spell4: spell4, source: source} = hit
 
-    # Spend the shield that exists at impact, then apply the saved PvP factor
-    # to the remaining damage in the same order as an immediate hit.
+    # Apply current hit modifiers before spending the shield that exists at
+    # impact, then use the saved PvP factor as for an immediate hit.
+    d = DamageCalculator.apply_hit_modifiers(d, caster, victim, opts)
     d = victim |> DamageCalculator.apply_shield(d) |> pvp_scale(hit.pvp_factor)
 
     {_damage, dealt, actions} =

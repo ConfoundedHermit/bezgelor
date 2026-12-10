@@ -647,7 +647,8 @@ defmodule BezgelorWorld.Spell.ClassMechanicsTest do
     test "surged Sustain pays the second-stage Focus cost, including its Focus modifier" do
       for {starting_focus, factor} <- [{89.0, 1.0}, {86.0, 0.96}] do
         {c, unit} = hold_surged_sustain(starting_focus, factor)
-        assert_in_delta unit.vitals[15], starting_focus - 55 * factor, 0.0001
+        # Sustain's innate cost is rounded, unlike the later threshold cost.
+        assert_in_delta unit.vitals[15], starting_focus - round(55 * factor), 0.0001
 
         {c, actions} = Caster.threshold_expired(c, @surged_sustain, unit, 900)
         assert %{index: 1} = c.thresholds[@surged_sustain]

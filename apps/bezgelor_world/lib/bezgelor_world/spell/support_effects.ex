@@ -222,7 +222,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
     {targets, actions, proxies} = acc
     target = t.unit
 
-    if healable?(target, caster_unit) do
+    if resource_healable?(target, caster_unit) do
       d = DamageCalculator.heal(caster_unit, target, effect, Keyword.put(opts, :crit, false))
       # The formula's part (the client's formula reads no dataBits for
       # Absorption) plus the flat dataBits01 amount (DamageCalculator.absorb_flat/1).
@@ -547,10 +547,9 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   end
 
   @doc """
-  Can `caster` heal (or shield) `target`? Itself, a living player it can't
-  attack (players can't attack players yet, as in NexusForever), or a living
-  creature it can't attack (the Combat Training Room's M.A.C.: "heal M.A.C. to
-  full health"; a heal is refused on an enemy creature).
+  Can `caster` heal `target`? Duel and team restrictions apply, but players
+  may otherwise heal each other regardless of faction. Friendly creatures
+  such as the Combat Training Room's M.A.C. can receive health heals.
   """
   @spec healable?(map(), map()) :: boolean()
   def healable?(target, caster) do
@@ -563,6 +562,15 @@ defmodule BezgelorWorld.Spell.SupportEffects do
          (Map.get(target, :type) in [:player, :creature] and
             not Faction.can_attack?(Map.get(target, :faction, 166), Map.get(caster, :faction, 166))) or
          (Map.get(target, :type) == :player and Map.get(caster, :type) == :player))
+  end
+
+  @doc "Check periodic shield and absorb eligibility without adding player resources to creatures."
+  @spec resource_healable?(map(), map()) :: boolean()
+  def resource_healable?(target, caster) do
+    # Creatures have no absorb pool or restorable shield. Preserve existing
+    # creature-cast encounter auras, which do not grant creature resources.
+    (Map.get(caster, :type) != :player or Map.get(target, :type) == :player) and
+      healable?(target, caster)
   end
 
   # ForcedMove dataBits00 is the kind of move (designed reading of how the

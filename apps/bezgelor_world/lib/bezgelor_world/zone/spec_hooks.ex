@@ -83,8 +83,8 @@ defmodule BezgelorWorld.Zone.SpecHooks do
 
   @doc """
   The spell4 ids that should be lasting on a player of this state: the class's
-  "On Start" passive (Warrior, Engineer, Medic and Spellslinger, `class_start_passive?/1`), the active
-  set's AMP augment spells and the chosen stance's passive.
+  supported "On Start" passive (`class_start_passive?/1`), the active set's AMP
+  augment spells and the chosen stance's passive.
   """
   @spec aura_spells(map(), BezgelorDb.ActionSets.state(), pos_integer()) :: [non_neg_integer()]
   def aura_spells(character, spec, level) do
@@ -100,20 +100,26 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # passive the character carries from its entry into the world: it holds the class's procs. The
   # Warrior's 46707 gives Breaching Strikes' Fluff 54378 on a critical hit (trigger 145), which
   # the ability's cast prerequisite (22726) asks for. The Engineer's 58450 and the Medic's 52081
-  # are cast for their Multi-Hit rows (trigger 251; the Medic's lights Atomize), each conditioned
-  # on the ability being on the action set; their other rows do not fire (`Spell.Procs`): some
-  # would hand out tier and AMP effects to every character (Gamma Rays' tier-8 actuator, 52081's
-  # trigger-12 row, names only its spells and no condition on the holder, so a tier-1 Gamma Rays
-  # would get it). The Spellslinger's 69704 is cast for its crit row (175756): it gives Flame
-  # Burst's Crit Fluff 69706 on a critical while Flame Burst is on the action set, which the
+  # supply their Multi-Hit rows (trigger 251; the Medic's lights Atomize), each conditioned on
+  # the ability being on the action set. Incoming Glance readies slotted Atomic Spear and Feedback
+  # through the Warrior and Engineer passives (trigger 249). Other Engineer and Medic proc rows
+  # stay disabled (`Spell.Procs`). The Medic's Gamma Rays trigger-12 row, for example, names only
+  # its spells, so a tier-1 Gamma Rays would get the tier-8 actuator.
+  # The Spellslinger's 69704 is cast for its crit row (175756): it gives Flame
+  # Burst's Crit Fluff 69706 on a group-333 critical while Flame Burst is on the action set, which the
   # ability's cast prerequisite (29143) asks for (reports 1354, 1469, 1588, 1635); its rows on
   # trigger 214 do not fire (`Spell.Procs`). `config :bezgelor_world, :spellslinger_on_start,
   # false` leaves it out. Esper 75261 and Stalker 70634 are not cast.
   # Designed values: "Class On Start passives".
   @class_start %{1 => 46_707, 2 => 58_450, 4 => 52_081, 7 => 69_704}
 
+  @doc "Whether the Spellslinger's On Start passive is enabled."
+  @spec spellslinger_on_start_enabled?() :: boolean()
+  def spellslinger_on_start_enabled?,
+    do: !!Application.get_env(:bezgelor_world, :spellslinger_on_start, true)
+
   defp class_start(7) do
-    if Application.get_env(:bezgelor_world, :spellslinger_on_start, true),
+    if spellslinger_on_start_enabled?(),
       do: [Map.fetch!(@class_start, 7)],
       else: []
   end

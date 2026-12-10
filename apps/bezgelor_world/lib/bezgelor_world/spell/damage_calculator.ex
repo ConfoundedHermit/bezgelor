@@ -44,6 +44,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   """
 
   alias BezgelorData.Store
+  alias BezgelorWorld.Spell.{Auras, ThreatControl}
 
   # SpellEffectType
   @transference 0x05
@@ -107,6 +108,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @support_rating 36
   @stamina 40
   @rating_critical_mitigation 37
+  @rating_intensity 56
   @armor 42
   @rating_crit_chance_decrease 43
   @rating_crit_severity_increase 47
@@ -122,6 +124,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @critical_hit_severity_multiplier 127
   @base_lifesteal 137
   @base_critical_mitigation 157
+  @base_intensity 158
   @damage_mitigation_physical 144
   @damage_mitigation_tech 145
   @damage_mitigation_magic 146
@@ -218,7 +221,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
       damage = round(damage * (1 - mitigation(victim, damage_type) * (1 - pierce)))
       damage = round(damage * taken_multiplier(victim, damage_type))
-      damage = round(damage * personal_multiplier(attacker, victim, damage_type))
+      damage = round(damage * personal_multiplier(attacker, victim, damage_type, &launch_personal_mod?/1))
       vulnerable? = vulnerable?(victim)
       damage = if vulnerable?, do: round(damage * @vulnerability_multiplier), else: damage
       # A Multi-Hit is a second, smaller hit: a share of the hit before the crit.
@@ -240,7 +243,53 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
       }
 
       d = if multi, do: Map.put(d, :multi_hit, multi), else: d
+      d = if opts[:defer_hit], do: d, else: apply_hit_modifiers(d, attacker, victim, opts)
       {:hit, if(opts[:defer_shield], do: d, else: apply_shield(victim, d))}
+    end
+  end
+
+  @doc false
+  def apply_hit_modifiers(d, attacker, victim, opts) do
+    at = hit_time(opts)
+
+    factor =
+      personal_multiplier(attacker, victim, d.damage_type, fn mod ->
+        Map.get(mod, :at_impact, false) and not Auras.expired?(mod, at)
+      end)
+
+    d
+    |> apply_threat_control(attacker, victim, opts)
+    |> scale_hit_damage(factor)
+  end
+
+  defp apply_threat_control(d, attacker, victim, opts) do
+    case Keyword.get(opts, :threat_control, Map.get(attacker, :threat_control, [])) do
+      [] ->
+        d
+
+      auras ->
+        factor = ThreatControl.damage_factor(auras, Map.get(victim, :guid), hit_time(opts))
+        if factor < 1.0, do: scale_hit_damage(d, factor), else: d
+    end
+  end
+
+  defp hit_time(opts), do: Keyword.get_lazy(opts, :now, fn -> System.monotonic_time(:millisecond) end)
+
+  defp scale_hit_damage(d, 1.0), do: d
+
+  defp scale_hit_damage(d, factor) do
+    d = %{
+      d
+      | adjusted_damage: round(d.adjusted_damage * factor),
+        glance_amount: round(d.glance_amount * factor)
+    }
+
+    case d do
+      %{multi_hit: multi} ->
+        %{d | multi_hit: %{multi | raw_scaled_damage: round(multi.raw_scaled_damage * factor)}}
+
+      _ ->
+        d
     end
   end
 
@@ -416,7 +465,10 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
   defp healing_scaled(caster, target, effect, amount) do
     if field(effect, :effectType) == @heal do
-      factor = max(property(caster, @healing_outgoing), 0.0) * max(property(target, @healing_incoming), 0.0)
+      factor =
+        (1.0 + intensity(caster)) * max(property(caster, @healing_outgoing), 0.0) *
+          max(property(target, @healing_incoming), 0.0)
+
       if factor == 1.0, do: amount, else: trunc(amount * factor)
     else
       amount
@@ -586,11 +638,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   @doc "The stat part of `base_value/3` (see there), before any normalisation."
   @spec stat_part(unit(), map()) :: float()
   def stat_part(caster, effect) do
-    {ap_scale, sp_scale} =
-      case Store.get_game_formula(1266) do
-        {:ok, f} -> {f.datafloat0, f.datafloat01}
-        :error -> {0.25, 0.25}
-      end
+    {ap_scale, sp_scale} = power_scales()
 
     value =
       parameters(effect)
@@ -604,7 +652,7 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
             @insight -> property(caster, @wisdom)
             @grit -> property(caster, @stamina)
             @assault_power -> property(caster, @assault_rating) * ap_scale
-            @support_power -> property(caster, @support_rating) * sp_scale
+            @support_power -> support_power(caster, sp_scale)
             _ -> 0.0
           end
 
@@ -612,6 +660,22 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
       end)
 
     if value >= 0, do: Float.floor(value + 0.5), else: Float.ceil(value - 0.5)
+  end
+
+  @doc "Support Power from the unit's effective Support Rating, before damage rounding."
+  @spec support_power(unit()) :: float()
+  def support_power(unit) do
+    {_ap_scale, sp_scale} = power_scales()
+    support_power(unit, sp_scale)
+  end
+
+  defp support_power(unit, scale), do: property(unit, @support_rating) * scale
+
+  defp power_scales do
+    case Store.get_game_formula(1266) do
+      {:ok, f} -> {f.datafloat0, f.datafloat01}
+      :error -> {0.25, 0.25}
+    end
   end
 
   # The client's unit part (0x140566ad0; NexusForever
@@ -721,22 +785,28 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   deals to them (code 2 + type). 1.0 when there are none.
   """
   @spec personal_multiplier(map(), map(), integer()) :: float()
-  def personal_multiplier(attacker, victim, damage_type) when damage_type in 1..3 do
-    taken = mods_factor(victim, damage_type + 5, Map.get(attacker, :guid))
-    dealt = mods_factor(attacker, damage_type + 2, Map.get(victim, :guid))
+  def personal_multiplier(attacker, victim, damage_type),
+    do: personal_multiplier(attacker, victim, damage_type, fn _ -> true end)
+
+  defp personal_multiplier(attacker, victim, damage_type, include?) when damage_type in 1..3 do
+    taken = mods_factor(victim, damage_type + 5, Map.get(attacker, :guid), include?)
+    dealt = mods_factor(attacker, damage_type + 2, Map.get(victim, :guid), include?)
     taken * dealt
   end
 
-  def personal_multiplier(_attacker, _victim, _damage_type), do: 1.0
+  defp personal_multiplier(_attacker, _victim, _damage_type, _include?), do: 1.0
+
+  defp launch_personal_mod?(mod), do: not Map.get(mod, :at_impact, false)
 
   # Healing `caster` gives `target`: the target's code 12 mods that caster put on it.
   defp personal_heal_multiplier(caster, target),
-    do: mods_factor(target, 12, Map.get(caster, :guid))
+    do: mods_factor(target, 12, Map.get(caster, :guid), fn _ -> true end)
 
-  defp mods_factor(_unit, _code, nil), do: 1.0
+  defp mods_factor(_unit, _code, nil, _include?), do: 1.0
 
-  defp mods_factor(unit, code, other) do
-    for %{code: ^code, caster: ^other, multiplier: m} <- Map.get(unit, :personal_mods) || [],
+  defp mods_factor(unit, code, other, include?) do
+    for %{code: ^code, caster: ^other, multiplier: m} = mod <- Map.get(unit, :personal_mods) || [],
+        include?.(mod),
         reduce: 1.0,
         do: (acc -> acc * m)
   end
@@ -748,6 +818,19 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
   """
   @spec lifesteal(map()) :: float()
   def lifesteal(unit), do: rating_percent(unit, @rating_lifesteal)
+
+  @doc """
+  A unit's Intensity as a fraction. Build 16042's GetIntensity helper (0x140462af0)
+  uses GameFormula 1243 and properties 56 and 158. Client text 711607 describes
+  the outgoing healing increase.
+  """
+  @spec intensity(map()) :: float()
+  def intensity(unit) do
+    rating = property(unit, @rating_intensity)
+    base = property(unit, @base_intensity)
+
+    if rating == 0.0 and base == 0.0, do: 0.0, else: rating_value(1243, level(unit), rating, base)
+  end
 
   @doc "A unit's chance or amount (a fraction) for a rating property (`@rating_formulas`)."
   @spec rating_percent(map(), non_neg_integer()) :: float()

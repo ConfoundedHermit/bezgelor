@@ -80,12 +80,20 @@ defmodule BezgelorWorld.Spell.FlameBurstCritTest do
              end)
     end
 
-    test "the switch: spellslinger_on_start false leaves the passive off", %{zone: zone, pid: pid} do
+    test "disabling On Start leaves the passive off and retains Flame Burst cast admission", %{
+      zone: zone,
+      pid: pid
+    } do
       Application.put_env(:bezgelor_world, :spellslinger_on_start, false)
       on_exit(fn -> Application.delete_env(:bezgelor_world, :spellslinger_on_start) end)
       enter(zone, 7)
       settle(pid)
       refute @on_start in aura_spells(pid)
+
+      request = %{spell4_base_id: @flame_burst_base, client_cast_id: 9}
+
+      assert {_caster, [{:to_all, :server_spell_start, _} | _]} =
+               Caster.cast(Caster.new(), request, spellslinger(), 0)
     end
 
     test "control: a Warrior still enters with its own On Start passive, not the Spellslinger's",

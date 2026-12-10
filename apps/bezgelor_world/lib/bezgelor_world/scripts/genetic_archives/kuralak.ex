@@ -92,7 +92,7 @@ defmodule BezgelorWorld.Scripts.GeneticArchives.Kuralak do
             {:set_flags, {:spawned, tag}, %{invulnerable: true, passive: true, stationary: true}}
           end ++ [{:auto_attack, {:spawned, :inner_pillar}, false}, {:auto_attack, {:spawned, :outer_pillar}, false}]
 
-      {spawns ++ [{:set_interrupt_armor, :self, -1}],
+      {spawns ++ [{:set_interrupt_armor, :self, -1}, {:set_flags, :self, %{taunt_immune: true}}],
        Map.merge(state(ctx), %{anchor: anchor, outer: outer, vanishes: 0, hidden: false, hide_pillar: nil, eggs: %{}, cultivates: 0, siphon: false})}
     end)
   end

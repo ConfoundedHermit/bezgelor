@@ -293,14 +293,14 @@ defmodule BezgelorWorld.Spell.Auras do
   def casters(auras), do: for(aura <- Map.values(auras), do: {aura.spell4_id, Map.get(aura, :caster_guid)})
 
   @doc """
-  The PersonalDmgHealMod auras (Spell.AuraEffects) on a unit: `[%{code, caster, multiplier}]`, each
-  scaling the damage or healing between the unit and the aura's caster (`Spell.DamageCalculator`).
+  The PersonalDmgHealMod auras on a unit, with their owner and expiry.
+  Each scales damage or healing between the unit and the aura's caster.
   """
   @spec personal_mods(t()) :: [map()]
   def personal_mods(auras) do
     for aura <- Map.values(auras),
-        %{code: code, multiplier: m} <- [Map.get(aura, :personal_mod)],
-        do: %{code: code, caster: Map.get(aura, :caster_guid), multiplier: m}
+        %{} = mod <- [Map.get(aura, :personal_mod)],
+        do: Map.merge(mod, %{caster: Map.get(aura, :caster_guid), expires_at: Map.get(aura, :expires_at)})
   end
 
   @doc """
@@ -468,10 +468,16 @@ defmodule BezgelorWorld.Spell.Auras do
     end
   end
 
-  @doc "Crowd-control states the unit is under (CCStateSet auras)."
+  @doc "Crowd-control states from CCStateSet auras, ignoring expired auras when given a time."
   @spec cc_states(t()) :: [non_neg_integer()]
-  def cc_states(auras),
-    do: for(%{cc_state: s} <- Map.values(auras), is_integer(s), uniq: true, do: s)
+  @spec cc_states(t(), integer() | nil) :: [non_neg_integer()]
+  def cc_states(auras, now \\ nil) do
+    for {_key, %{cc_state: state} = aura} <- auras,
+        is_integer(state),
+        is_nil(now) or not expired?(aura, now),
+        uniq: true,
+        do: state
+  end
 
   @doc "Where a unit's threat goes (ThreatTransfer auras): `[{caster_guid, share}]`."
   def threat_transfers(auras),

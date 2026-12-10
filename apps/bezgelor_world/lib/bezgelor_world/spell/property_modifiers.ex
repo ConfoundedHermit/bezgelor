@@ -16,9 +16,12 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
       (`Spell.FoodBuffs`, 32 effects of 16 spells): the rule is confirmed
       from the client code, but the other type 18 modifiers (187 effects)
       are not yet released and stay as they were;
+    * tank stance effect 220114 adds a share of the caster's Support Power
+      (parameter type 13) to Strikethrough. The stance's periodic proxy
+      refreshes the amount when it reapplies the aura;
     * a modifier is flat (plus level scaling) when dataBits03 or an item
-      budget amount is set, else a percentage when dataBits02 is; level
-      scaling applies alongside either.
+      budget or Support Power amount is set, else a percentage when
+      dataBits02 is; level scaling applies alongside either.
 
   Unlike NexusForever (whose removal is a TODO), modifiers end with their aura.
   """
@@ -28,21 +31,34 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
 
   # SpellEffectParameterType ItemBudget
   @item_budget 18
+  @support_power 13
 
-  @doc "The modifier fields an aura needs, from its Spell4Effects row."
+  @doc "The modifier fields an aura needs, from its Spell4Effects row and the caster's current properties."
   @spec from_effect(map()) :: map()
-  def from_effect(effect) do
+  @spec from_effect(map(), map()) :: map()
+  def from_effect(effect, caster \\ %{}) do
     property = Map.get(effect, :dataBits00, 0)
 
     %{
       property: property,
       priority: Map.get(effect, :dataBits01, 0),
       percentage: float(Map.get(effect, :dataBits02, 0)),
-      flat: float(Map.get(effect, :dataBits03, 0)),
+      flat: float(Map.get(effect, :dataBits03, 0)) + support_amount(effect, caster),
       per_level: float(Map.get(effect, :dataBits04, 0)),
       budget: budget_scale(effect, property)
     }
   end
+
+  # Build 16042 tooltip 733241 and row 220114 agree on Support Power, not raw rating.
+  # Other property auras with parameter 13 do not share this verified interpretation.
+  defp support_amount(
+         %{id: 220_114, parameterType00: @support_power, parameterValue00: scale},
+         caster
+       )
+       when is_number(scale),
+       do: DamageCalculator.support_power(caster) * scale
+
+  defp support_amount(_effect, _caster), do: 0.0
 
   # valuePerPoint x the summed ItemBudget parameter values (0.0 without one).
   # Limited to the food buff spells: the general rule (client 0x1404de840)
@@ -96,10 +112,15 @@ defmodule BezgelorWorld.Spell.PropertyModifiers do
 
   # The Explorer Trailblazing buff (46279) "can stack up to five times": each stack adds its
   # percentage, so n stacks of x1.3 give x(1 + 0.3 n). Designed (docs/design/designed-values.md):
-  # no client or retail source says how stacks combine. Other stacking spells keep one application
+  # no client or retail source says how its stacks combine. Other unverified buffs keep one application
   # of their modifier until `:stack_property_modifiers` is `:all` (1,302 spells have a stack cap
   # above 1 and a property modifier); `:off` turns it off for the buff too.
   @trailblazing 46_279
+
+  # Build 16042 tooltip 550776 specifies a flat critical severity bonus per Empower stack.
+  defp stacked(%{effect_id: 147_730, modifier: modifier, stacks: stacks})
+       when is_integer(stacks) and stacks > 1,
+       do: %{modifier | flat: modifier.flat * stacks}
 
   defp stacked(%{modifier: m} = aura) do
     n = Map.get(aura, :stacks, 1) || 1

@@ -42,4 +42,22 @@ defmodule BezgelorWorld.Spell.DiminishingReturns do
   end
 
   def apply(history, _cc, _now), do: {:ok, 1.0, history}
+
+  @doc "Scale a control aura's duration at admission, before it is stored."
+  @spec apply_aura(history(), map(), integer()) :: {:ok, map(), history()} | {:immune, history()}
+  def apply_aura(history, aura, now) do
+    duration = Map.get(aura, :duration, 0)
+
+    case __MODULE__.apply(history, aura[:cc_state], now) do
+      {:ok, factor, history} when factor < 1.0 and is_integer(duration) and duration > 0 ->
+        # A duration of zero would make a timed aura permanent (Spell.Auras).
+        {:ok, %{aura | duration: max(1, trunc(duration * factor))}, history}
+
+      {:ok, _factor, history} ->
+        {:ok, aura, history}
+
+      {:immune, history} ->
+        {:immune, history}
+    end
+  end
 end

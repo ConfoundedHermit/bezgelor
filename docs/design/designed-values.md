@@ -740,16 +740,19 @@ Within each area the most gameplay-relevant entries come first.
   themselves off, and two damage procs could set each other off. Where:
   `spell/procs.ex` `from_proc?/2`, `zone/instance.ex` `damage_procs/4`. Status:
   designed.
-- **Class On Start passives: the Warrior's (46707), and the Multi-Hit rows of
-  the Engineer's (58450) and the Medic's (52081)**, on world entry with the
-  AMP and stance passives (their procs, as every proc, are never used up).
+- **Class On Start passives: the Warrior's (46707), selected rows of the
+  Engineer's (58450) and the Medic's (52081), and the Spellslinger's
+  critical-hit row (69704)**, on world entry with the AMP and stance passives
+  (their procs, as every proc, are never used up).
   The Warrior's trigger-145 row gives Breaching Strikes' Fluff 54378, which
   the ability's cast prerequisite 22726 asks for. The Medic's trigger-251 row
   (130893) gives Atomize's Fluff 54913 (prerequisite 22952) while Atomize is
   on the action set; the Engineer's (139875) casts 58451 on its own
-  condition. Nothing else grants these Fluffs. On the Engineer's and Medic's
-  passives only trigger 251 fires: their other rows on triggers the server
-  fires would give every character tier effects (Gamma Rays' tier-8 actuator
+  condition. Nothing else grants these Fluffs. Glanced direct attacks trigger Warrior row 119202
+  and Engineer row 178862 to ready slotted Atomic Spear and Feedback.
+  The separate Feedback tier modifier remains disabled. Other Glance sources,
+  such as Plasma Wall, remain eligible. The non-Glance rows on the Engineer
+  and Medic passives are limited to trigger 251 (Gamma Rays' tier-8 actuator
   names only its spells and no condition on the holder). Esper 75261 and
   Stalker 70634 have no trigger-251 row and are not cast. The Spellslinger's
   69704 is cast for its trigger-145 row (175756) only (2026-12-08, reports
@@ -760,11 +763,13 @@ Within each area the most gameplay-relevant entries come first.
   only other grant of 69706 is the Multi-Burst AMP's trigger-251 row (135027).
   Its trigger-214 rows (Runic Healing's no-move bonuses, one a tier-8 bonus)
   do not fire; its Proxy row casts 29461 as the Warrior's does. Switch:
-  `config :bezgelor_world, :spellslinger_on_start, false` leaves it out.
+  `config :bezgelor_world, :spellslinger_on_start, false` skips the passive
+  and restores the prior server-side cast admission for Flame Burst.
   Basis: Spell4 "<Class> - On Start" and Spell4Base spellClass 40; that retail
   cast them on entry is not shown by any table or capture (first proposed in
   #460, "retail packet data", not supplied). Where: `zone/spec_hooks.ex`
-  `@class_start`, `spell/procs.ex` `@only_triggers`. Status: designed.
+  `@class_start`, `spell/procs.ex` `@only_triggers` and
+  `@glance_readiness_rows`. Status: designed.
 - **ForcedMove kinds (dataBits00):** 0, 1, 3 along the caster's facing; 4, 12
   away (the caster backwards, others away from the caster); 9, 10 to the
   primary target (the caster) or pulled to the caster (others); 8, 13 pulled;
@@ -984,12 +989,34 @@ Within each area the most gameplay-relevant entries come first.
 - **Taunt and Pacify (Detaunt) diminish:** at most 3 applications on a unit
   in any rolling 10 s, each 25% shorter (100%, 75%, 50%); a 4th is refused.
   The only published DR rule (patch notes 07/31/2014, reference); the other
-  CC categories have no DR (their curve was never published). Creatures
-  only (taunts target creatures). Where: `spell/diminishing_returns.ex`,
-  `zone/creatures.ex` `apply_aura/4`. Status: reference (rule), designed
+  CC categories have no DR (their curve was never published). The window
+  applies per target and state, on creatures and players. Where:
+  `spell/diminishing_returns.ex`, `zone/creatures.ex`, `zone/player_auras.ex`.
+  Status: reference (rule), designed
   (scope).
-- **Taunt (CCState 13):** the creature attacks the taunter while the taunt
-  lasts. Where: `zone/creature_combat.ex` `taunter/3`. Status: designed.
+- **Taunt and Intimidate (CCState 13):** the creature attacks the source while
+  the control lasts. Intimidate (build 16042 CCStateAdditionalData 171) also
+  matches the highest threat among living players still in the zone when the
+  aura lands. The threat stays after expiry and does not count as damage for
+  kill credit. Other state-13 applications do not match threat.
+  Creatures with encounter-declared immunity, such as Kuralak, refuse state 13
+  before it can affect targeting, threat, or damage.
+  Where: `zone/creature_combat.ex` `taunter/3`, `zone/creatures.ex` `apply_aura/5`.
+  Status: designed (forced targeting and stale threat eligibility), reference
+  (threat match).
+- **Analyze Weakness on player death:** only unexpired Analyze Weakness death
+  listeners (Spell4Effects 231582 through 231590) dispatch on a real player
+  death, before timed auras are cleared. The Stalker who applied the mark must
+  still be alive and present in the same zone. A duel defeat does not dispatch
+  the listener. Other trigger-0 listeners do not dispatch on this path, and NPC
+  death dispatch is unchanged. Where: `zone/instance.ex`, `spell/procs.ex`.
+  Status: from the tables (listener rows), designed (player death scope).
+- **Taunt and Pacify damage reduction:** use the matching CCStateAdditionalData
+  row's positive multiplier below 1. Taunt reduces damage against targets
+  other than its source. Pacify (state 14) reduces damage against its source.
+  When more than one reduction applies, the strongest wins.
+  Where: `spell/threat_control.ex`, `spell/damage_calculator.ex`.
+  Status: from the tables (each factor), designed (overlap).
 - **Stealth:** creatures don't aggro on stealthed players and drop them from
   their target choice; a user cast breaks stealth unless its
   Spell4.spellCastStealthChange is 2 (0 and 1 break it). Damage cancels
@@ -1062,8 +1089,11 @@ Within each area the most gameplay-relevant entries come first.
   `@absorb_factor`; events `combat.heal_threat` (rollup), `combat.heal_aggro`.
   Status: designed, to tune with group play (client check C12).
 - **ThreatModification dataBits00 2 drops the caster** from the target's
-  threat list (Tactical Retreat); other modes do nothing. Where:
-  `spell/aura_effects.ex`. Status: designed.
+  threat list (Tactical Retreat). Calm's mode-0 telegraph rows multiply
+  only existing caster threat by dataBits01, 0.75 at every rank. The
+  full-drop rule is designed. Calm's factor comes from the client table
+  and tooltip. Other forms remain unsupported. Where:
+  `spell/aura_effects.ex`, `zone/instance.ex`.
 - **Absorb shields show as buffs:** the Absorption effect is listed in
   ServerSpellGo with its duration and kept as an aura that goes when the
   shield is used up. Where: `spell/support_effects.ex`, `zone/instance.ex`

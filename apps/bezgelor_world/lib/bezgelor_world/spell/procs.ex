@@ -122,12 +122,22 @@ defmodule BezgelorWorld.Spell.Procs do
 
   @targets_other [4, 12]
 
-  # The Engineer's "On Start" passive is cast for its Multi-Hit and glance rows (Feedback), the
-  # Medic's for its Multi-Hit rows only, the
-  # Spellslinger's for its crit row (Flame Burst's Crit Fluff; designed, `Zone.SpecHooks`): their
-  # rows on other triggers do not fire (69704's trigger-214 rows give Runic Healing's bonuses, one a
-  # tier-8 bonus, to every Spellslinger).
-  @only_triggers %{58_450 => [@dealt_multi_hit, @glanced],52_081 => [@dealt_multi_hit], 69_704 => [@dealt_crit]}
+  # Exactly the nine ranked Analyze Weakness mark listeners from Spell4Effects.
+  # Other trigger-0 rows retain their existing behavior on creature death.
+  @player_death_rows 231_582..231_590
+
+  # Selected "On Start" rows only (designed, `Zone.SpecHooks`): Engineer Multi-Hit and Glance, Medic
+  # Multi-Hit, and Spellslinger Flame Burst. Their rows on other triggers do not fire.
+  @only_triggers %{
+    58_450 => [@dealt_multi_hit, @glanced],
+    52_081 => [@dealt_multi_hit],
+    69_704 => [@dealt_crit]
+  }
+
+  # Only the verified On Start rows listen. Other sources use their generic Glance rows.
+  # Engineer On Start also has a
+  # separate Feedback Tier 4 spell modifier on 249, which is not a readiness listener.
+  @glance_readiness_rows [119_202, 178_862]
 
   @doc "Trigger ids by name."
   def triggers,
@@ -162,6 +172,10 @@ defmodule BezgelorWorld.Spell.Procs do
   a hit's), or nil: a proc that names spells fires only for one of them.
   `opts[:met?]` (`fn prerequisite, unit_guid, other_guid -> boolean`) tests
   the procs' conditions; without it they hold.
+
+  For player death, pass `opts[:player_death_caster_alive?]` as a predicate on
+  the mark owner's GUID. This permits only active Analyze Weakness death rows
+  from a living owner other than the dying player.
   """
   @spec fire(Auras.t(), atom(), non_neg_integer(), non_neg_integer() | nil, integer(), keyword()) ::
           {Auras.t(), [Auras.event()], [{non_neg_integer(), map()}]}
@@ -173,7 +187,8 @@ defmodule BezgelorWorld.Spell.Procs do
 
     auras
     |> Auras.procs(id)
-    |> Enum.filter(&(id in Map.get(@only_triggers, Map.get(&1, :spell4_id), [id])))
+    |> filter_player_death(id, holder, now, Keyword.get(opts, :player_death_caster_alive?))
+    |> Enum.filter(&enabled?(&1, id))
     |> Enum.filter(&only_spell?(id, Map.get(&1, :spell4_id)))
     |> Enum.filter(&(Auras.proc_ready?(&1, now) and set_off?(&1.proc, source)))
     |> Enum.filter(&conditions_met?(&1, holder, other, met?))
@@ -232,6 +247,22 @@ defmodule BezgelorWorld.Spell.Procs do
       :error -> true
     end
   end
+
+  defp filter_player_death(listeners, @death, holder, now, caster_alive?)
+       when is_function(caster_alive?, 1) do
+    Enum.filter(listeners, fn aura ->
+      aura.effect_id in @player_death_rows and aura.caster_guid != holder and
+        not Auras.expired?(aura, now) and caster_alive?.(aura.caster_guid)
+    end)
+  end
+
+  defp filter_player_death(listeners, _trigger, _holder, _now, _caster_alive?), do: listeners
+
+  defp enabled?(%{spell4_id: spell4_id, effect_id: effect_id}, @glanced)
+       when spell4_id in [46_707, 58_450],
+       do: effect_id in @glance_readiness_rows
+
+  defp enabled?(aura, id), do: id in Map.get(@only_triggers, Map.get(aura, :spell4_id), [id])
 
   # dataBits06 on the proc's target, dataBits09 on the holder (the moduledoc); 0 is none.
   defp conditions_met?(%{proc: proc} = aura, holder, other, met?) do

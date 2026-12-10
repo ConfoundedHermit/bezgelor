@@ -214,6 +214,11 @@ defmodule BezgelorWorld.E2E.ClassAbilitiesTest do
     :ok = BezgelorWorld.Zone.Instance.update_entity(zone, player, &%{&1 | health: &1.max_health})
   end
 
+  defp prepare_cast(client, player, %{id: 46_690}, _index, _target, _n) do
+    apply_cast_aura(player, 69_706)
+    TestClient.clear(client)
+  end
+
   defp prepare_cast(client, player, spell4, index, target, n) do
     case spell4.id do
       41_496 -> prepare_cast(client, player, spell4, index, target, n, 54_913)
@@ -235,8 +240,13 @@ defmodule BezgelorWorld.E2E.ClassAbilitiesTest do
     assert {client, {:rejected, [0x97]}} =
              await_cast(client, refused, spell4.id, now_ms() + 180_000)
 
-    # Atomize's proc is tested separately. Give the Medic its readiness aura or
-    # the Stalker its Combat Stealth marker without waiting on combat timing.
+    apply_cast_aura(player, aura)
+    TestClient.clear(client)
+  end
+
+  # Focused tests cover earning readiness. Here the sweep supplies the self
+  # aura without waiting on combat timing.
+  defp apply_cast_aura(player, aura) do
     zone = {426, 1}
 
     Instance.cast_spell(zone, player, %{spell4_id: aura, target_id: player, user_initiated: false})
@@ -247,8 +257,6 @@ defmodule BezgelorWorld.E2E.ClassAbilitiesTest do
         &(&1.spell4_id == aura)
       )
     end)
-
-    TestClient.clear(client)
   end
 
   defp cast_all(client, character, target) do

@@ -18,7 +18,7 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
   alias BezgelorWorld.AmpWire
   alias BezgelorWorld.Spell.PropertyModifiers
   alias BezgelorWorld.TestHelpers
-  alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
+  alias BezgelorWorld.Zone.{Instance, InstanceSupervisor, PlayerResources}
 
   # Warrior abilities: Emergency Reserves (self cast, 9 tiers), Relentless Strikes, Kick
   @reserves 18585
@@ -864,6 +864,70 @@ defmodule BezgelorWorld.Zone.SpecHooksTest do
   end
 
   describe "stance" do
+    for {class, stance, starting_passive, tank_passive} <- [
+          {1, "Juggernaut", 44_926, 44_932},
+          {2, "Provoke", 45_000, 41_504},
+          {5, "Evasive", 45_057, 45_058}
+        ] do
+      test "#{stance} grants Strikethrough from Support Power until switching out", %{
+        zone: zone,
+        pid: pid
+      } do
+        enter(zone, 15, unquote(class))
+        starting_passive = unquote(starting_passive)
+        tank_passive = unquote(tank_passive)
+        TestHelpers.wait_until(fn -> starting_passive in aura_spells(pid) end)
+
+        :sys.replace_state(pid, fn state ->
+          update_in(state.player_info[@guid].properties, &Map.merge(&1, %{32 => 10.0, 36 => 400.0}))
+        end)
+
+        assert PlayerResources.effective_properties(info(pid))[32] == 10.0
+        Instance.spec_request(zone, @guid, {:set_stance, 1})
+
+        periodic_aura = fn ->
+          Enum.find(Map.values(info(pid).auras), fn aura ->
+            match?(%{spell4_id: ^tank_passive, periodic: %{kind: :proxy, spell4_id: 83_330}}, aura)
+          end)
+        end
+
+        TestHelpers.wait_until(fn -> periodic_aura.() != nil end)
+
+        assert %{
+                 effect_unique_id: id,
+                 applied_at: applied_at,
+                 next_tick_at: next_tick_at,
+                 periodic: %{tick_ms: 5_000}
+               } = periodic_aura.()
+
+        assert next_tick_at == applied_at + 5_000
+
+        # Make the real stance aura due, then let the zone run its normal
+        # periodic dispatch and cast the buff instead of waiting on wall time.
+        :sys.replace_state(pid, fn state ->
+          now = System.monotonic_time(:millisecond)
+          state = put_in(state.player_info[@guid].auras[id].next_tick_at, now)
+          {:noreply, state} = Instance.handle_info({:creature_tick, 1}, state)
+          state
+        end)
+
+        TestHelpers.wait_until(fn -> 83_330 in aura_spells(pid) end)
+
+        props = PlayerResources.effective_properties(info(pid))
+        assert_in_delta props[32], 10.0 + props[36] * 0.25 * 0.8, 0.0001
+
+        Instance.spec_request(zone, @guid, {:set_stance, 0})
+
+        TestHelpers.wait_until(fn ->
+          spells = aura_spells(pid)
+          starting_passive in spells and tank_passive not in spells and 83_330 not in spells
+        end)
+
+        assert info(pid).spec.innate == 0
+        assert PlayerResources.effective_properties(info(pid))[32] == 10.0
+      end
+    end
+
     test "the stance passive is on at entry; choosing another swaps it", %{zone: zone, pid: pid} do
       enter(zone)
       settle(pid)
