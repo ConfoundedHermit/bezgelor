@@ -28,6 +28,9 @@ defmodule BezgelorWorld.Combat.ClassKitsTest do
   # Spell Power, Focus.
   @resources [{6, 1_000}, {8, 100}, {9, 100}, {15, 1_000}]
 
+  # Breaching Strikes readiness, Atomize readiness, and Combat Stealth.
+  @cast_auras %{32_353 => 54_378, 41_496 => 54_913, 38_803 => 39_407}
+
   setup do
     packet_log()
     {zone, world_id} = start_zone()
@@ -86,6 +89,27 @@ defmodule BezgelorWorld.Combat.ClassKitsTest do
     end
   end
 
+  # The focused proc tests cover earning readiness. In the sweep, apply the
+  # corresponding self aura after checking the refusal without it.
+  defp prepare_cast(zone, player, id, spell4, target, n) do
+    if aura = @cast_auras[spell4.id] do
+      refused = n + 10_000
+      cast(zone, player, spell4.base_spell_id, target, refused)
+      deadline = System.monotonic_time(:millisecond) + 3_000
+      assert await(id, player, spell4, refused, deadline) == {:rejected, [0x97]}
+
+      Instance.cast_spell(zone, player, %{
+        spell4_id: aura,
+        target_id: player,
+        user_initiated: false
+      })
+
+      eventually(fn ->
+        Enum.any?(Map.values(zone_state(zone).player_info[player].auras), &(&1.spell4_id == aura))
+      end)
+    end
+  end
+
   defp sweep(ctx, class, id) do
     yaw = 0.0
     player = enter_player(ctx.zone, id, class: class, level: 15, position: @pos, yaw: yaw, health: 1_000_000)
@@ -107,8 +131,14 @@ defmodule BezgelorWorld.Combat.ClassKitsTest do
 
         move(ctx.zone, player, @pos, yaw)
         flush_sent()
+        prepare_cast(ctx.zone, player, id, spell4, creature, n)
 
-        Instance.cast_spell(ctx.zone, player, %{spell4_base_id: spell4.base_spell_id, target_id: creature, client_cast_id: n})
+        Instance.cast_spell(ctx.zone, player, %{
+          spell4_base_id: spell4.base_spell_id,
+          target_id: creature,
+          client_cast_id: n
+        })
+
         outcome = await(id, player, spell4, n, System.monotonic_time(:millisecond) + 3_000)
 
         # Charge-release spells: release after a moment.

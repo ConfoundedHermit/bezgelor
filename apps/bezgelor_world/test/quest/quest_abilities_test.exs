@@ -180,15 +180,42 @@ defmodule BezgelorWorld.Quest.QuestAbilitiesTest do
     test "ClientCastObjectiveAbility casts the quest spell and credits the objective", %{zone: zone} do
       MemoryStore.save_quest(@character_id, quest(6674, [5, 0, 0]))
       guid = enter(zone)
+      :ok = Instance.zone_entered(zone, guid, 2517)
 
-      Instance.cast_objective_ability(zone, guid, %{spell4_id: 34448, target_id: 0, client_cast_id: 5})
+      Instance.cast_objective_ability(zone, guid, %{
+        spell4_id: 34448,
+        target_id: 0,
+        client_cast_id: 5
+      })
+
+      assert_receive {:sent, :server_spell_start, <<cast_id::little-32, _::binary>>}
 
       # 2 s cast, then the objective moves.
+      assert_receive {:sent, :server_spell_go, <<^cast_id::little-32, _::binary>>}, 6_000
       assert_receive {:sent, :server_quest_objective_update, data}, 6_000
       if ClientOracle.available?(), do: assert(:ok = ClientOracle.accepts?(:server_quest_objective_update, data))
       {:ok, 6674, r} = PacketReader.read_bits(PacketReader.new(data), 15)
       {:ok, 1, r} = PacketReader.read_uint32(r)
       assert {:ok, 1, _} = PacketReader.read_uint32(r)
+    end
+
+    test "the objective spell is refused outside its allowed subzones", %{zone: zone} do
+      MemoryStore.save_quest(@character_id, quest(6674, [5, 0, 0]))
+      guid = enter(zone)
+
+      Instance.cast_objective_ability(zone, guid, %{
+        spell4_id: 34448,
+        target_id: 0,
+        client_cast_id: 5
+      })
+
+      assert_receive {:sent, :server_spell_cast_result, data}
+      {:ok, 5, reader} = PacketReader.read_uint32(PacketReader.new(data))
+      {:ok, 34448, reader} = PacketReader.read_bits(reader, 18)
+      assert {:ok, 0x97, _} = PacketReader.read_bits(reader, 9)
+      refute_receive {:sent, :server_spell_start, _}
+      refute_receive {:sent, :server_quest_objective_update, _}
+      assert get_in(MemoryStore.dump(@character_id), [:quests, 6674, :objectives]) == [5, 0, 0]
     end
 
     test "a spell no objective calls for is refused", %{zone: zone} do

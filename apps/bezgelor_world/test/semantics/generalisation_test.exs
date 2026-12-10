@@ -138,19 +138,21 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
 
     Store.list(:prerequisites)
     |> Enum.flat_map(fn row ->
+      # The trace follows table slot order but may replace a numeric type with an evaluator alias.
+      types = for i <- 0..2, type = Map.get(row, :"prerequisiteTypeId#{i}", 0), type != 0, do: type
+
       try do
         case Prerequisite.trace(row.id, unit) do
           {:ok, _flags, conditions} ->
-            for {{type, _cmp, _obj, _val}, result} <- conditions,
-                do: {type, {row.id, if(result == :unhandled, do: nil, else: :evaluated)}}
+            Enum.zip_with(types, conditions, fn type, {_condition, result} ->
+              {type, {row.id, if(result == :unhandled, do: nil, else: :evaluated)}}
+            end)
 
           :error ->
             []
         end
       rescue
-        e ->
-          for i <- 0..2, t = Map.get(row, :"prerequisiteTypeId#{i}", 0), t != 0,
-              do: {t, {row.id, {:error, Exception.message(e)}}}
+        e -> Enum.map(types, &{&1, {row.id, {:error, Exception.message(e)}}})
       end
     end)
     |> Enum.group_by(&type_id(elem(&1, 0)), &elem(&1, 1))

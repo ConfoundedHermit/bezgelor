@@ -68,6 +68,43 @@ class DisplayAttacks(unittest.TestCase):
         self.assertEqual(rows[4], 0)
 
 
+class SpellCasting(unittest.TestCase):
+    def test_cast_prerequisites_keep_rows_without_costs_or_flags(self):
+        transform = extract_game_data.TABLE_CONFIG["Spell4Casting"]["transform"]
+        self.assertEqual(transform([
+            {"ID": 1, "prerequisiteIdCasterCast": 31, "prerequisiteIdTargetCast": 0},
+            {"ID": 2, "prerequisiteIdTargetCast": 32},
+            {"ID": 3, "prerequisiteIdCasterCast": 33, "prerequisiteIdTargetCast": 34,
+             "innateCostType0": 6, "innateCost0": 2, "propertyFlags": 0x200},
+            {"ID": 4, "propertyFlags": 0x40},
+            {"ID": 5, "prerequisiteIdCasterCast": 0, "prerequisiteIdTargetCast": 0},
+            {"ID": 6, "propertyFlags": 0x200},
+        ]), [
+            {"ID": 1, "prerequisiteIdCasterCast": 31},
+            {"ID": 2, "prerequisiteIdTargetCast": 32},
+            {"ID": 3, "prerequisiteIdCasterCast": 33, "prerequisiteIdTargetCast": 34,
+             "innateCostType0": 6, "innateCost0": 2, "propertyFlags": 0x200},
+            {"ID": 4, "propertyFlags": 0x40},
+            {"ID": 6, "propertyFlags": 0x200},
+        ])
+
+    def test_vital_requirements_keep_explicit_zero_and_nonzero_caster_prerequisites(self):
+        transform = extract_game_data.TABLE_CONFIG["Spell4Casting"]["transform"]
+        self.assertEqual(transform([
+            {"ID": 1, "casterInnateRequirement0": 6, "prerequisiteIdCasterCast": 0},
+            {"ID": 2, "casterInnateRequirement1": 6, "prerequisiteIdCasterCast": 11,
+             "propertyFlags": 0x4},
+            {"ID": 3, "casterInnateRequirement0": 6},
+            {"ID": 4, "casterInnateRequirement0": 0, "propertyFlags": 0x40,
+             "prerequisiteIdCasterCast": 0},
+        ]), [
+            {"ID": 1, "prerequisiteIdCasterCast": 0},
+            {"ID": 2, "prerequisiteIdCasterCast": 11, "propertyFlags": 0x4},
+            {"ID": 3, "prerequisiteIdCasterCast": 0},
+            {"ID": 4, "propertyFlags": 0x40},
+        ])
+
+
 class ProducedFiles(unittest.TestCase):
     def test_raw_dumps_have_their_renamed_outputs(self):
         names = {name for name, _ in extract_all.produced_files()}
