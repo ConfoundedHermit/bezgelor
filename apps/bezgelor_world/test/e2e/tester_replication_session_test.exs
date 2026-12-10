@@ -24,6 +24,9 @@ defmodule BezgelorWorld.E2E.TesterReplicationSessionTest do
   @moduletag timeout: 400_000
 
   @unchecked [:server_entity_create, :server_entity_command, :server_item_add]
+  # What the creatures around the player send while a test listens for a reply: their ambient emotes
+  # (ServerEmote) and their moves (ServerEntityCommand). They are not part of any reply checked here.
+  @ambient [:server_emote, :server_entity_command]
 
   # Gallow, Algoroc (world 51): a quiet start for characters that teleport to a giver.
   @gallow {4203.1, -1044.3, -4006.7}
@@ -206,6 +209,9 @@ defmodule BezgelorWorld.E2E.TesterReplicationSessionTest do
 
   defp ops(packets), do: Enum.map(packets, &elem(&1, 0))
 
+  # The reply's packets, without the world's ambient traffic (`@ambient`).
+  defp reply_ops(packets), do: Enum.reject(ops(packets), &(&1 in @ambient))
+
   defp distance({ax, ay, az}, {bx, by, bz}),
     do: :math.sqrt(:math.pow(ax - bx, 2) + :math.pow(ay - by, 2) + :math.pow(az - bz, 2))
 
@@ -315,7 +321,7 @@ defmodule BezgelorWorld.E2E.TesterReplicationSessionTest do
              "Your bags are full. Free a slot for each item the quest gives, then try again."
            ]
 
-    assert ops(packets) == [:server_generic_error, :server_chat]
+    assert reply_ops(packets) == [:server_generic_error, :server_chat]
     refute Quests.has_completed?(c.id, 3915)
     assert Quests.get_quest(c.id, 3915) == nil
 
