@@ -350,13 +350,31 @@ defmodule BezgelorWorld.Spell.DamageCalculator do
 
 
   defp multi_hit(attacker, base, damage, random) do
-    chance = rating_percent(attacker, @rating_multi_hit_chance)
-
-    if chance > 0 and success?(chance, random) do
-      amount = rating_percent(attacker, @rating_multi_hit_amount)
-      %{raw_damage: round(base * amount), raw_scaled_damage: round(damage * amount)}
+    case multi_hit_severity(attacker, random) do
+      nil -> nil
+      amount -> %{raw_damage: round(base * amount), raw_scaled_damage: round(damage * amount)}
     end
   end
+
+  defp multi_hit_severity(attacker, random) do
+    chance = rating_percent(attacker, @rating_multi_hit_chance)
+
+    if chance > 0 and success?(chance, random),
+      do: rating_percent(attacker, @rating_multi_hit_amount)
+  end
+
+  @doc "Roll an extra heal using the shared Multi-Hit stats and the uncapped primary heal."
+  @spec multi_heal_amount(unit(), non_neg_integer(), keyword()) :: non_neg_integer()
+  def multi_heal_amount(caster, amount, opts) when amount > 0 do
+    random = Keyword.get(opts, :random, &next/2)
+
+    case multi_hit_severity(caster, random) do
+      nil -> 0
+      severity -> max(round(amount * severity), 0)
+    end
+  end
+
+  def multi_heal_amount(_caster, _amount, _opts), do: 0
 
   @doc "Is the unit under Vulnerability (CCState 9, a Moment of Opportunity)?"
   @spec vulnerable?(map()) :: boolean()

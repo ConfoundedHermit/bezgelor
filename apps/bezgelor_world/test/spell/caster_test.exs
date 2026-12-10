@@ -242,6 +242,37 @@ defmodule BezgelorWorld.Spell.CasterTest do
       assert {:forced_move, ready.guid, {1.0, 2.0, 11.0}} in actions
     end
 
+    test "the class escape exceptions allow Stun and Knockdown but not Hold" do
+      # Unstoppable Force, Fade Out, Calm, Shatter Impairment, Tactical Retreat and Stim Drone.
+      for {id, class} <- [
+            {30_568, 1},
+            {33_081, 3},
+            {41_603, 4},
+            {42_803, 2},
+            {38_913, 5},
+            {39_565, 5}
+          ] do
+        assert {:ok, %{caster_cc_conditions_id: 11}} = Store.get(:spells, id)
+        assert {:ok, %{ccStateMask: 0x0C00_1080}} = Store.get_spell4_cc_conditions(11)
+        unit = Map.merge(@unit, %{type: :player, class: class, alive?: true})
+
+        for state <- [0, 8] do
+          {_caster, actions} =
+            Caster.cast(Caster.new(), %{spell4_id: id}, Map.put(unit, :cc_states, [state]), 0)
+
+          assert [{:to_all, :server_spell_start, _} | _] = actions
+        end
+
+        request = %{spell4_id: id, client_cast_id: 1}
+        caster = Caster.new()
+
+        assert {^caster, [{:to_caster, :server_spell_cast_result, payload}]} =
+                 Caster.cast(caster, request, Map.put(unit, :cc_states, [7]), 0)
+
+        assert payload == encode_result(1, id, 204)
+      end
+    end
+
     test "Shatter Impairment can break Stun and Knockdown, and grants an absorb" do
       id = 42_803
       {:ok, spell} = Store.get(:spells, id)
@@ -294,12 +325,26 @@ defmodule BezgelorWorld.Spell.CasterTest do
       assert [{:to_all, :server_spell_start, _} | _] = actions
     end
 
-    test "Dual Shock still bypasses its deferred Multi-Heal readiness gate" do
-      assert %{prerequisiteIdCasterCast: 36_529} = Store.get_spell4_casting(70_975)
+    test "all Dual Shock ranks require the Multi-Heal aura for player casts" do
+      caster = Caster.new()
       unit = Map.merge(@unit, %{type: :player, class: 4, vitals: %{15 => 100}, auras: []})
 
-      assert {_, [{:to_all, :server_spell_start, _} | _]} =
-               Caster.cast(Caster.new(), %{spell4_id: 70_975}, unit, 0)
+      for tier <- 1..9 do
+        assert {:ok, %{id: spell}} = Store.get_spell4_for_tier(47_807, tier)
+        assert %{prerequisiteIdCasterCast: 36_529} = Store.get_spell4_casting(spell)
+        request = %{spell4_id: spell, client_cast_id: 9}
+
+        assert {^caster, [{:to_caster, :server_spell_cast_result, payload}]} =
+                 Caster.cast(caster, request, unit, 0)
+
+        assert payload == encode_result(9, spell, 0x97)
+
+        assert {_, [{:to_all, :server_spell_start, _} | _]} =
+                 Caster.cast(caster, request, %{unit | auras: [59_037]}, 0)
+
+        assert {_, [{:to_all, :server_spell_start, _} | _]} =
+                 Caster.cast(caster, Map.put(request, :user_initiated, false), unit, 0)
+      end
     end
 
     test "readiness gates each player-cast rank without gating generated casts" do

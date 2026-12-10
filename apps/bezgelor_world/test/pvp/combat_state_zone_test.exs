@@ -4,7 +4,7 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
   alias BezgelorData.Store
   alias BezgelorProtocol.PacketReader
   alias BezgelorWorld.CombatCase
-  alias BezgelorWorld.Spell.{AuraEffects, DamageCalculator, ThreatControl, Unit}
+  alias BezgelorWorld.Spell.{AuraEffects, DamageCalculator, ThreatControl, Unit, Vital}
   alias BezgelorWorld.Test.SpellPacketDecode
   alias BezgelorWorld.Zone.{CreatureCombat, Duels, PlayerAuras, PlayerResources, PvpHooks}
 
@@ -26,6 +26,9 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
   @mind_burst_base 19_019
   @mind_burst 32_809
   @plasma_blast_base 18_569
+  @resource1 6
+  @resource1_stat 3
+  @resource1_max 10
 
   test "a second battleground Taunt stops reducing damage at the diminished deadline" do
     zone = start_zone()
@@ -142,15 +145,75 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
       await_spell_start(spell)
     end
 
-    expired_at = System.monotonic_time(:millisecond) - CreatureCombat.threat_timeout_ms() - 1
-
-    :sys.replace_state(via(zone), fn state ->
-      state
-      |> put_in([:player_info, esper, :last_pvp_hit_at], expired_at)
-      |> put_in([:player_info, enemy, :last_pvp_hit_at], expired_at)
-    end)
-
+    expire_pvp_hits(zone, esper, enemy)
     assert eventually(fn -> combatants(zone) == MapSet.new() end, 2_000)
+  end
+
+  for {resource, class} <- [{"Volatility", 2}, {"Psi", 3}],
+      combat <- [:creature, :battleground] do
+    test "#{resource} decays from the later gain or #{combat} combat exit" do
+      zone = start_zone(scripts: [{:map, :all, Hit, nil}])
+
+      player =
+        enter(zone, connection(), id: 1, character: [class: unquote(class), faction_id: 166])
+
+      finish_combat = start_builder_combat(zone, player, unquote(combat))
+      assert eventually(fn -> MapSet.member?(combatants(zone), player) end, 2_000)
+
+      cap = raise_builder_cap(zone, player)
+      initial = cap / 2
+      Instance.change_vital(zone, player, @resource1, initial)
+      info = zone_state(zone).player_info[player]
+      assert info.vitals[@resource1] == initial
+      assert is_integer(info.resource_gained_at)
+      assert info[:left_combat_at] == nil
+
+      # Separate the two events without waiting in combat. The usual zone tick
+      # still has to observe the exit and record its time.
+      gain_at = info.resource_gained_at - 2_000
+      put_builder_clock(zone, player, :resource_gained_at, gain_at)
+
+      assert zone_state(zone)
+             |> builder_tick(player, gain_at, 3_500, 4)
+             |> builder_balance(player) == initial
+
+      assert resource_updates(player) == []
+
+      exiting_at = now_ms()
+      finish_combat.()
+      assert eventually(fn -> combatants(zone) == MapSet.new() end, 2_000)
+      state = zone_state(zone)
+      info = state.player_info[player]
+      assert info.left_combat_at >= exiting_at
+      assert info.resource_gained_at == gain_at
+      assert_decay_ticks(state, player, info.left_combat_at, initial, cap)
+
+      # This grant goes over the cap, but the part that fits starts a new clock.
+      exit_at = info.left_combat_at - 2_000
+      put_builder_clock(zone, player, :left_combat_at, exit_at)
+      Instance.change_vital(zone, player, @resource1, cap)
+      info = zone_state(zone).player_info[player]
+      assert info.vitals[@resource1] == cap
+      assert info.resource_gained_at > exit_at
+      assert info.resource_gained_at > gain_at
+
+      # Give no-op grants their own millisecond, and really refill some Dash.
+      gain_at = info.resource_gained_at - 100
+      put_builder_clock(zone, player, :resource_gained_at, gain_at)
+      Instance.change_vital(zone, player, @resource1, 1)
+      assert zone_state(zone).player_info[player].resource_gained_at == gain_at
+
+      Instance.change_vital(zone, player, Vital.dash(), -100)
+      dash = zone_state(zone).player_info[player].vitals[Vital.dash()]
+      Instance.change_vital(zone, player, Vital.dash(), 50)
+
+      state = zone_state(zone)
+      assert state.players_in_combat == MapSet.new()
+      assert state.player_info[player].vitals[Vital.dash()] >= dash + 50
+      assert state.player_info[player].resource_gained_at == gain_at
+      assert state.player_info[player].left_combat_at == exit_at
+      assert_decay_ticks(state, player, gain_at, cap, cap)
+    end
   end
 
   for pool <- [:absorb, :shield] do
@@ -891,6 +954,119 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
 
   defp hit(zone, victim, attacker, amount \\ 10),
     do: trigger(zone, "Hit", :on_signal, [:hurt, {victim, attacker, amount}])
+
+  defp start_builder_combat(zone, player, :creature) do
+    {:ok, creature} = Instance.spawn_creature(zone, 1, {0.0, 0.0, 0.0})
+    :ok = Instance.update_creature(zone, creature, &Map.put(&1, :auto_attack, false))
+    :ok = Instance.creature_enter_combat(zone, creature, player)
+
+    fn ->
+      assert {:ok, :killed, _} = Instance.damage_creature(zone, creature, player, 1_000_000)
+    end
+  end
+
+  defp start_builder_combat(zone, player, :battleground) do
+    enemy = enter(zone, connection(), id: 2, character: [faction_id: 167])
+    set_up_match(zone, %{1 => 0, 2 => 1})
+    Instance.pvp(zone, {:state, :in_progress})
+    hit(zone, player, enemy)
+    assert combatants(zone) == MapSet.new([player, enemy])
+
+    fn -> expire_pvp_hits(zone, player, enemy) end
+  end
+
+  defp expire_pvp_hits(zone, player, enemy) do
+    expired_at = now_ms() - CreatureCombat.threat_timeout_ms() - 1
+
+    :sys.replace_state(via(zone), fn state ->
+      state
+      |> put_in([:player_info, player, :last_pvp_hit_at], expired_at)
+      |> put_in([:player_info, enemy, :last_pvp_hit_at], expired_at)
+    end)
+  end
+
+  defp raise_builder_cap(zone, player) do
+    id = System.unique_integer([:positive])
+
+    modifier = %{
+      property: @resource1_max,
+      flat: 10.0,
+      percentage: 0.0,
+      per_level: 0.0,
+      priority: 0
+    }
+
+    aura = AuraEffects.aura(%{id: id}, id, %{id: 0}, %{guid: player}, %{modifier: modifier})
+
+    state =
+      :sys.replace_state(via(zone), fn state ->
+        {info, _, _} = PlayerAuras.apply(state.player_info[player], player, aura, now_ms())
+        put_in(state.player_info[player], info)
+      end)
+
+    state.player_info[player].properties[@resource1_max] + modifier.flat
+  end
+
+  defp put_builder_clock(zone, player, key, at) do
+    :sys.replace_state(via(zone), &put_in(&1.player_info[player][key], at))
+  end
+
+  defp assert_decay_ticks(state, player, later_at, balance, cap) do
+    assert state |> builder_tick(player, later_at, 2_500, 4) |> builder_balance(player) == balance
+    assert resource_updates(player) == []
+
+    # The grace period has elapsed, but the fourth creature tick is the first
+    # resource tick. One second later, the same amount should be lost again.
+    between = builder_tick(state, player, later_at, 3_500, 3)
+    assert builder_balance(between, player) == balance
+    assert resource_updates(player) == []
+
+    first = builder_tick(state, player, later_at, 3_750, 4)
+    assert_in_delta builder_balance(first, player), balance - 0.1 * cap, 0.0001
+    assert resource_updates(player) == [Vital.as_sent(builder_balance(first, player))]
+
+    info = first.player_info[player]
+
+    next =
+      builder_tick(first, player, max(info.left_combat_at, info.resource_gained_at), 4_750, 8)
+
+    assert_in_delta builder_balance(next, player), balance - 0.2 * cap, 0.0001
+    assert resource_updates(player) == [Vital.as_sent(builder_balance(next, player))]
+  end
+
+  # Run the real tick callback on a snapshot, so speeding up the check does not
+  # add a second timer chain to the zone. Shift both stamps by the same amount.
+  defp builder_tick(state, player, later_at, elapsed, tick) do
+    offset = now_ms() - elapsed - later_at
+
+    info =
+      Enum.reduce([:resource_gained_at, :left_combat_at], state.player_info[player], fn key,
+                                                                                        info ->
+        if at = info[key], do: Map.put(info, key, at + offset), else: info
+      end)
+
+    state = put_in(state.player_info[player], %{info | connection: self()})
+    {:noreply, state} = Instance.handle_info({:creature_tick, tick}, state)
+    state
+  end
+
+  defp builder_balance(state, player), do: state.player_info[player].vitals[@resource1]
+
+  defp resource_updates(player) do
+    receive do
+      {:"$gen_cast",
+       {:send_packet, :server_entity_stat_update_float, <<^player::little-32, _::binary>> = data}} ->
+        {:ok, ^player, reader} = PacketReader.read_uint32(PacketReader.new(data))
+        {:ok, stat, reader} = PacketReader.read_bits(reader, 5)
+        {:ok, value, _} = PacketReader.read_float32(reader)
+        rest = resource_updates(player)
+        if stat == @resource1_stat, do: [value | rest], else: rest
+    after
+      0 -> []
+    end
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp combatants(zone), do: zone_state(zone).players_in_combat
   defp zone_state(zone), do: :sys.get_state(via(zone))

@@ -11,6 +11,7 @@ defmodule BezgelorWorld.Spell.AuraEffectsTest do
 
   alias BezgelorProtocol.ClientOracle
   alias BezgelorWorld.Spell.{Caster, PlayerProperties}
+  alias BezgelorWorld.Test.SpellPacketDecode
 
   @pos {100.0, 0.0, 100.0}
   @yaw 1.5
@@ -263,6 +264,27 @@ defmodule BezgelorWorld.Spell.AuraEffectsTest do
 
     plain = run(%{spell4_base_id: 38017}, warrior, [creature(1)])
     assert Enum.any?(auras(plain), fn {_, a} -> a.cc_state == 8 end)
+  end
+
+  test "Zap's Stun aura and SpellGo share the per-target scaled duration" do
+    engineer = player(2)
+
+    for {modifier, expected_ms} <- [{1.1, 2_750}, {0.6, 1_500}] do
+      mob = creature(1, %{properties: %{165 => modifier}})
+      guid = mob.guid
+      actions = run(%{spell4_id: 41_438}, engineer, [mob])
+
+      assert [{^guid, %{cc_state: 0, duration: ^expected_ms, effect_unique_id: effect_id}}] =
+               auras(actions)
+
+      assert [go] =
+               for({:to_all, :server_spell_go, bytes} <- actions, do: SpellPacketDecode.go(bytes))
+
+      assert %{effects: effects} = Enum.find(go.targets, &(&1.unit_id == guid))
+
+      assert %{effect_unique_id: ^effect_id, time_remaining: ^expected_ms} =
+               Enum.find(effects, &(&1.spell4_effect_id == 125_183))
+    end
   end
 
   test "Arcane Shock dispels a dispellable buff (spellClass 36) from its target" do

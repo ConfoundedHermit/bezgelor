@@ -16,7 +16,8 @@ defmodule BezgelorProtocol.ClientOracle.AuraPacketsTest do
     ServerPetSpawned,
     ServerPetStanceChanged,
     ServerSpellBuffRemove,
-    ServerSpellBuffsUpdate
+    ServerSpellBuffsUpdate,
+    ServerSpellUpdateEffectDuration
   }
 
   defp check(opcode, module, packet) do
@@ -56,6 +57,20 @@ defmodule BezgelorProtocol.ClientOracle.AuraPacketsTest do
       spell_cast_unique_id: 12,
       spell_effect_unique_id: 77
     })
+  end
+
+  test "ServerSpellUpdateEffectDuration targets one existing effect" do
+    packet = %ServerSpellUpdateEffectDuration{
+      server_unique_id: 12,
+      spell_effect_unique_id: 77,
+      time_remaining: 1_500,
+      target_unit_id: 0x2000_0001
+    }
+
+    payload = ClientOracle.encode(ServerSpellUpdateEffectDuration, packet)
+    assert <<12::little-32, 77::little-32, 1_500::little-32, 0x2000_0001::little-32>> = payload
+
+    check(:server_spell_update_effect_duration, ServerSpellUpdateEffectDuration, packet)
   end
 
   test "ServerSpellBuffRemove" do

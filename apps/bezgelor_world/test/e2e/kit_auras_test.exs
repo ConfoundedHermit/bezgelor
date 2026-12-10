@@ -38,7 +38,8 @@ defmodule BezgelorWorld.E2E.KitAurasTest do
     41_477 => 58_451,
     41_496 => 54_913,
     41_864 => 70_459,
-    46_690 => 69_706
+    46_690 => 69_706,
+    70_975 => 59_037
   }
 
   setup_all do

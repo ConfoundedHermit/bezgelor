@@ -68,6 +68,9 @@ defmodule BezgelorWorld.Spell.DesignedLinks do
     25538 => [35967]
   }
 
+  @assassinate_tier_8 49_058
+  @assassinate_refill 54_652
+
   @doc "Spell4 ids to cast on the caster when a Spell4Base's cast finishes executing."
   @spec on_finish(map()) :: [non_neg_integer()]
   def on_finish(spell4) when is_map(spell4) do
@@ -154,6 +157,25 @@ defmodule BezgelorWorld.Spell.DesignedLinks do
       do: Map.get(@volatility_links, base, []),
       else: []
   end
+
+  # The displayed Tier 8 tooltip (text 506153) promises a full refill on a
+  # killing blow. Rank index 9 is the root and these are its normal and surged
+  # damage children, not its visual or any other spell triggered by the cast.
+  # The unlinked child 54652 already grants three charges to base 23274.
+  @doc "The Spell4 supplying charge effects earned when this source kills its target."
+  @spec on_killing_blow(map() | nil) :: non_neg_integer() | nil
+  def on_killing_blow(%{root_spell4_id: @assassinate_tier_8, spell4_id: hit})
+      when hit in [49_067, 49_076, 76_937, 76_946],
+      do: @assassinate_refill
+
+  def on_killing_blow(_source), do: nil
+
+  @doc "All designed destinations for a spell, including conditional casts."
+  @spec reachable(map()) :: [non_neg_integer()]
+  def reachable(%{id: @assassinate_tier_8} = spell4),
+    do: [@assassinate_refill | on_finish(spell4)]
+
+  def reachable(spell4), do: on_finish(spell4)
 
   defp food(%{id: id}) when is_integer(id), do: List.wrap(FoodBuffs.buff(id))
   defp food(_spell4), do: []

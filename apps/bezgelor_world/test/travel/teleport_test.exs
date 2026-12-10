@@ -11,15 +11,18 @@ defmodule BezgelorWorld.Travel.TeleportTest do
   alias BezgelorDb.{Accounts, ActionSets, Characters, Realms}
   alias BezgelorProtocol.{Connection, PacketReader, PacketWriter, Teleport}
   alias BezgelorProtocol.Handler.{CharacterSelectHandler, WorldEntryHandler}
+  alias BezgelorWorld.{Death, Instances}
   alias BezgelorWorld.Handler.{ClientChatHandler, ClientCheatHandler}
   alias BezgelorWorld.Quest.MemoryStore
-  alias BezgelorWorld.Spell.Caster
+  alias BezgelorWorld.Social.Friends
+  alias BezgelorWorld.Spell.{Caster, Vital}
   alias BezgelorWorld.TestHelpers
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
   # Small real worlds (World table entries without creature spawns).
   @world_a 625
   @world_b 170
+  @protogames_academy 3173
   # Palaver Point (Map\MordechaiReturns): no creature spawns, no zone map.
   @palaver_point 3519
 
@@ -313,6 +316,203 @@ defmodule BezgelorWorld.Travel.TeleportTest do
     # Logging out afterwards saves the new world.
     _state = Connection.leave_world(state)
     assert Characters.get_character(character.id).world_id == @world_b
+  end
+
+  for {class, resource, grant} <- [{2, "Volatility", 37.0}, {3, "Psi", 3.0}] do
+    @tag class: class
+    test "a full world transfer discards #{resource} and its decay clock",
+         %{character: character, state: state} do
+      state = log_in(state, character)
+      guid = EntityId.player(character.id)
+      source = {@world_a, 1}
+      source_zone = Instance.via_tuple(@world_a, 1)
+      destination_zone = Instance.via_tuple(@world_b, 1)
+
+      # Exercise transfer with both timestamps present. The combat tests cover how the
+      # exit timestamp is recorded; this fixture does not need a combat encounter.
+      exited_at = System.monotonic_time(:millisecond) - 1_000
+
+      :sys.replace_state(source_zone, fn zone ->
+        put_in(zone.player_info[guid][:left_combat_at], exited_at)
+      end)
+
+      assert resource_updates(take_stat_packets(), guid) == []
+      Instance.change_vital(source, guid, 6, unquote(grant))
+
+      grant = unquote(grant)
+
+      assert %{vitals: %{6 => ^grant}, resource_gained_at: gained_at, left_combat_at: ^exited_at} =
+               GenServer.call(source_zone, :get_state).player_info[guid]
+
+      assert gained_at > exited_at
+      assert resource_updates(take_stat_packets(), guid) == [grant]
+
+      assert {:ok, transfer, state} =
+               Teleport.teleport_to(state, %{world_id: @world_b, position: {-5.0, 1.0, 7.0}})
+
+      assert %{world_id: @world_b} = change_world(transfer)
+      assert :error = Instance.get_entity(source, guid)
+      refute Map.has_key?(GenServer.call(source_zone, :get_state).player_info, guid)
+
+      assert {:reply_multi_world_encrypted, entry, state} = WorldEntryHandler.handle(<<>>, state)
+      assert {:server_player_entered_world, _} = List.last(entry)
+      assert state.session_data.world_id == @world_b
+      destination = GenServer.call(destination_zone, :get_state)
+      assert_fresh_builder_state(destination, guid)
+      assert resource_updates(transfer ++ entry ++ take_stat_packets(), guid) == []
+
+      # Move only the entry time past the grace period and run an actual one-second
+      # resource tick. With no subsequent gain, there must be no old pool to drain.
+      # Tick the snapshot so the live destination's existing timer stays alone.
+      entered_at = System.monotonic_time(:millisecond) - 4_000
+      destination = put_in(destination.player_info[guid].entered_at, entered_at)
+      {:noreply, after_tick} = Instance.handle_info({:creature_tick, 4}, destination)
+
+      assert_fresh_builder_state(after_tick, guid)
+      assert resource_updates(take_stat_packets(), guid) == []
+      assert :error = Instance.get_entity(source, guid)
+    end
+  end
+
+  defp assert_fresh_builder_state(zone, guid) do
+    info = zone.player_info[guid]
+    assert Map.get(info.vitals, 6, 0.0) == 0.0
+    assert info[:resource_gained_at] == nil
+    assert info[:left_combat_at] == nil
+  end
+
+  defp take_stat_packets do
+    receive do
+      {:"$gen_cast", {:send_packet, :server_entity_stat_update_float, payload}} ->
+        [{:server_entity_stat_update_float, payload} | take_stat_packets()]
+    after
+      0 -> []
+    end
+  end
+
+  defp resource_updates(packets, guid, stat \\ 3) do
+    for {:server_entity_stat_update_float, payload} <- packets,
+        {:ok, ^guid, reader} <- [PacketReader.read_uint32(PacketReader.new(payload))],
+        {:ok, ^stat, reader} <- [PacketReader.read_bits(reader, 5)],
+        {:ok, value, _reader} <- [PacketReader.read_float32(reader)],
+        do: value
+  end
+
+  describe "Focus on death travel" do
+    setup do
+      previous = Application.fetch_env(:bezgelor_world, :death_overrides)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:bezgelor_world, :death_overrides, value)
+          :error -> Application.delete_env(:bezgelor_world, :death_overrides)
+        end
+      end)
+    end
+
+    for {wake, label} <- [
+          {:holocrypt, "chosen Holo-Crypt"},
+          {:forced, "forced Holo-Crypt"},
+          {:exit_instance, "Exit Instance"}
+        ] do
+      @tag class: 4, wake: wake
+      test "#{label} restores half Focus before travel and full Focus on world entry",
+           %{character: character, state: state, wake: wake} do
+        Application.put_env(:bezgelor_world, :death_overrides, %{
+          countdown_ms: 0,
+          force_rez_ms: if(wake == :forced, do: 100, else: 0)
+        })
+
+        state = log_in(state, character)
+        {packets, state} = Instances.teleport_in(state, @protogames_academy, %{})
+        assert %{world_id: @protogames_academy} = change_world(packets)
+        state = enter_world(state)
+        assert {@protogames_academy, instance} = source = state.session_data.zone_key
+        refute instance == 1
+        on_exit(fn -> InstanceSupervisor.stop_instance(@protogames_academy, instance) end)
+
+        guid = EntityId.player(character.id)
+        source_zone = Instance.via_tuple(@protogames_academy, instance)
+        focus = Vital.focus()
+        focus_stat = Vital.stat(focus)
+        full_focus = GenServer.call(source_zone, :get_state).player_info[guid].properties[5]
+        assert full_focus > 420.0
+        take_stat_packets()
+
+        # A different effective cap before travel distinguishes revival from entry.
+        # Disable both regeneration rates so only revival can change the seeded value.
+        :sys.replace_state(source_zone, fn zone ->
+          update_in(zone.player_info[guid], fn info ->
+            %{
+              info
+              | properties: Map.merge(info.properties, %{5 => 840.0, 107 => 0.0, 108 => 0.0}),
+                vitals: Map.put(info.vitals, focus, 100.0)
+            }
+          end)
+        end)
+
+        assert {:ok, :killed} = Instance.death_admin(source, guid, :kill)
+
+        case wake do
+          :forced -> :ok
+          method -> Instance.resurrect(source, guid, Death.flag(method))
+        end
+
+        # Both messages come from the zone. A connection would process them in this order.
+        zone_pid = GenServer.whereis(source_zone)
+        assert {:focus, 420.0} = next_death_travel_event(zone_pid, guid, focus_stat)
+
+        {destination, travel} =
+          case {wake, next_death_travel_event(zone_pid, guid, focus_stat)} do
+            {:exit_instance, {:exit_instance, depart}} ->
+              {{@world_a, 1}, depart}
+
+            {wake,
+             {:teleport,
+              %{source: :holocrypt, world_id: @protogames_academy, world_change: true} = location}}
+            when wake in [:holocrypt, :forced] ->
+              {source, &Teleport.teleport_to(&1, location)}
+          end
+
+        assert %{ghost: nil} = origin = GenServer.call(source_zone, :get_state).player_info[guid]
+        assert Vital.value(origin, focus) == 420.0
+
+        {world, instance} = destination
+        assert {:ok, transfer, state} = travel.(state)
+        assert %{world_id: ^world} = change_world(transfer)
+        assert state.session_data.pending_teleport
+        assert :error = Instance.get_entity(source, guid)
+        assert resource_updates(transfer ++ take_stat_packets(), guid, focus_stat) == []
+
+        state = enter_world(state)
+        assert state.session_data.zone_key == destination
+        info = GenServer.call(Instance.via_tuple(world, instance), :get_state).player_info[guid]
+        assert info.properties[5] == full_focus
+        assert Vital.value(info, focus) == full_focus
+        assert resource_updates(take_stat_packets(), guid, focus_stat) == [full_focus]
+
+        Connection.leave_world(state)
+        Friends.sync()
+      end
+    end
+  end
+
+  defp next_death_travel_event(zone_pid, guid, focus_stat) do
+    receive do
+      {:"$gen_cast", {:send_packet, :server_entity_stat_update_float, payload}} ->
+        case resource_updates([{:server_entity_stat_update_float, payload}], guid, focus_stat) do
+          [value] -> {:focus, value}
+          [] -> next_death_travel_event(zone_pid, guid, focus_stat)
+        end
+
+      {:teleport_to, location} ->
+        {:teleport, location}
+
+      {:run, ^zone_pid, _ref, travel} when is_function(travel, 1) ->
+        {:exit_instance, travel}
+    after
+      2_000 -> flunk("no Focus update or travel after the death wake")
+    end
   end
 
   @tag class: 3

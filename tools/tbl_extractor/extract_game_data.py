@@ -591,7 +591,7 @@ TABLE_CONFIG = {
             for r in records],
         'compact': True
     },
-    # Spell casting prerequisites, costs and flags kept apart from spells.json
+    # Spell casting prerequisites, costs, flags and event links kept apart from spells.json
     # (Spell.Caster, Spell.Vital): innate vital costs (innateCostType/innateCost, with
     # innateCostEMMId for spells that spend all of a vital, e.g. Mind Burst),
     # and propertyFlags (bit 0x200: interrupted by movement, the client's
@@ -599,7 +599,7 @@ TABLE_CONFIG = {
     # cast queue reads, kept as before). A Healing Hand's medkit 34519 needs
     # its target below 100% health, which the client checks before sending the
     # cast (Zone.WoundedUnits). Retain rows with a caster or target cast
-    # prerequisite, vital requirement, cost or one of these flags.
+    # prerequisite, vital requirement, cost, cast-event link or one of these flags.
     'Spell4Casting': {
         'source': 'Spell4.tbl',
         'output': 'Spell4Casting.json',
@@ -1987,18 +1987,31 @@ def transform_spell_casting(records: list) -> list:
               'prerequisiteIdCasterCast', 'prerequisiteIdTargetCast',
               'targetBeginInnateRequirement', 'targetBeginInnateRequirementValue',
               'targetBeginInnateRequirementEval']
+    event_slots = [
+        (f'spell4IdCastEvent{i:02}', f'castEventConditionEnum{i:02}', f'castEventTargetFlags{i:02}')
+        for i in range(4)
+    ]
     rows = []
 
     for record in records:
+        # Keep each populated slot with its original index and metadata, including zeros.
+        cast_events = {
+            field: record.get(field, 0)
+            for slot in event_slots if record.get(slot[0])
+            for field in slot
+        }
         has_vital_requirement = (record.get('casterInnateRequirement0')
                                  or record.get('casterInnateRequirement1'))
-        if not (has_vital_requirement or record.get('innateCostType0')
-                or record.get('innateCostType1') or (record.get('propertyFlags', 0) & 0x240)
-                or record.get('prerequisiteIdCasterCast') or record.get('prerequisiteIdTargetCast')
-                or record.get('targetBeginInnateRequirement')):
+        has_casting_data = (has_vital_requirement or record.get('innateCostType0')
+                            or record.get('innateCostType1') or (record.get('propertyFlags', 0) & 0x240)
+                            or record.get('prerequisiteIdCasterCast') or record.get('prerequisiteIdTargetCast')
+                            or record.get('targetBeginInnateRequirement'))
+        if not (has_casting_data or cast_events):
             continue
 
-        row = sparse(select_fields(record, fields))
+        # An event alone must not change which existing casting rules are exported.
+        row = sparse(select_fields(record, fields)) if has_casting_data else {'ID': record.get('ID', 0)}
+        row.update(cast_events)
         if has_vital_requirement:
             # An explicit zero means there is no waiver. Older exports did not
             # record the prerequisite at all, so they keep the old vital checks.

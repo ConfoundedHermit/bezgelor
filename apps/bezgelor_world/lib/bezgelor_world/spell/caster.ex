@@ -380,6 +380,7 @@ defmodule BezgelorWorld.Spell.Caster do
           optional(:client_cast_id) => non_neg_integer(),
           optional(:confirm_cast) => boolean(),
           optional(:spell4_id) => non_neg_integer(),
+          optional(:periodic_origin) => boolean(),
           optional(:default_attack) => non_neg_integer() | nil,
           optional(:check_caster_state) => boolean(),
           optional(:refuse_on_global_cooldown) => boolean(),
@@ -424,6 +425,7 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:appearance_effect, non_neg_integer(), atom(), non_neg_integer()}
           | {:schedule_recharge, non_neg_integer(), non_neg_integer(), reference()}
           | {:heal, non_neg_integer(), non_neg_integer()}
+          | {:dealt_multi_heal, non_neg_integer(), non_neg_integer(), source()}
           | {:consume_absorb, non_neg_integer(), non_neg_integer() | [pos_integer()]}
           | {:forced_move, non_neg_integer(), tuple()}
           | {:carry_unit, non_neg_integer(), map(), map()}
@@ -879,6 +881,33 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   defp charge_rank(base, tiers), do: Store.get_spell4_for_tier(base, Map.get(tiers, base, 1))
+
+  @doc "Apply a reward spell's unconditional self charge effects without starting a cast."
+  @spec apply_charge_reward(t(), non_neg_integer(), map()) :: {t(), [action()]}
+  def apply_charge_reward(%__MODULE__{} = caster, spell4_id, tiers) do
+    mods =
+      for %{targetFlags: 1} = effect <- Store.get_spell4_effects(spell4_id),
+          not gated?(effect),
+          mod = SupportEffects.charge_modifier(effect) do
+        EffectCoverage.record(effect)
+        mod
+      end
+
+    modify_charges(caster, mods, tiers)
+  end
+
+  defp modify_charges(caster, mods, tiers) do
+    Enum.reduce(mods, {caster, []}, fn {:modify_charges, base, delta}, {caster, acc} ->
+      case charge_rank(base, tiers) do
+        {:ok, spell4} ->
+          {charges, actions} = Charges.add(caster.charges, spell4, delta)
+          {%{caster | charges: charges}, acc ++ actions}
+
+        :error ->
+          {caster, acc}
+      end
+    end)
+  end
 
   @doc "Charges left on an ability (its maximum when unused, 0 without charges)."
   @spec charges_left(t(), map()) :: non_neg_integer()
@@ -1732,6 +1761,7 @@ defmodule BezgelorWorld.Spell.Caster do
           phase: step.phase,
           emm: emm,
           root_spell4_id: root_spell4_id(cast, spell4),
+          periodic_origin: Map.get(cast, :periodic_origin, false),
           announce_cast_id: if(Map.get(cast, :kind, :single) == :single, do: cast_id),
           go_shift: Map.get(cast, :go_shift, 0),
           aura_duration_ms: Map.get(cast, :aura_duration_ms),
@@ -1801,17 +1831,7 @@ defmodule BezgelorWorld.Spell.Caster do
           Enum.split_with(effect_actions, &match?({:modify_charges, _, _}, &1))
 
         {caster, charge_actions} =
-          Enum.reduce(charge_mods, {caster, []}, fn {:modify_charges, base, delta},
-                                                    {caster, acc} ->
-            case charge_rank(base, Map.get(unit, :ability_tiers, %{})) do
-              {:ok, spell4} ->
-                {charges, actions} = Charges.add(caster.charges, spell4, delta)
-                {%{caster | charges: charges}, acc ++ actions}
-
-              :error ->
-                {caster, acc}
-            end
-          end)
+          modify_charges(caster, charge_mods, Map.get(unit, :ability_tiers, %{}))
 
         modify_actions = charge_actions
 
@@ -1848,8 +1868,8 @@ defmodule BezgelorWorld.Spell.Caster do
             channel -> Map.put(parent, :holds_channel, channel)
           end
 
-        # Proxy effects: the caster casts the proxied spell (at the target the
-        # proxy hit, if not itself), which runs through the same loop (not
+        # Proxy effects: the caster casts the proxied spell with the target resolved
+        # by the effect, which runs through the same loop (not
         # user-initiated, parented to this spell).
         {caster, proxy_actions, children} =
           (proxies ++ designed)
@@ -1887,6 +1907,9 @@ defmodule BezgelorWorld.Spell.Caster do
               |> with_drawn_telegraphs(cast, unit)
               |> with_origin_unit(cast)
               |> with_pre_move_origin(spell4, unit, delay)
+              |> then(
+                &if(params.periodic_origin, do: Map.put(&1, :periodic_origin, true), else: &1)
+              )
               |> then(&if(engaged?, do: Map.put(&1, :engaged, true), else: &1))
 
             if delay > 0 do
@@ -2258,7 +2281,10 @@ defmodule BezgelorWorld.Spell.Caster do
 
   @doc false
   def impact_result_ids(actions) do
-    for {:resolve_hit, _, %{announce_cast_id: id}} <- actions, is_integer(id), do: id
+    for {kind, _, %{announce_cast_id: id}} <- actions,
+        kind in [:resolve_hit, :resolve_health_heal],
+        is_integer(id),
+        do: id
   end
 
   @doc false
@@ -2864,8 +2890,6 @@ defmodule BezgelorWorld.Spell.Caster do
   # Each readiness prerequisite is shared by all nine ranks of its ability.
   # Keep the previous cast admission when the readiness source is disabled.
   @glance_readiness_prerequisites [20_897, 29_798]
-  # Dual Shock needs the Multi-Heal readiness source from a later change.
-  @unavailable_readiness_prerequisites [36_529]
   @target_type_self 0
 
   defp readiness_unavailable?(id) when id in @glance_readiness_prerequisites,
@@ -2873,7 +2897,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
   defp readiness_unavailable?(23_773), do: not innate_passives_enabled?()
   defp readiness_unavailable?(29_143), do: not SpecHooks.spellslinger_on_start_enabled?()
-  defp readiness_unavailable?(id), do: id in @unavailable_readiness_prerequisites
+  defp readiness_unavailable?(_id), do: false
 
   defp innate_passives_enabled?,
     do: !!Application.get_env(:bezgelor_world, :innate_passives, true)
@@ -3233,6 +3257,7 @@ defmodule BezgelorWorld.Spell.Caster do
       user_initiated: user_initiated?(request),
       # The spell the press named when this cast is its class-mechanic alternate (`with_pressed/3`).
       pressed_spell4_id: Map.get(request, :pressed_spell4_id),
+      periodic_origin: Map.get(request, :periodic_origin, false),
       ability_cooldown?: ability_cooldown?(request),
       # SpellParameters.TaxiNode (Rapid Transport), for the RapidTransport effect.
       taxi_node: Map.get(request, :taxi_node),
@@ -4304,7 +4329,10 @@ defmodule BezgelorWorld.Spell.Caster do
     random = Map.get(world, :random)
     # The cast its chain began with names a hit's spell for the procs (`source()`).
     calc_opts =
-      [root_spell4_id: Map.get(params, :root_spell4_id, 0)] ++
+      [
+        root_spell4_id: Map.get(params, :root_spell4_id, 0),
+        periodic_origin: Map.get(params, :periodic_origin, false)
+      ] ++
         if(random, do: [random: random], else: [])
 
     support_effects = SupportEffects.types()
@@ -4669,24 +4697,38 @@ defmodule BezgelorWorld.Spell.Caster do
         |> Enum.with_index()
         |> Enum.reduce({targets, actions, proxies}, fn {t, index}, acc ->
           if Bitwise.band(t.flags, flags) != 0 do
-            on_impact(
-              acc,
-              SupportEffects.apply(
-                type,
-                effect,
-                effect_id,
-                current_target(acc, index),
-                index,
-                spell4,
-                caster_unit,
+            opts =
+              defer_health_heal_at_impact(
                 calc_opts,
-                acc
-              ),
-              timing,
-              t,
-              caster_unit,
-              params
-            )
+                type,
+                timing,
+                t,
+                caster_unit,
+                acc,
+                params[:announce_cast_id]
+              )
+
+            result =
+              on_impact(
+                acc,
+                SupportEffects.apply(
+                  type,
+                  effect,
+                  effect_id,
+                  current_target(acc, index),
+                  index,
+                  spell4,
+                  caster_unit,
+                  opts,
+                  acc
+                ),
+                timing,
+                t,
+                caster_unit,
+                params
+              )
+
+            if type == @effect_heal, do: track_healing(result, acc, t.unit.guid), else: result
           else
             acc
           end
@@ -4700,8 +4742,8 @@ defmodule BezgelorWorld.Spell.Caster do
   # A hit the client times by the spell's missile or the caster's animation (Spell.HitTiming)
   # lands when the missile arrives or the swing connects: what the row did to the unit (the health
   # it took or gained, its combat log, the threat) waits in `{:impact, ms, unit_guid, actions}`.
-  # ServerSpellGo registers the target and effect at once. For deferred damage it leaves the
-  # result to the impact so the client cannot queue a stale number. `before` is the accumulator
+  # ServerSpellGo registers the target and effect at once. Deferred damage and healing leave
+  # the result to the impact so the client cannot queue a stale number. `before` is the accumulator
   # the row started from. A targeted hit lands only if the
   # terrain does not cover the line when it lands (the zone checks, `BezgelorWorld.Sight`); if it
   # does, the player caster is told why instead (`out_of_sight/3`).
@@ -4740,6 +4782,30 @@ defmodule BezgelorWorld.Spell.Caster do
 
   defp shield_heal_impact?({:impact, _, _, [{:resolve_shield_heal, _, _}], _}), do: true
   defp shield_heal_impact?(_action), do: false
+
+  # Timed player health heals keep their rolls, but the landing decides what is overheal.
+  defp defer_health_heal_at_impact(
+         opts,
+         @effect_heal,
+         %{} = timing,
+         %{unit: %{type: :player}} = t,
+         %{type: :player} = caster,
+         {targets, _, _},
+         cast_id
+       ) do
+    case impact_delay(timing, t, caster, targets) do
+      0 ->
+        opts
+
+      ms when ms <= @max_finish_hold ->
+        Keyword.merge(opts, defer_health_heal: true, announce_cast_id: cast_id)
+
+      _ ->
+        Keyword.put(opts, :defer_health_heal, true)
+    end
+  end
+
+  defp defer_health_heal_at_impact(opts, _type, _timing, _t, _caster, _acc, _cast_id), do: opts
 
   # Zone player snapshots carry live aura-owned pools. Keep the roll for their
   # timed hits, but settle the absorb and health amounts only on arrival.
@@ -5030,13 +5096,7 @@ defmodule BezgelorWorld.Spell.Caster do
         target =
           cond do
             t.unit.guid != caster_unit.guid -> %{target_id: t.unit.guid}
-            # A creature's cast that named itself as its target (a script's self cast, its
-            # Moment of Opportunity) whose Proxy row aims at the primary target (not the
-            # caster) and meets its target prerequisite proxies a spell that names itself
-            # too, so the proxied spell's rows aimed at the primary target land on it (the
-            # tutorial turret's Moment of Opportunity 85472 proxies Turret Immune, targetFlags
-            # 2, after 15 s). Other proxies keep no target, as before.
-            self_proxy?(effect, t, caster_unit) -> %{target_id: caster_unit.guid}
+            self_proxy?(effect, t, caster_unit, spell4) -> %{target_id: caster_unit.guid}
             true -> %{}
           end
 
@@ -5310,9 +5370,16 @@ defmodule BezgelorWorld.Spell.Caster do
   defp delays_proxies?(%{type: :player}), do: true
   defp delays_proxies?(unit), do: Map.get(unit, :delay_proxies, false)
 
-  # A Proxy row of a creature's self-named cast that passes the creature on as the target
-  # (apply_effect/9 for the Proxy effect).
-  defp self_proxy?(effect, t, caster_unit) do
+  # Personal Defense Unit's caster-targeted proxy delivers mitigation whose effect rows
+  # target the child's primary unit, not its caster. All of its ranks use this layout.
+  defp self_proxy?(%{targetFlags: @target_caster}, _target, %{type: :player}, %{
+         base_spell_id: 28_614
+       }),
+       do: true
+
+  # A creature's explicitly self-targeted Primary proxy passes itself on as the target
+  # (the tutorial turret's Moment of Opportunity 85472 proxies Turret Immune this way).
+  defp self_proxy?(effect, t, caster_unit, _spell4) do
     flags = Map.get(effect, :targetFlags, 0) || 0
 
     Map.get(caster_unit, :type) == :creature and Map.get(t, :self_named, false) and
@@ -5542,6 +5609,18 @@ defmodule BezgelorWorld.Spell.Caster do
       else: actions
   end
 
+  @doc false
+  def resolve_health_heal(target, heal) do
+    {result, [primary_log | rest]} = SupportEffects.resolve_health_heal(target, heal)
+
+    if heal.announce_cast_id do
+      # Heal's client result handler produces both the primary floater and log.
+      [announce_effect_result(heal.announce_cast_id, heal.effect.id, target.guid, result) | rest]
+    else
+      [primary_log | rest]
+    end
+  end
+
   defp damage_cast_data(caster, victim, spell4, result),
     do: %{caster_id: caster.guid, target_id: victim.guid, spell4_id: spell4.id, combat_result: result}
 
@@ -5562,7 +5641,7 @@ defmodule BezgelorWorld.Spell.Caster do
         deferred? and announce_cast_id ->
           # The announce supplies the primary result. Multi-Hit has its own log and floater.
           result = d |> Map.delete(:multi_hit) |> Map.put(:killed_target, killed)
-          [announce_damage(announce_cast_id, effect.id, victim.guid, result) | multi_log(d, cast_data)]
+          [announce_effect_result(announce_cast_id, effect.id, victim.guid, result) | multi_log(d, cast_data)]
 
         not periodic? and Map.get(effect, :effectType) == @effect_transference ->
           [transference_log(effect, d, cast_data, caster_unit, dealt) | multi_log(d, cast_data)]
@@ -5867,7 +5946,8 @@ defmodule BezgelorWorld.Spell.Caster do
       `{:heal, guid, amount}` (`SupportEffects.heal_target/6`);
     * periodic proxy (`:proxy`): `{:proxy_tick, caster_guid, request}`, the
       aura's caster casting `periodic.spell4_id` (at the holder when that is
-      another unit), which the zone runs.
+      another unit), which the zone runs. Its descendants keep the periodic
+      origin even when their own effects are instant.
   """
   @spec periodic_tick(map(), map(), keyword()) :: [action()]
   def periodic_tick(aura, victim, opts \\ [])
@@ -5878,7 +5958,10 @@ defmodule BezgelorWorld.Spell.Caster do
     if Map.get(victim, :alive?, true) and periodic_proxy_enabled?(aura, victim),
       do: [
         {:proxy_tick, aura.caster_guid,
-         Map.merge(%{spell4_id: p.spell4_id, user_initiated: false}, target)}
+         Map.merge(
+           %{spell4_id: p.spell4_id, user_initiated: false, periodic_origin: true},
+           target
+         )}
       ],
       else: []
   end
@@ -5995,19 +6078,19 @@ defmodule BezgelorWorld.Spell.Caster do
     {logs, rest} = Enum.split_with(actions, &match?({:to_all, :server_combat_log, _}, &1))
 
     if length(logs) == 1,
-      do: [announce_damage(aura.cast_id, effect.id, victim.guid, d) | rest],
+      do: [announce_effect_result(aura.cast_id, effect.id, victim.guid, d) | rest],
       else: actions
   end
 
   defp announce_tick(actions, _aura, _effect, _victim, _info), do: actions
 
-  defp announce_damage(cast_id, effect_id, target, damage) do
+  defp announce_effect_result(cast_id, effect_id, target, result) do
     announce =
       encode(%BezgelorProtocol.Packets.World.ServerSpellEffectResultAnnounce{
         server_unique_id: cast_id,
         spell4_effect_id: effect_id,
         target_id: target,
-        results: [damage]
+        results: [result]
       })
 
     {:to_all, :server_spell_effect_result_announce, announce}
@@ -6077,6 +6160,31 @@ defmodule BezgelorWorld.Spell.Caster do
       misses ->
         packet = encode(%ServerSpellMissed{server_unique_id: cast_id, misses: misses})
         [{:to_all, ServerSpellMissed.opcode(), packet}]
+    end
+  end
+
+  # Project only heals that land now, including the extra heal. Timed actions
+  # are wrapped by on_impact/6 and use the zone's health when they arrive.
+  defp track_healing({targets, actions, proxies} = result, {_, before, _}, guid) do
+    healed =
+      for {:heal, ^guid, amount} <- Enum.drop(actions, length(before)), reduce: 0 do
+        total -> total + amount
+      end
+
+    if healed > 0 do
+      targets =
+        Enum.map(targets, fn
+          %{unit: %{guid: ^guid} = unit} = target ->
+            health = Map.get(unit, :health_after, unit.health)
+            %{target | unit: Map.put(unit, :health_after, health + healed)}
+
+          target ->
+            target
+        end)
+
+      {targets, actions, proxies}
+    else
+      result
     end
   end
 

@@ -26,8 +26,8 @@ defmodule BezgelorWorld.Spell.RuinBonusTest do
       immune = creature(2) |> with_sergeant_immunity(world)
       eligible = creature(3)
       evading = creature(4) |> Map.put(:evading?, true)
-      shielded = creature(5) |> Map.put(:invulnerable?, true)
-      targets = Enum.map([immune, eligible, evading, shielded], &%{unit: &1, flags: 4, effects: []})
+      script_shielded = creature(5) |> Map.put(:invulnerable?, true)
+      targets = Enum.map([immune, eligible, evading, script_shielded], &%{unit: &1, flags: 4, effects: []})
       {:ok, spell} = Store.get(:spells, @ruin_tier_eight)
 
       {_, actions, proxies} =

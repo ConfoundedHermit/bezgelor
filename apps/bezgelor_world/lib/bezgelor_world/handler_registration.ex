@@ -153,6 +153,8 @@ defmodule BezgelorWorld.HandlerRegistration do
     # Galactic Archive (not handled by NexusForever; BezgelorWorld.Lore.Archive)
     {:client_galactic_archive_viewed, LoreHandler.ArchiveViewed},
     {:client_galactic_archive_unlock, LoreHandler.ArchiveUnlock},
+    # Crowd control (the stunned player's directional input).
+    {:client_cc_state_stun_update, BezgelorWorld.Handler.StunBreakoutHandler},
     # Unit interaction (NexusForever ClientEntityInteractionHandler)
     {:client_entity_interact, NpcHandler},
     # Chairs (NexusForever ClientEntityInteractChairHandler)

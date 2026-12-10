@@ -259,9 +259,10 @@ defmodule BezgelorProtocol.ClientOracle.SpellPacketsTest do
 
   @cast_data %{caster_id: @caster, target_id: @caster, spell4_id: 32820, combat_result: 2}
 
-  test "ServerCombatLog heal and absorption entries" do
+  test "ServerCombatLog heal, Multi-Heal, and absorption entries" do
     for entry <- [
           {:heal, %{amount: 180, overheal: 20, effect_type: 10, cast_data: @cast_data}},
+          {:multi_heal, %{amount: 35, overheal: 15, effect_type: 10, cast_data: @cast_data}},
           {:absorption, %{amount: 640, cast_data: @cast_data}}
         ] do
       bin = ClientOracle.encode(ServerCombatLog, %ServerCombatLog{entry: entry})
@@ -281,6 +282,30 @@ defmodule BezgelorProtocol.ClientOracle.SpellPacketsTest do
         spell4_effect_id: 82_888,
         target_id: 0x4000_0001,
         results: [%{raw_damage: 6, raw_scaled_damage: 6, adjusted_damage: 5, combat_result: 2, damage_type: 2}]
+      })
+
+    assert :ok = ClientOracle.accepts?(:server_spell_effect_result_announce, bin)
+
+    assert {:error, _} =
+             ClientOracle.accepts?(:server_spell_effect_result_announce, binary_part(bin, 0, byte_size(bin) - 4))
+  end
+
+  test "ServerSpellEffectResultAnnounce carries a settled Healing Torrent result" do
+    bin =
+      ClientOracle.encode(ServerSpellEffectResultAnnounce, %ServerSpellEffectResultAnnounce{
+        server_unique_id: 42,
+        spell4_effect_id: 85_067,
+        target_id: 0x2000_0002,
+        results: [
+          %{
+            raw_damage: 1_600,
+            raw_scaled_damage: 1_600,
+            adjusted_damage: 100,
+            overkill_amount: 1_500,
+            combat_result: 2,
+            damage_type: 4
+          }
+        ]
       })
 
     assert :ok = ClientOracle.accepts?(:server_spell_effect_result_announce, bin)

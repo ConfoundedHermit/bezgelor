@@ -4136,6 +4136,7 @@
         "apps/bezgelor_world/test/spell/aura_effects_test.exs",
         "apps/bezgelor_world/test/combat/death_procs_test.exs",
         "apps/bezgelor_world/test/combat/glance_procs_test.exs",
+        "apps/bezgelor_world/test/combat/multi_heal_dual_shock_test.exs",
         "apps/bezgelor_world/test/spell/augmented_blade_cutoff_test.exs",
         "apps/bezgelor_world/test/spell/whirlwind_empower_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
@@ -4143,7 +4144,7 @@
       "special_cases": [
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@only_triggers",
          "ids": [58450, 52081, 69704], "issue": "#463",
-         "reason": "Outside Glance, the Engineer and Medic On Start passives fire only the Multi-Hit rows, and the Spellslinger passive fires only the Flame Burst critical-hit row."},
+         "reason": "Outside Glance, the Engineer On Start passive fires only its Multi-Hit row, the Medic fires only the Atomize and Dual Shock readiness rows, and the Spellslinger fires only the Flame Burst critical-hit row."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@glance_readiness_rows",
          "ids": [119202, 178862], "issue": "#708",
          "reason": "For Warrior and Engineer On Start, direct incoming Glance feeds only the Atomic Spear and Feedback readiness listeners, not the separate Feedback tier modifier. Other sources can use their own Glance rows."},
@@ -4153,15 +4154,15 @@
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@glance_start_spells",
          "ids": [46707, 58450], "issue": "#708",
          "reason": "Filter only the always-present Warrior and Engineer On Start Glance listeners, leaving other effects eligible under the generic trigger."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@multi_heal_readiness_rows",
+         "ids": [141665], "issue": "#708",
+         "reason": "The direct Multi-Heal event feeds only Medic On Start's Dual Shock readiness row. Its spell group (248) and holder prerequisite (23994) still apply."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@vital_changed_rows",
          "ids": [210339], "issue": "#550",
          "reason": "Only Augmented Blade uses the new vital-change event. Its prerequisite 37374 requires less than 250 Kinetic Energy without Overdrive, then its own child turns the toggle off."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@proc_excluded_source_bases",
          "ids": [210797, 19778, 37163], "issue": "#618",
          "reason": "Build 16042 tooltip 516890 says Whirlwind Empower is consumed by other direct damage. Exclude Whirlwind (base 19778) and its damage proxy (base 37163) only from removal proc 210797, retaining its direct-hit group 333 requirement."},
-        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex", "match": "@unavailable_readiness_prerequisites",
-         "ids": [36529], "issue": "#708",
-         "reason": "Dual Shock stays usable until the Multi-Heal event can grant its readiness aura."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex", "match": "@glance_readiness_prerequisites",
          "ids": [20897, 29798], "issue": "#708",
          "reason": "Atomic Spear and Feedback use their readiness prerequisite when innate passives and Glance procs are enabled."},
@@ -13150,9 +13151,14 @@
         "BezgelorWorld.Spell.SupportEffects"
       ],
       "tests": [
+        "apps/bezgelor_world/test/spell/assassinate_charge_refill_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
-      "special_cases": [],
+      "special_cases": [
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex", "match": "in [49_067, 49_076, 76_937, 76_946]",
+         "ids": [49067, 49076, 76937, 76946], "issue": "#708",
+         "reason": "Tooltip 506153 grants a full refill on a killing blow. Only the normal and surged damage children of Tier 8 Assassinate can earn the existing three-charge refill (Spell4 54652)."}
+      ],
       "next_experiment": "No tooltip names its columns: find the client code that reads the type, or a retail capture of one of its 9 spells.",
       "columns": {
         "dataBits00": {

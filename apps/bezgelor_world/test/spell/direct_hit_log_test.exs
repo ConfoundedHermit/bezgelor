@@ -26,8 +26,8 @@ defmodule BezgelorWorld.Spell.DirectHitLogTest do
   @nano_dart 39_581
   # Nano Virus (Stalker, base 23694): the Transference row at 300 ms and a Proxy row.
   @nano_virus 39_361
-  # Crisis Wave (Medic, Spell4Base 25579): one Heal row.
-  @crisis_wave 41_382
+  # Emission (Medic, Spell4Base 38210): its Heal lands with the Go.
+  @emission 58_841
 
   @pos {100.0, 0.0, 100.0}
 
@@ -130,9 +130,9 @@ defmodule BezgelorWorld.Spell.DirectHitLogTest do
 
   test "an instant Heal is in the ServerSpellGo and has no ServerCombatLog entry" do
     medic = player(4, %{health: 400})
-    actions = run(%{spell4_id: @crisis_wave, target_id: medic.guid}, medic, [])
+    actions = run(%{spell4_id: @emission, target_id: medic.guid}, medic, [])
 
-    assert [{_, _, @crisis_wave, amount}] = go_hits(actions)
+    assert [{_, _, @emission, amount}] = go_hits(actions)
     assert amount > 0
 
     refute Enum.any?(packets(actions), &match?({:server_combat_log, _}, &1)),

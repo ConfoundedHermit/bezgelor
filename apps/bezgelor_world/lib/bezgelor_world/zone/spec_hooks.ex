@@ -101,7 +101,8 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # Warrior's 46707 gives Breaching Strikes' Fluff 54378 on a critical hit (trigger 145), which
   # the ability's cast prerequisite (22726) asks for. The Engineer's 58450 and the Medic's 52081
   # supply their Multi-Hit rows (trigger 251; the Medic's lights Atomize), each conditioned on
-  # the ability being on the action set. Incoming Glance readies slotted Atomic Spear and Feedback
+  # the ability being on the action set. The Medic's Multi-Heal row (253) likewise readies slotted
+  # Dual Shock. Incoming Glance readies slotted Atomic Spear and Feedback
   # through the Warrior and Engineer passives (trigger 249). Other Engineer and Medic proc rows
   # stay disabled (`Spell.Procs`). The Medic's Gamma Rays trigger-12 row, for example, names only
   # its spells, so a tier-1 Gamma Rays would get the tier-8 actuator.

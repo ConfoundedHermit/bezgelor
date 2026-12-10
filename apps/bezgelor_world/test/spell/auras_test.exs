@@ -280,6 +280,16 @@ defmodule BezgelorWorld.Spell.AurasTest do
       aura(38784, id: 1, duration: 0, extra: %{proc: proc})
     end
 
+    test "Glance keeps other sources eligible without enabling the Feedback tier modifier" do
+      generic = proc_aura(249)
+      feedback_tier = generic |> Map.merge(%{spell4_id: 58_450, effect_id: 204_049})
+      {auras, _} = add(%{}, generic)
+      {filtered, _} = add(%{}, feedback_tier)
+
+      assert {_, [], [{@me, %{spell4_id: 72_838}}]} = Procs.fire(auras, :glanced, @me, @mob, 0)
+      assert {_, [], []} = Procs.fire(filtered, :glanced, @me, @mob, 0)
+    end
+
     test "a proc fires up to dataBits05 times in each dataBits04 window, and is never used up" do
       # Trigger Fingers' row: once every 500 ms (dataBits05 1, the "charge" read before).
       {auras, _} = add(%{}, proc_aura(12, times: 1, cooldown: 500))

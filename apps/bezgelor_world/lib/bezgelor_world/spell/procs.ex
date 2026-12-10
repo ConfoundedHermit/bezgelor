@@ -108,6 +108,7 @@ defmodule BezgelorWorld.Spell.Procs do
   @dealt_crit 145
   @dealt_multi_hit 251
   @glanced 249
+  @dealt_multi_heal 253
   @entered_stealth 217
   @left_stealth 218
   @spell_landed 27
@@ -119,7 +120,14 @@ defmodule BezgelorWorld.Spell.Procs do
 
   # Triggers fired for the named proc spells only (`Spell.EsperProcs`): the other rows naming them
   # stay as they were.
-  @only_spells %{@spell_landed => [51_963, 56_992], @spell_cast => [41_594], @crit_landed => [41_579, 61_006], @resource_gained => [57_786], @moved => [57_745], @stopped => [57_745]}
+  @only_spells %{
+    @spell_landed => [51_963, 56_992],
+    @spell_cast => [41_594],
+    @crit_landed => [41_579, 61_006],
+    @resource_gained => [57_786],
+    @moved => [57_745],
+    @stopped => [57_745]
+  }
 
   @targets_other [4, 12]
 
@@ -127,8 +135,8 @@ defmodule BezgelorWorld.Spell.Procs do
   # Other trigger-0 rows retain their existing behavior on creature death.
   @player_death_rows 231_582..231_590
 
-  # Selected "On Start" rows only (designed, `Zone.SpecHooks`): Engineer Multi-Hit and Glance, Medic
-  # Multi-Hit, and Spellslinger Flame Burst. Their rows on other triggers do not fire.
+  # These always-present passives expose only selected rows (Zone.SpecHooks).
+  # The Medic's Dual Shock row is gated separately by effect in enabled?/2.
   @only_triggers %{
     58_450 => [@dealt_multi_hit, @glanced],
     52_081 => [@dealt_multi_hit],
@@ -136,10 +144,12 @@ defmodule BezgelorWorld.Spell.Procs do
   }
 
   # Only the verified On Start rows listen. Other sources use their generic Glance rows.
-  # Engineer On Start also has a
-  # separate Feedback Tier 4 spell modifier on 249, which is not a readiness listener.
+  # Engineer On Start also has a separate Feedback Tier 4 modifier on 249.
   @glance_start_spells [46_707, 58_450]
   @glance_readiness_rows [119_202, 178_862]
+
+  # Medic On Start: the table filters this Dual Shock listener by source group and active bar.
+  @multi_heal_readiness_rows [141_665]
 
   # Only Augmented Blade's verified automatic shutoff listens for this event.
   @vital_changed_rows [210_339]
@@ -162,6 +172,7 @@ defmodule BezgelorWorld.Spell.Procs do
       dealt_crit: @dealt_crit,
       dealt_multi_hit: @dealt_multi_hit,
       glanced: @glanced,
+      dealt_multi_heal: @dealt_multi_heal,
       entered_stealth: @entered_stealth,
       left_stealth: @left_stealth,
       spell_landed: @spell_landed,
@@ -290,6 +301,10 @@ defmodule BezgelorWorld.Spell.Procs do
   defp enabled?(%{spell4_id: spell4_id, effect_id: effect_id}, @glanced)
        when spell4_id in @glance_start_spells,
        do: effect_id in @glance_readiness_rows
+
+  defp enabled?(aura, @dealt_multi_heal),
+    do: Map.get(aura, :effect_id) in @multi_heal_readiness_rows
+
   defp enabled?(aura, @vital_changed), do: Map.get(aura, :effect_id) in @vital_changed_rows
   defp enabled?(aura, id), do: id in Map.get(@only_triggers, Map.get(aura, :spell4_id), [id])
 

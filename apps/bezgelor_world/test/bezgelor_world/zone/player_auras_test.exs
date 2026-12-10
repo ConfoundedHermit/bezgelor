@@ -351,6 +351,47 @@ defmodule BezgelorWorld.Zone.PlayerAurasTest do
       assert after_regen(warrior(900.0, 1_500), false) == 860.0
     end
 
+    test "only an actual Kinetic Energy gain restarts the drain clock" do
+      {info, _} = PlayerResources.enter(info(), @guid)
+      cap = info.properties[10]
+      dash = Vital.dash()
+      {info, _} = PlayerResources.modify_vital(info, @guid, 6, cap, nil)
+      assert info.vitals[6] == cap
+
+      # Backdate the real gain so an accidental refresh cannot share its timestamp.
+      gain_at = info.kinetic_gain_at - 1_500
+      due = gain_at + 1_500
+      info = %{info | kinetic_gain_at: gain_at}
+      assert {^info, []} = PlayerResources.modify_vital(info, @guid, 6, 1, nil)
+
+      {info, _} = PlayerResources.modify_vital(info, @guid, dash, -100, nil)
+      {refilled, _} = PlayerResources.modify_vital(info, @guid, dash, 50, nil)
+      assert refilled.vitals[dash] > info.vitals[dash]
+      assert refilled.kinetic_gain_at == gain_at
+
+      {fighting, _} = PlayerResources.regen(refilled, @guid, true, 1_000, due)
+      assert fighting.vitals[6] == cap - 40
+      assert fighting.kinetic_drain_at == due
+
+      # A recent combat exit does not postpone the same first drain.
+      exited = Map.put(refilled, :left_combat_at, due - 1)
+      {exited, _} = PlayerResources.regen(exited, @guid, false, 1_000, due)
+      assert exited.vitals[6] == fighting.vitals[6]
+      assert exited.kinetic_gain_at == gain_at
+
+      # A partly clamped refill still increases the balance and starts a new grace period.
+      {rebuilt, _} = PlayerResources.modify_vital(fighting, @guid, 6, 50, nil)
+      assert rebuilt.vitals[6] == cap
+      assert rebuilt.kinetic_gain_at >= due
+      refute Map.has_key?(rebuilt, :kinetic_drain_at)
+
+      due_again = rebuilt.kinetic_gain_at + 1_500
+      {waiting, _} = PlayerResources.regen(rebuilt, @guid, true, 1_000, due_again - 1)
+      assert waiting.vitals[6] == cap
+      {drained, _} = PlayerResources.regen(waiting, @guid, true, 1_000, due_again)
+      assert drained.vitals[6] == cap - 40
+    end
+
     test "not under Overdrive (42908), and the Energy Decay AMPs' property 117 scales it" do
       overdrive = %{auras: %{1 => aura(42_908, 1)}}
       assert after_regen(warrior(500.0, 5_000, overdrive), true) == 500.0

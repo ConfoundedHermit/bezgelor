@@ -270,7 +270,7 @@ defmodule BezgelorWorld.Spell.Auras do
   goes away cleanly.
 
   `stacks: n` subtracts that many stacks per selected application, removing
-  the application only if no stacks remain.
+  the application only if no stacks remain. `one_stack: true` is shorthand for one.
   """
   @spec remove(t(), (aura() -> boolean()) | term(), atom(), keyword()) :: {t(), [event()]}
   def remove(auras, fun, reason, opts \\ []) do

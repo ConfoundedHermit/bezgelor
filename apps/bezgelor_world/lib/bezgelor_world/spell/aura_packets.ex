@@ -29,6 +29,7 @@ defmodule BezgelorWorld.Spell.AuraPackets do
     ServerCombatLog,
     ServerEntityCCStateRemove,
     ServerEntityCCStateSet,
+    ServerSpellUpdateEffectDuration,
     ServerSpellBuffRemove,
     ServerSpellBuffRemoveSingle,
     ServerSpellBuffsUpdate
@@ -120,7 +121,9 @@ defmodule BezgelorWorld.Spell.AuraPackets do
         buffs: [%{server_unique_id: Map.get(aura, :cast_id, 0), target_id: guid, count: count}]
       })
 
-  defp cc_set(guid, aura),
+  @doc "Encode the control-state Set for an already known spell effect."
+  @spec cc_set(non_neg_integer(), map()) :: {atom(), binary()}
+  def cc_set(guid, aura),
     do:
       encode(%ServerEntityCCStateSet{
         unit_id: guid,
@@ -128,13 +131,27 @@ defmodule BezgelorWorld.Spell.AuraPackets do
         spell_effect_unique_id: aura.effect_unique_id
       })
 
-  defp cc_remove(guid, aura),
+  @doc "Encode the exact control-state removal for one aura effect."
+  @spec cc_remove(non_neg_integer(), map(), boolean()) :: {atom(), binary()}
+  def cc_remove(guid, aura, removed \\ true),
     do:
       encode(%ServerEntityCCStateRemove{
         unit_id: guid,
         cc_type: aura.cc_state,
         spell_cast_unique_id: Map.get(aura, :cast_id, 0),
-        spell_effect_unique_id: aura.effect_unique_id
+        spell_effect_unique_id: aura.effect_unique_id,
+        removed: removed
+      })
+
+  @doc "Update the client's remaining lifetime for an existing aura effect."
+  @spec update_effect_duration(non_neg_integer(), map(), non_neg_integer()) :: {atom(), binary()}
+  def update_effect_duration(guid, aura, remaining),
+    do:
+      encode(%ServerSpellUpdateEffectDuration{
+        server_unique_id: Map.get(aura, :cast_id, 0),
+        spell_effect_unique_id: aura.effect_unique_id,
+        time_remaining: remaining,
+        target_unit_id: guid
       })
 
   # CCStates.ccStateDiminishingReturnsId by CCState (0 for none).

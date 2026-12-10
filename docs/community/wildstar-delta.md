@@ -13,7 +13,7 @@ Of the **25,982** pieces of generated data on this page, **3,747** (14.4%) come 
 | **derived** | Worked out from client data by a rule we wrote | 13,235 | 50.9% |
 | **guess** | Nothing retail says; extrapolated or designed, with the reasoning given | 9,000 | 34.6% |
 
-Besides the data, 2,249 behaviours and numbers are chosen in code (a swing timer, a respawn delay, a price formula); 603 of them are guesses or still to be tuned.
+Besides the data, 2,250 behaviours and numbers are chosen in code (a swing timer, a respawn delay, a price formula); 603 of them are guesses or still to be tuned.
 
 ## Contents
 
@@ -111,7 +111,7 @@ The weakest areas are the ones with the most guesses. The last column counts the
 
 | Area | Reference | Derived | Guess | Guessed | Chosen in code (guess / all) |
 |---|---:|---:|---:|---:|---:|
-| [Combat and classes](#combat-and-classes) | 2,281 | 0 | 0 | 0.0% | 48 / 297 |
+| [Combat and classes](#combat-and-classes) | 2,281 | 0 | 0 | 0.0% | 48 / 298 |
 | [Quests, paths and progression](#quests-paths-and-progression) | 162 | 313 | 329 | 40.9% | 37 / 235 |
 | [New player experience](#new-player-experience) | 0 | 63 | 107 | 62.9% | 5 / 23 |
 | [Open world and spawns](#open-world-and-spawns) | 299 | 1,992 | 255 | 10.0% | 37 / 184 |
@@ -122,7 +122,7 @@ The weakest areas are the ones with the most guesses. The last column counts the
 | [Housing](#housing) | 0 | 440 | 0 | 0.0% | 3 / 37 |
 | [Social](#social) | 0 | 0 | 0 | - | 12 / 102 |
 | [Server and tooling](#server-and-tooling) | 0 | 1 | 1 | 50.0% | 361 / 812 |
-| **All** | 3,747 | 13,235 | 9,000 | 34.6% | 603 / 2,249 |
+| **All** | 3,747 | 13,235 | 9,000 | 34.6% | 603 / 2,250 |
 
 ## Combat and classes
 
@@ -134,7 +134,7 @@ The spells unscripted creatures cast besides their auto-attack: the archived Jab
 
 ### Combat and classes: chosen in code
 
-297 entries in the [designed-values register](../design/designed-values.md): 48 guess or to tune, 188 designed with a stated basis, 17 deviations from NexusForever, 44 taken from the client.
+298 entries in the [designed-values register](../design/designed-values.md): 48 guess or to tune, 189 designed with a stated basis, 17 deviations from NexusForever, 44 taken from the client.
 
 | Register area | Entries | Guess or to tune | Designed | NF deviation | From the client |
 |---|---:|---:|---:|---:|---:|
@@ -147,7 +147,7 @@ The spells unscripted creatures cast besides their auto-attack: the archived Jab
 | Movement: position save | 3 | 2 | 1 | 0 | 0 |
 | Movement: search squares | 3 | 1 | 2 | 0 | 0 |
 | Movement: sprint and dash | 15 | 2 | 11 | 0 | 2 |
-| Spells: auras and effects | 109 | 13 | 76 | 2 | 18 |
+| Spells: auras and effects | 110 | 13 | 77 | 2 | 18 |
 
 The guesses and the values still to tune:
 
