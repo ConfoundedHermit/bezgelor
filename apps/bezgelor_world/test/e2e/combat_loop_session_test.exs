@@ -253,6 +253,13 @@ defmodule BezgelorWorld.E2E.CombatLoopSessionTest do
     assert Repo.get(InventoryItem, p.chest.id).durability < 100
     TestClient.close(client)
 
+    # The server stores where the player logged out when the connection ends, and drops the session
+    # last (BezgelorProtocol.Connection.terminate/2): wait for that, or it overwrites the place below.
+    BezgelorWorld.TestHelpers.wait_until(
+      fn -> BezgelorWorld.WorldManager.get_session(p.account.id) == nil end,
+      10_000
+    )
+
     # 6. Repair at Gallow's armorer.
     {:ok, _} =
       Characters.update_position(Characters.get_character(p.character.id), %{
@@ -263,7 +270,6 @@ defmodule BezgelorWorld.E2E.CombatLoopSessionTest do
         location_z: elem(@armorer, 2)
       })
 
-    Process.sleep(1_000)
     client = enter(ctx.port, %{p | zone: 21})
 
     armorer =
