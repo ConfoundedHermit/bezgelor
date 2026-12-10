@@ -62,6 +62,19 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
     {:ok, account: account, email: email, session_key: session_key, character: character}
   end
 
+  # The mount's ServerEntityCreate (a vehicle unit, BezgelorCore.EntityId): a creature coming into view, such as a
+  # yeti respawning after an earlier test, may be created first; its packet stays out of the way.
+  defp expect_vehicle_create(client, tries \\ 20) do
+    {client, create} = TestClient.expect(client, :server_entity_create, 10_000)
+    <<guid::little-32, _::binary>> = create
+
+    cond do
+      BezgelorCore.EntityId.type(guid) == :vehicle -> {client, guid}
+      tries > 1 -> expect_vehicle_create(client, tries - 1)
+      true -> flunk("no vehicle unit created")
+    end
+  end
+
   defp log_in(ctx) do
     ctx.port
     |> TestClient.connect()
@@ -845,8 +858,7 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
     # The player's own cast: ServerSpellConfirmCast for client cast 1 (#393).
     {client, confirm} = TestClient.expect(client, :server_spell_confirm_cast)
     assert <<1::little-32, _::binary>> = confirm
-    {client, create} = TestClient.expect(client, :server_entity_create, 10_000)
-    <<mount::little-32, _::binary>> = create
+    {client, mount} = expect_vehicle_create(client)
     {client, _} = TestClient.expect(client, :server089b)
     {client, _} = TestClient.expect(client, :server_vehicle_passenger_add)
     {client, control} = TestClient.expect(client, :server_movement_control)
