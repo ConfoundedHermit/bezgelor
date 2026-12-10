@@ -23,6 +23,7 @@ defmodule BezgelorWorld.Portal do
   alias BezgelorProtocol.{PacketWriter, Teleport}
   alias BezgelorProtocol.Packets.World.ServerRealmBroadcast
   alias BezgelorWorld.{Services, WorldManager}
+  alias BezgelorWorld.Ability.EntryGuard
   alias BezgelorWorld.Zone.InstanceSupervisor
 
   require Logger
@@ -442,7 +443,7 @@ defmodule BezgelorWorld.Portal do
         {:error, :no_character}
 
       character ->
-        character = %{id: character.id, class: character.class, level: character.level || 1}
+        character = %{character | level: character.level || 1}
 
         with {:ok, state} <- BezgelorWorld.Ability.Persistence.fetch(character) do
           {:ok, BezgelorWorld.Ability.View.summary(state, character),
@@ -455,15 +456,12 @@ defmodule BezgelorWorld.Portal do
   Change a character's action sets (`BezgelorWorld.Zone.SpecHooks.admin/3`
   has the actions: `{:reset, :amps | :tiers | :sets}`, `{:unlock_spec, n}`,
   `{:lock_spec, n}`, `{:bonus, power, tier_points}`, `{:unlock_amp, id}`). An online player's client is told at once; an offline
-  character's stored state is edited. The LiveView writes the audit log.
+  character's stored state is edited. An edit that overlaps login is refused.
+  The LiveView writes the audit log.
   """
   @spec ability_command(non_neg_integer(), term()) :: :ok | {:error, term()}
   def ability_command(character_id, action) do
-    result =
-      case WorldManager.get_session_by_character(character_id) do
-        nil -> offline_ability_command(character_id, action)
-        session -> online_ability_command(session, action)
-      end
+    result = guarded_ability_command(character_id, action)
 
     Logger.info("[Portal] Ability #{inspect(action)} for character #{character_id}: #{inspect(result)}")
 
@@ -474,6 +472,23 @@ defmodule BezgelorWorld.Portal do
     })
 
     result
+  end
+
+  defp guarded_ability_command(character_id, action) do
+    case EntryGuard.claim(character_id) do
+      :ok ->
+        try do
+          case WorldManager.get_session_by_character(character_id) do
+            nil -> offline_ability_command(character_id, action)
+            session -> online_ability_command(session, action)
+          end
+        after
+          EntryGuard.release(character_id)
+        end
+
+      {:error, :busy} ->
+        {:error, :zone_unavailable}
+    end
   end
 
   defp online_ability_command(%{zone_id: zone_id, entity_guid: guid} = session, action)
@@ -495,12 +510,7 @@ defmodule BezgelorWorld.Portal do
         {:error, :no_character}
 
       character ->
-        character = %{id: character.id, class: character.class, level: character.level || 1}
-
-        with {:ok, state} <- BezgelorWorld.Ability.Persistence.fetch(character) do
-          new = BezgelorWorld.Zone.SpecHooks.admin_change(state, action)
-          BezgelorWorld.Ability.Persistence.save(character_id, new)
-        end
+        BezgelorWorld.Zone.SpecHooks.admin_offline(%{character | level: character.level || 1}, action)
     end
   end
 

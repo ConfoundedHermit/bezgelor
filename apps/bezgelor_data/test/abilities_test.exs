@@ -1,7 +1,7 @@
 defmodule BezgelorData.AbilitiesTest do
   use ExUnit.Case, async: true
 
-  alias BezgelorData.{Abilities, Amps}
+  alias BezgelorData.{Abilities, Amps, Store}
 
   # Relentless Strikes: Spell4Base 18309 has nine tiers (Spell4 32078, 48040 ... 48050).
   @relentless 18309
@@ -71,10 +71,12 @@ defmodule BezgelorData.AbilitiesTest do
   end
 
   describe "AMP power" do
-    test "none before level 10, then 7 at level 10 and one more a level" do
+    test "the loaded formula gives 7 at level 10 and one more a level" do
+      assert {:ok, _} = Store.get_game_formula(942)
       assert Abilities.amp_power(9) == 0
       assert Abilities.amp_power(10) == 7
       assert Abilities.amp_power(15) == 12
+      assert Abilities.amp_power(16) == 13
       assert Abilities.amp_power(50) == 47
     end
 

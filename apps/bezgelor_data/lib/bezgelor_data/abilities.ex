@@ -39,9 +39,9 @@ defmodule BezgelorData.Abilities do
   # The action set message carries 48 slots: 12 LAS slots, three 12-slot bars.
   @action_slots 48
 
-  # GameFormula 942 (AMP power) fallbacks, the client's own defaults.
+  # Build 16042 GameFormula 942 values when the row is unavailable.
   @amp_start_level 10
-  @amp_base_power 4
+  @amp_base_power 7
   @amp_per_level 1.0
 
   @doc "Action sets (specs) a character can have."

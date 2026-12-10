@@ -193,8 +193,10 @@ defmodule BezgelorProtocol.MapEntry do
         # Spell cooldowns the zone instance's caster starts with (deadlines):
         # the Recall cooldown survives a logout.
         carried_cooldowns: carried_deadlines(state, cooldowns),
+        # Every inventory rebuild starts a new slot layout, even on the same map.
+        map_entry_ref: make_ref(),
         # Ability inventory order: a cast's BagIndex indexes this list.
-        abilities: AbilityPackets.abilities(character),
+        abilities: AbilityPackets.abilities(character, AbilityPackets.active_amp_ids(spec)),
         # Unlocked mount spells, from Ability slot AbilityPackets.mount_slot_base().
         mount_abilities: AbilityPackets.mount_abilities(character)
       })
