@@ -17,20 +17,22 @@ defmodule BezgelorDb.ActionSets do
       set = %{
         slots: %{slot => spell4_base_id},   # abilities, slots 0..11
         tiers: %{spell4_base_id => tier},   # tier held by each placed ability (tier 1 omitted)
+        preferred_tiers: %{spell4_base_id => tier}, # optional last accepted allocation when ranks are dormant
         amps: [eldan_augmentation_id],
         shortcuts: %{slot => {type, object_id}}  # item / macro / game command shortcuts, slots 12..47
       }
 
-  Saves write the whole state in one transaction, together with the credit
+  Saves and partial edits run in one transaction, together with the credit
   debit when the change has a price.
   """
 
   import Ecto.Query
 
-  alias BezgelorDb.{Repo, WriteBehind}
+  alias BezgelorDb.{Characters, Repo, WriteBehind}
   alias BezgelorDb.Schema.{ActionSet, Character, CharacterAbilityState, CharacterCurrency}
 
   @type set :: %{
+          optional(:preferred_tiers) => %{non_neg_integer() => pos_integer()},
           slots: %{non_neg_integer() => non_neg_integer()},
           tiers: %{non_neg_integer() => pos_integer()},
           amps: [non_neg_integer()],
@@ -48,6 +50,14 @@ defmodule BezgelorDb.ActionSets do
         }
 
   @max_specs 4
+  @choices [active: :active_spec, innate: :innate_index]
+  @progression [
+    unlocked_specs: :unlocked_specs,
+    unlocked_amps: :unlocked_amps,
+    bonus_power: :bonus_amp_power,
+    bonus_tier_points: :bonus_tier_points,
+    last_switch_at: :last_spec_change_at
+  ]
 
   @doc "A state with nothing saved."
   @spec new_state() :: state()
@@ -68,6 +78,13 @@ defmodule BezgelorDb.ActionSets do
   @spec empty_set() :: set()
   def empty_set, do: %{slots: %{}, tiers: %{}, amps: [], shortcuts: %{}}
 
+  @doc "Keep only preferred ranks that still have a saved rank, omitting an empty preference."
+  @spec normalize_preferred_tiers(set()) :: set()
+  def normalize_preferred_tiers(set) do
+    preferred = Map.take(Map.get(set, :preferred_tiers) || %{}, Map.keys(set.tiers))
+    if preferred == %{}, do: Map.delete(set, :preferred_tiers), else: Map.put(set, :preferred_tiers, preferred)
+  end
+
   @doc "The character's saved state (`new_state/0` for one with nothing saved)."
   @spec load(integer()) :: state()
   def load(character_id) do
@@ -75,13 +92,15 @@ defmodule BezgelorDb.ActionSets do
       from(a in ActionSet, where: a.character_id == ^character_id)
       |> Repo.all()
       |> Map.new(fn set ->
-        {set.spec_index,
-         %{
-           slots: int_keys(set.slots),
-           tiers: int_keys(set.tiers),
-           amps: set.amps,
-           shortcuts: Map.new(set.shortcuts, fn {slot, [type, id]} -> {to_int(slot), {type, id}} end)
-         }}
+        saved = %{
+          slots: int_keys(set.slots),
+          tiers: int_keys(set.tiers),
+          preferred_tiers: int_keys(set.preferred_tiers || %{}),
+          amps: set.amps,
+          shortcuts: Map.new(set.shortcuts, fn {slot, [type, id]} -> {to_int(slot), {type, id}} end)
+        }
+
+        {set.spec_index, normalize_preferred_tiers(saved)}
       end)
 
     {active, innate} =
@@ -144,11 +163,23 @@ defmodule BezgelorDb.ActionSets do
   @spec save_with_charge(integer(), state(), pos_integer()) ::
           {:ok, non_neg_integer()} | {:error, term()}
   def save_with_charge(character_id, state, price) when is_integer(price) and price > 0 do
-    # Drain queued currency gains before locking the character and wallet.
-    with :ok <- WriteBehind.flush(character_id, [:currency]) do
+    with :ok <- flush_currency(character_id, price) do
       save_transaction(character_id, state, price)
     end
   end
+
+  @doc "Apply a partial edit to the saved build under its character lock, charging in the same transaction."
+  @spec edit(integer(), (state() -> map()), non_neg_integer()) ::
+          {:ok, non_neg_integer() | nil} | {:error, term()}
+  def edit(character_id, patch, price) do
+    with :ok <- flush_currency(character_id, price) do
+      save_transaction(character_id, patch, price)
+    end
+  end
+
+  # Drain queued currency gains before locking the character and wallet.
+  defp flush_currency(_character_id, 0), do: :ok
+  defp flush_currency(character_id, _price), do: WriteBehind.flush(character_id, [:currency])
 
   defp debit!(_character_id, 0, _now), do: nil
 
@@ -166,24 +197,40 @@ defmodule BezgelorDb.ActionSets do
     end
   end
 
-  defp save_transaction(character_id, state, price) do
+  defp save_transaction(character_id, state_or_patch, price) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     Repo.transaction(fn ->
-      # Match salvage and crafting: take the character lock before the wallet.
-      from(c in Character, where: c.id == ^character_id)
-      |> Repo.update_all(set: [active_spec: state.active, innate_index: state.innate])
+      state = resolve_patch(character_id, state_or_patch)
+      choices = rename_fields(state, @choices)
+
+      if choices != %{} do
+        # A full save takes the character lock here, before the wallet.
+        from(c in Character, where: c.id == ^character_id)
+        |> Repo.update_all(set: Keyword.new(choices))
+      end
 
       balance = debit!(character_id, price, now)
 
-      for {spec, set} <- state.sets, spec in 0..(@max_specs - 1) do
-        attrs = %{
-          slots: Map.new(set.slots, fn {slot, base} -> {Integer.to_string(slot), base} end),
-          tiers: Map.new(set.tiers, fn {base, tier} -> {Integer.to_string(base), tier} end),
-          amps: set.amps,
-          shortcuts:
-            Map.new(set.shortcuts, fn {slot, {type, id}} -> {Integer.to_string(slot), [type, id]} end)
-        }
+      for {spec, set} <- Map.get(state, :sets, %{}), spec in 0..(@max_specs - 1) do
+        # A full replacement with no preference clears it. A partial edit only
+        # writes it when the patch explicitly includes it.
+        set =
+          if is_function(state_or_patch, 1),
+            do: set,
+            else: set |> normalize_preferred_tiers() |> Map.put_new(:preferred_tiers, %{})
+
+        attrs =
+          set
+          |> Map.replace_lazy(:slots, &string_keys/1)
+          |> Map.replace_lazy(:tiers, &string_keys/1)
+          |> Map.replace_lazy(:preferred_tiers, fn
+            preference when map_size(preference) > 0 -> string_keys(preference)
+            _ -> nil
+          end)
+          |> Map.replace_lazy(:shortcuts, fn shortcuts ->
+            Map.new(shortcuts, fn {slot, {type, id}} -> {Integer.to_string(slot), [type, id]} end)
+          end)
 
         %ActionSet{}
         |> ActionSet.changeset(Map.merge(attrs, %{character_id: character_id, spec_index: spec}))
@@ -193,20 +240,16 @@ defmodule BezgelorDb.ActionSets do
         )
       end
 
-      progression = %{
-        unlocked_specs: mask_from_specs(state.unlocked_specs),
-        unlocked_amps: state.unlocked_amps,
-        bonus_amp_power: state.bonus_power,
-        bonus_tier_points: state.bonus_tier_points,
-        last_spec_change_at: state.last_switch_at
-      }
+      progression = state |> rename_fields(@progression) |> Map.replace_lazy(:unlocked_specs, &mask_from_specs/1)
 
-      %CharacterAbilityState{}
-      |> CharacterAbilityState.changeset(Map.put(progression, :character_id, character_id))
-      |> Repo.insert!(
-        on_conflict: [set: Keyword.new(progression) ++ [updated_at: now]],
-        conflict_target: [:character_id]
-      )
+      if progression != %{} do
+        %CharacterAbilityState{}
+        |> CharacterAbilityState.changeset(Map.put(progression, :character_id, character_id))
+        |> Repo.insert!(
+          on_conflict: [set: Keyword.new(progression) ++ [updated_at: now]],
+          conflict_target: [:character_id]
+        )
+      end
 
       balance
     end)
@@ -214,6 +257,19 @@ defmodule BezgelorDb.ActionSets do
     error -> {:error, error}
   catch
     :exit, reason -> {:error, reason}
+  end
+
+  defp resolve_patch(character_id, patch) when is_function(patch, 1) do
+    case Characters.lock_for_write(character_id) do
+      :ok -> patch.(load(character_id))
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp resolve_patch(_character_id, state), do: state
+
+  defp rename_fields(state, names) do
+    for {key, column} <- names, {:ok, value} <- [Map.fetch(state, key)], into: %{}, do: {column, value}
   end
 
   @doc "The bitmask of unlocked action sets for a list of set indexes."
@@ -227,6 +283,7 @@ defmodule BezgelorDb.ActionSets do
   end
 
   defp int_keys(map), do: Map.new(map, fn {k, v} -> {to_int(k), v} end)
+  defp string_keys(map), do: Map.new(map, fn {k, v} -> {Integer.to_string(k), v} end)
 
   defp to_int(key) when is_integer(key), do: key
   defp to_int(key) when is_binary(key), do: String.to_integer(key)

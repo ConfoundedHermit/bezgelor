@@ -292,10 +292,18 @@ defmodule BezgelorWorld.Zone.Instance do
   @doc """
   Remove a player that is teleporting: like `leave/2`, and also returns its
   running spell cooldowns (`%{spell4_id => remaining_ms}`) for the destination.
+  With `:with_spec`, include the active action set at the moment it left.
   """
   @spec transfer_out({non_neg_integer(), instance_id()}, non_neg_integer()) ::
           {:ok, Entity.t(), map()} | :error
-  def transfer_out({zone_id, instance_id}, guid) do
+  def transfer_out(zone, guid) do
+    with {:ok, entity, cooldowns, _active_spec} <- transfer_out(zone, guid, :with_spec),
+         do: {:ok, entity, cooldowns}
+  end
+
+  @spec transfer_out({non_neg_integer(), instance_id()}, non_neg_integer(), :with_spec) ::
+          {:ok, Entity.t(), map(), non_neg_integer()} | :error
+  def transfer_out({zone_id, instance_id}, guid, :with_spec) do
     GenServer.call(via_tuple(zone_id, instance_id), {:transfer_out, guid}, @call_timeout)
   end
 
@@ -931,10 +939,15 @@ defmodule BezgelorWorld.Zone.Instance do
   def spec_grant({zone_id, instance_id}, guid, grant),
     do: GenServer.cast(via_tuple(zone_id, instance_id), {:spec_grant, guid, grant})
 
-  @doc "An administrator's change to a player's action sets (`SpecHooks.admin/3`)."
-  @spec spec_admin({non_neg_integer(), instance_id()}, non_neg_integer(), term()) ::
+  @doc "An administrator's change to a player's action sets (`SpecHooks.admin/4`)."
+  @spec spec_admin(
+          {non_neg_integer(), instance_id()},
+          non_neg_integer(),
+          term(),
+          pos_integer() | nil
+        ) ::
           :ok | {:error, term()}
-  def spec_admin({zone_id, instance_id}, guid, action) do
+  def spec_admin({zone_id, instance_id}, guid, action, stored_level \\ nil) do
     # The queue timeout and the zone compete to claim the pending request (0).
     # Once the zone has started (1), wait for the result so a committed edit is audited.
     claim = :atomics.new(1, [])
@@ -942,7 +955,7 @@ defmodule BezgelorWorld.Zone.Instance do
     request =
       :gen_server.send_request(
         via_tuple(zone_id, instance_id),
-        {:spec_admin, guid, action, claim}
+        {:spec_admin, guid, action, stored_level, claim}
       )
 
     case :gen_server.wait_response(request, @call_timeout) do
@@ -2564,10 +2577,10 @@ defmodule BezgelorWorld.Zone.Instance do
   end
 
   @impl true
-  def handle_call({:spec_admin, guid, action, claim}, _from, state) do
+  def handle_call({:spec_admin, guid, action, stored_level, claim}, _from, state) do
     case :atomics.compare_exchange(claim, 1, 0, 1) do
       :ok ->
-        {reply, state} = SpecHooks.admin(state, guid, action)
+        {reply, state} = SpecHooks.admin(state, guid, action, stored_level)
         {:reply, reply, state}
 
       2 ->
@@ -2603,11 +2616,11 @@ defmodule BezgelorWorld.Zone.Instance do
 
   def handle_call({:transfer_out, guid}, _from, state) do
     case {Map.get(state.entities, guid), Map.get(state.player_info, guid)} do
-      {%Entity{type: :player} = entity, %{caster: caster}} ->
+      {%Entity{type: :player} = entity, %{caster: caster, spec: spec}} ->
         cooldowns = Caster.remaining_cooldowns(caster, System.monotonic_time(:millisecond))
         state = end_casts_on_leave(state, guid)
         state = duel_hook(state, &DuelHooks.left(&1, guid, :teleport))
-        {:reply, {:ok, entity, cooldowns}, drop_player(state, guid, :disconnect)}
+        {:reply, {:ok, entity, cooldowns, spec.active}, drop_player(state, guid, :disconnect)}
 
       _ ->
         {:reply, :error, state}

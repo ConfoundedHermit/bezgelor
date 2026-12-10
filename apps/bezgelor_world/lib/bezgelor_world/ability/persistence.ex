@@ -8,6 +8,7 @@ defmodule BezgelorWorld.Ability.Persistence do
   which read the database) always see the last state.
   """
 
+  alias BezgelorData.Abilities
   alias BezgelorDb.ActionSets
   alias BezgelorProtocol.AbilityPackets
   alias BezgelorWorld.Ability.Wallet
@@ -79,9 +80,10 @@ defmodule BezgelorWorld.Ability.Persistence do
     case store() do
       :memory ->
         ensure_table()
+        sets = Map.new(state.sets, fn {index, set} -> {index, ActionSets.normalize_preferred_tiers(set)} end)
 
         with {:ok, []} <- Wallet.charge(character_id, price) do
-          :ets.insert(@table, {character_id, state})
+          :ets.insert(@table, {character_id, %{state | sets: sets}})
           {:ok, nil}
         end
 
@@ -94,20 +96,143 @@ defmodule BezgelorWorld.Ability.Persistence do
     end
   end
 
-  @doc "Save a progression item grant only with the item's consumption."
-  def save_with_item(character_id, state, use) do
+  @doc "Save an effective edit at the live level, preserving saved choices compatible with it."
+  @spec edit(map(), ActionSets.state(), ActionSets.state(), non_neg_integer()) ::
+          {:ok, non_neg_integer() | nil} | {:error, :insufficient | :storage_unavailable}
+  def edit(%{id: character_id} = character, before, edited, price \\ 0) do
+    # Inventory lookup can wait for queued writes that need the character lock.
+    gadget = gadget_for_edit(character, before, edited)
+    patch = fn saved -> edit_patch(saved, before, edited, character, gadget) end
+
     case store() do
       :db ->
-        ItemUse.consume_with(use, fn -> save(character_id, state) end)
+        save_result(character_id, ActionSets.edit(character_id, patch, price))
+
+      :memory ->
+        saved = memory_state(%{id: character_id})
+        changes = patch.(saved)
+        sets = Map.merge(saved.sets, changes.sets, fn _index, set, fields -> Map.merge(set, fields) end)
+        save(character_id, %{Map.merge(saved, changes) | sets: sets}, price)
+    end
+  end
+
+  @doc "Persist a progression item edit only with the item's consumption."
+  def edit_with_item(character_id, before, edited, use) do
+    persist = fn -> with {:ok, nil} <- edit(%{id: character_id}, before, edited), do: :ok end
+
+    case store() do
+      :db ->
+        ItemUse.consume_with(use, persist)
 
       :memory ->
         # The test store cannot join SQL. Update it only after the inventory commits.
-        with {:ok, receipt} <- ItemUse.consume_with(use, fn -> :ok end),
-             :ok <- save(character_id, state) do
-          {:ok, receipt}
-        end
+        with {:ok, receipt} <- ItemUse.consume_with(use, fn -> :ok end), :ok <- persist.(), do: {:ok, receipt}
     end
   end
+
+  defp gadget_for_edit(character, before, edited) do
+    if Enum.any?(edited.sets, fn {index, set} ->
+         old = Map.get(before.sets, index, ActionSets.empty_set())
+         map_size(set.tiers) > 0 and allocation_changed?(old, set)
+       end),
+       do: AbilityPackets.equipped_gadget_base(character)
+  end
+
+  defp edit_patch(saved, before, edited, character, gadget) do
+    context = {character, edited.bonus_power, edited.bonus_tier_points, gadget}
+
+    sets =
+      for {index, new_set} <- edited.sets,
+          old_set = Map.get(before.sets, index, ActionSets.empty_set()),
+          old_set != new_set,
+          fields = set_patch(saved.sets[index], old_set, new_set, context),
+          fields != %{},
+          into: %{},
+          do: {index, fields}
+
+    before
+    |> changed_fields(Map.delete(edited, :sets))
+    |> Map.put(:sets, sets)
+  end
+
+  # The first edit of an unsaved bar also keeps its starter slots.
+  defp set_patch(nil, _before, edited, _context), do: edited
+
+  defp set_patch(saved, before, edited, {character, bonus_power, bonus_tiers, gadget}) do
+    slots = merge_slots(saved.slots, before.slots, edited.slots)
+    placed = Map.values(slots)
+    removed = Enum.reject(Map.values(saved.slots), &(&1 in placed))
+
+    fields = %{
+      slots: slots,
+      tiers: saved.tiers |> merge_entries(before.tiers, edited.tiers) |> Map.drop(removed),
+      amps: if(before.amps == edited.amps, do: saved.amps, else: edited.amps),
+      shortcuts: merge_entries(saved.shortcuts, before.shortcuts, edited.shortcuts)
+    }
+
+    fields =
+      protect_entry_tiers(fields, before, edited, character, bonus_power, bonus_tiers, gadget)
+
+    previous = Map.get(saved, :preferred_tiers, %{})
+
+    # Eligibility may change later without a set edit. Remember the accepted
+    # ranks when the raw set also holds dormant ranks that could return.
+    preferred =
+      cond do
+        before.tiers == edited.tiers -> Map.take(previous, Map.keys(fields.tiers))
+        fields.tiers == edited.tiers -> %{}
+        true -> edited.tiers
+      end
+
+    changed_fields(Map.put(saved, :preferred_tiers, previous), Map.put(fields, :preferred_tiers, preferred))
+  end
+
+  defp allocation_changed?(before, edited),
+    do: before.amps != edited.amps or before.slots != edited.slots or before.tiers != edited.tiers
+
+  defp protect_entry_tiers(set, before, edited, character, bonus_power, bonus_tiers, gadget) do
+    level = character.level
+
+    # A saved slot can become eligible on entry without appearing on the live bar yet.
+    # Only read entry visibility when the level-capped ranks could exceed the budget.
+    with true <- allocation_changed?(before, edited) and map_size(edited.tiers) > 0,
+         capped = Map.new(set.tiers, fn {base, tier} -> {base, Abilities.tier_at_level(tier, level)} end),
+         true <- Abilities.available_tier_points(level, bonus_tiers, capped) < 0,
+         eligible = AbilityPackets.eligible_saved_tiers(set, character, bonus_power, gadget),
+         true <- Abilities.available_tier_points(level, bonus_tiers, eligible) < 0 do
+      %{set | tiers: keep_compatible_tiers(set.tiers, edited.tiers, Map.keys(eligible), level)}
+    else
+      false -> set
+    end
+  end
+
+  defp keep_compatible_tiers(tiers, edited, visible, level) do
+    compatible =
+      Map.filter(tiers, fn {base, tier} ->
+        base not in visible or Abilities.tier_at_level(tier, level) == Map.get(edited, base, 1)
+      end)
+
+    Map.merge(edited, compatible)
+  end
+
+  defp merge_slots(saved, before, edited) when before == edited, do: saved
+
+  defp merge_slots(saved, before, edited) do
+    # If a spell is placed in a new slot, its dormant placement must not duplicate it.
+    edited_positions = Map.new(changed_fields(before, edited), fn {slot, base} -> {base, slot} end)
+
+    saved
+    |> merge_entries(before, edited)
+    |> Map.reject(fn {slot, base} -> Map.get(edited_positions, base, slot) != slot end)
+  end
+
+  defp merge_entries(saved, before, edited) do
+    removed = Map.keys(before) -- Map.keys(edited)
+    Map.merge(Map.drop(saved, removed), changed_fields(before, edited))
+  end
+
+  defp changed_fields(before, edited),
+    do: Map.reject(edited, fn {key, value} -> Map.get(before, key) == value end)
 
   @doc "Forget a character's in-memory state (tests)."
   def reset(character_id) do

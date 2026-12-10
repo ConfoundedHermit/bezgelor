@@ -458,7 +458,7 @@ defmodule BezgelorWorld.Portal do
   end
 
   @doc """
-  Change a character's action sets (`BezgelorWorld.Zone.SpecHooks.admin/3`
+  Change a character's action sets (`BezgelorWorld.Zone.SpecHooks.admin/4`
   has the actions: `{:reset, :amps | :tiers | :sets}`, `{:unlock_spec, n}`,
   `{:lock_spec, n}`, `{:bonus, power, tier_points}`, `{:unlock_amp, id}`). An online player's client is told at once; an offline
   character's stored state is edited. An edit that overlaps login is refused.
@@ -483,9 +483,15 @@ defmodule BezgelorWorld.Portal do
     case AbilityEntryGuard.claim(character_id) do
       :ok ->
         try do
-          case WorldManager.get_session_by_character(character_id) do
-            nil -> offline_ability_command(character_id, action)
-            session -> online_ability_command(session, action)
+          with %{} = character <- BezgelorDb.Characters.get_character(character_id) do
+            character = %{character | level: character.level || 1}
+
+            case WorldManager.get_session_by_character(character_id) do
+              nil -> BezgelorWorld.Zone.SpecHooks.admin_offline(character, action)
+              session -> online_ability_command(session, action, character.level)
+            end
+          else
+            nil -> {:error, :no_character}
           end
         after
           AbilityEntryGuard.release(character_id)
@@ -496,28 +502,23 @@ defmodule BezgelorWorld.Portal do
     end
   end
 
-  defp online_ability_command(%{zone_id: zone_id, entity_guid: guid} = session, action)
+  defp online_ability_command(
+         %{zone_id: zone_id, entity_guid: guid} = session,
+         action,
+         stored_level
+       )
        when is_integer(zone_id) and is_integer(guid) do
     BezgelorWorld.Zone.Instance.spec_admin(
       {zone_id, Map.get(session, :instance_id) || 1},
       guid,
-      action
+      action,
+      stored_level
     )
   catch
     :exit, _ -> {:error, :zone_unavailable}
   end
 
-  defp online_ability_command(_session, _action), do: {:error, :zone_unavailable}
-
-  defp offline_ability_command(character_id, action) do
-    case BezgelorDb.Characters.get_character(character_id) do
-      nil ->
-        {:error, :no_character}
-
-      character ->
-        BezgelorWorld.Zone.SpecHooks.admin_offline(%{character | level: character.level || 1}, action)
-    end
-  end
+  defp online_ability_command(_session, _action, _stored_level), do: {:error, :zone_unavailable}
 
   # ============================================================================
   # Player-to-player trades (BezgelorWorld.Trade; the log is the event stream)

@@ -78,6 +78,39 @@ defmodule BezgelorDb.ActionSetsTest do
     assert ActionSets.load(c.id).sets == two.sets
   end
 
+  test "preferred tiers round-trip, survive unrelated edits and clear on replacement", %{character: c} do
+    bar = %{ActionSets.empty_set() | slots: %{0 => 18309, 1 => 37968}, tiers: %{18309 => 3, 37968 => 2}}
+    preferred = %{18309 => 2}
+    first = Map.put(bar, :preferred_tiers, preferred)
+    saved = %{ActionSets.new_state() | sets: %{0 => first, 1 => bar}}
+
+    assert :ok = ActionSets.save(c.id, saved)
+    assert ActionSets.load(c.id) == saved
+
+    shortcuts = %{12 => {3, 26}}
+    other_preference = %{37968 => 2}
+
+    assert {:ok, nil} =
+             ActionSets.edit(
+               c.id,
+               fn _ -> %{sets: %{0 => %{shortcuts: shortcuts}, 1 => %{preferred_tiers: other_preference}}} end,
+               0
+             )
+
+    edited = %{
+      saved
+      | sets: %{0 => %{first | shortcuts: shortcuts}, 1 => Map.put(bar, :preferred_tiers, other_preference)}
+    }
+    assert ActionSets.load(c.id) == edited
+
+    replacement = %{bar | shortcuts: shortcuts}
+    assert :ok = ActionSets.save(c.id, %{edited | sets: %{0 => replacement}})
+    assert ActionSets.load(c.id) == put_in(edited, [:sets, 0], replacement)
+
+    assert {:ok, nil} = ActionSets.edit(c.id, fn _ -> %{sets: %{1 => %{preferred_tiers: %{}}}} end, 0)
+    assert ActionSets.load(c.id) == %{saved | sets: %{0 => replacement, 1 => bar}}
+  end
+
   test "saving an empty first set is distinct from removing saved sets", %{character: c} do
     empty = ActionSets.empty_set()
     saved = %{ActionSets.new_state() | bonus_power: 2, unlocked_amps: [20], sets: %{0 => empty}}

@@ -51,7 +51,8 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
 
   test "a split cannot put an item spent by a concurrent progression grant back into inventory",
        %{character: %{id: id}, item: item} do
-    granted = %{ActionSets.new_state() | bonus_power: 1}
+    before_grant = ActionSets.new_state()
+    granted = %{before_grant | bonus_power: 1}
     session = %{session_data: %{character_id: id}}
     test = self()
 
@@ -61,7 +62,7 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
       worker(fn ->
         Repo.transaction(fn ->
           assert {:ok, _receipt} =
-                   Persistence.save_with_item(id, granted, %{character_id: id, guid: item.id})
+                   Persistence.edit_with_item(id, before_grant, granted, %{character_id: id, guid: item.id})
 
           send(test, :progression_saved)
           await_commit()
@@ -88,7 +89,8 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
 
   test "if the split saves first, the progression grant spends the remaining source item",
        %{character: %{id: id}, item: item} do
-    granted = %{ActionSets.new_state() | bonus_power: 1}
+    before_grant = ActionSets.new_state()
+    granted = %{before_grant | bonus_power: 1}
     session = %{session_data: %{character_id: id}}
     test = self()
 
@@ -112,7 +114,7 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
 
     {progression, progression_pid} =
       worker(fn ->
-        Persistence.save_with_item(id, granted, %{character_id: id, guid: item.id})
+        Persistence.edit_with_item(id, before_grant, granted, %{character_id: id, guid: item.id})
       end)
 
     wait_for_lock(progression_pid, split_pid)
@@ -134,7 +136,8 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
 
   test "buying an upgrade waits for a concurrent progression spend without restoring the item",
        %{character: %{id: id}, item: item} do
-    granted = %{ActionSets.new_state() | bonus_power: 1}
+    before_grant = ActionSets.new_state()
+    granted = %{before_grant | bonus_power: 1}
     session = %{session_data: %{character_id: id}}
     test = self()
     {currency, _balance} = fund_gigax_purchase!(id)
@@ -143,7 +146,7 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
       worker(fn ->
         Repo.transaction(fn ->
           assert {:ok, _receipt} =
-                   Persistence.save_with_item(id, granted, %{character_id: id, guid: item.id})
+                   Persistence.edit_with_item(id, before_grant, granted, %{character_id: id, guid: item.id})
 
           send(test, :progression_saved)
           await_commit()
@@ -316,7 +319,8 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
 
     assert destination.id < source.id
     spent = if spent_stack == :source, do: source, else: destination
-    granted = %{ActionSets.new_state() | bonus_power: 1}
+    before_grant = ActionSets.new_state()
+    granted = %{before_grant | bonus_power: 1}
     session = %{session_data: %{character_id: id}}
     packet = move_packet(1, 0)
     test = self()
@@ -325,7 +329,7 @@ defmodule BezgelorWorld.Spell.ProgressionItemConcurrencyTest do
       worker(fn ->
         Repo.transaction(fn ->
           assert {:ok, _receipt} =
-                   Persistence.save_with_item(id, granted, %{character_id: id, guid: spent.id})
+                   Persistence.edit_with_item(id, before_grant, granted, %{character_id: id, guid: spent.id})
 
           send(test, :progression_saved)
           await_commit()

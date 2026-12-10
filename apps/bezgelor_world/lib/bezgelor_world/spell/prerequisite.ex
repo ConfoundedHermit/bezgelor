@@ -218,7 +218,7 @@ defmodule BezgelorWorld.Spell.Prerequisite do
   """
 
   alias BezgelorData.Store
-  alias BezgelorWorld.Spell.Vital
+  alias BezgelorWorld.Spell.{Unit, Vital}
 
   require Logger
 
@@ -377,6 +377,23 @@ defmodule BezgelorWorld.Spell.Prerequisite do
 
   @eval_and 0
   @eval_or 1
+
+  @doc "The class stance indexes whose prerequisites the player meets at this level."
+  @spec stances(non_neg_integer(), pos_integer()) :: [non_neg_integer()]
+  def stances(class, level) do
+    case Store.get_class(class) do
+      {:ok, row} ->
+        unit = Unit.player_facts(%{class: class, level: level})
+
+        for i <- 0..2,
+            Map.get(row, :"spell4IdInnateAbilityActive0#{i}", 0) > 0 or Map.get(row, :"spell4IdInnateAbilityPassive0#{i}", 0) > 0,
+            met?(Map.get(row, :"prerequisiteIdInnateAbility0#{i}", 0), unit),
+            do: i
+
+      :error ->
+        []
+    end
+  end
 
   @doc "Does `unit` meet prerequisite `id`? 0 (no prerequisite) always does."
   @spec met?(non_neg_integer() | nil, map()) :: boolean()

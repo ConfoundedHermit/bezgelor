@@ -230,7 +230,7 @@ defmodule BezgelorProtocol.Teleport do
 
   defp do_teleport(state, location) do
     session = state.session_data
-    {state, entity, cooldowns} = leave_map(state, target_zone_key(location))
+    {state, entity, cooldowns, previous_spec} = leave_map(state, target_zone_key(location))
 
     # Where the player is leaving from: its return location when it enters an
     # instance from the open world (BezgelorWorld.Instances).
@@ -291,11 +291,8 @@ defmodule BezgelorProtocol.Teleport do
     now = System.monotonic_time(:millisecond)
     deadlines = Map.new(cooldowns, fn {id, ms} -> {id, now + ms} end)
 
-    state =
-      update_in(
-        state.session_data,
-        &Map.merge(&1, %{pending_teleport: %{location: spawn}, carried_cooldowns: deadlines})
-      )
+    pending = %{location: spawn, previous_spec: previous_spec}
+    state = update_in(state.session_data, &Map.merge(&1, %{pending_teleport: pending, carried_cooldowns: deadlines}))
 
     Logger.info(
       "Teleporting #{character.name} (#{character.id}) to world #{spawn.world_id} " <>
@@ -764,13 +761,13 @@ defmodule BezgelorProtocol.Teleport do
     guid = session[:entity_guid]
     world_id = session[:world_id]
 
-    {entity, cooldowns} =
+    {entity, cooldowns, previous_spec} =
       with true <- guid != nil and world_id != nil,
-           {:ok, entity, cooldowns} <-
+           {:ok, entity, cooldowns, active_spec} <-
              safe_leave({world_id, session[:instance_id] || 1}, guid) do
-        {entity, cooldowns}
+        {entity, cooldowns, active_spec}
       else
-        _ -> {session[:entity], %{}}
+        _ -> {session[:entity], %{}, nil}
       end
 
     # An instanced world's occupancy (unload timer, group checks). Not when the destination is the instance the
@@ -795,11 +792,11 @@ defmodule BezgelorProtocol.Teleport do
       ])
       |> Map.put(:entity, entity)
 
-    {%{state | session_data: session}, entity, cooldowns}
+    {%{state | session_data: session}, entity, cooldowns, previous_spec}
   end
 
   defp safe_leave(zone, guid) do
-    BezgelorWorld.Zone.Instance.transfer_out(zone, guid)
+    BezgelorWorld.Zone.Instance.transfer_out(zone, guid, :with_spec)
   catch
     :exit, _ -> :error
   end
