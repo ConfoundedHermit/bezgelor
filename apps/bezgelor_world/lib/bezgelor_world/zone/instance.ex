@@ -7935,8 +7935,10 @@ defmodule BezgelorWorld.Zone.Instance do
          false <- uncovered?(state, guid, unit_id) do
       character = Map.get(info, :character) || %{}
       {yaw, _, _} = indicator.rotation || {0.0, 0.0, 0.0}
+      # (What is no longer spent goes from the record, every player's: `Discoveries.prune/2`.)
       record = Discoveries.uncover(uncovered(state, guid), unit_id, now())
-      by_player = Map.put(Map.get(state, :uncovered_discoveries, %{}), guid, record)
+      by_player = Discoveries.prune(Map.get(state, :uncovered_discoveries), now())
+      by_player = Map.put(by_player, guid, record)
       state = Map.put(state, :uncovered_discoveries, by_player)
 
       # The stash is the uncovering player's alone (`only_for`): no other player is sent it.

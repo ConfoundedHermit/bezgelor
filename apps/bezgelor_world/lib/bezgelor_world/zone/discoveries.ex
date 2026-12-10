@@ -132,6 +132,19 @@ defmodule BezgelorWorld.Zone.Discoveries do
     |> Map.put(unit_id, now + @spent_ms)
   end
 
+  @doc """
+  The zone's record of uncovered indicators, `%{player_guid => %{unit_id => expires_at}}`, without
+  what is no longer spent at `now`: a player whose hours are all up, gone since or not, has no place
+  in it.
+  """
+  def prune(by_player, now) do
+    for {guid, uncovered} <- by_player || %{},
+        spent = for({id, at} <- uncovered, at > now, into: %{}, do: {id, at}),
+        spent != %{},
+        into: %{},
+        do: {guid, spent}
+  end
+
   @doc "The loot profile of a tier's stash for a player of `level`."
   @spec profile(1..4, pos_integer()) :: Profile.t()
   def profile(tier, level) do

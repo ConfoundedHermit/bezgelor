@@ -2505,18 +2505,20 @@ table or NF data has drop rates) and **to tune**.
   else the nearest) appears at the indicator as a CollectableUnit for 2 minutes, for the uncovering player alone
   (no other player is sent it, whether near it when it appears or coming in or up while it stands; whether retail
   showed it to others is not verified, and shown to all it stood for them while only its owner could open it); when
-  the uncovering player's "Opening Chest" succeeds, their loot drops at it as a creature's does, rolled as a solo Challenger humanoid of
-  the player's level for Tier 1 and a solo Superior for Tiers 2-4, and the stash goes; another player's opening
-  gives nothing; unopened, it goes after the 2 minutes. An Explorer also gets 100, 200, 300 or 400 path XP by tier
-  on uncovering (besides the 1 of the spell's own PathXpModify, dataBits00). An uncovered indicator is spent for
-  the player for 1 hour, kept by their character across logouts and trips to other zones while the zone runs (a
-  server restart clears it): it leaves their view as the stash appears and stays out of it, also when it respawns
-  (Tiers 1, 3 and 4 do not despawn) or they come back, and their presses on it cast nothing. Left in view, it took
-  the clicks meant for the stash and each cast gave the spell's 1 path XP again; a set that lasted only the player's
-  session let a logout turn up a new stash at once. The hour is not verified: whether retail renewed an indicator
-  for a player at all, and how often, is not known. Where: `Zone.Discoveries` (`stash/1`, `profile/2`,
-  `chest_ms/0`, `path_xp/1`, `spent_ms/0`, `uncovered?/3`), `Zone.Instance.discovery_uncovered/3` and
-  `discovery_stash_opened/3`, `BezgelorProtocol.CreatureView.shown_to?/2`; logs `[Discovery]`. Status: designed.
+  the uncovering player's "Opening Chest" succeeds, their loot drops at it as a creature's does, rolled as a solo
+  Challenger humanoid of the player's level for Tier 1 and a solo Superior for Tiers 2-4, and the stash goes;
+  another player's opening gives nothing; unopened, it goes after the 2 minutes. An Explorer also gets 100, 200,
+  300 or 400 path XP by tier on uncovering (besides the 1 of the spell's own PathXpModify, dataBits00). An
+  uncovered indicator is spent for the player for 1 hour, kept by their character across logouts and trips to other
+  zones while the zone runs (a server restart clears it): it leaves their view as the stash appears and stays out
+  of it, also when it respawns (Tiers 1, 3 and 4 do not despawn) or they come back, and their presses on it cast
+  nothing. Left in view, it took the clicks meant for the stash and each cast gave the spell's 1 path XP again; a
+  set that lasted only the player's session let a logout turn up a new stash at once. The zone's record keeps only
+  what is still spent: each uncovering drops every player's entries whose hour is up. The hour is not verified:
+  whether retail renewed an indicator for a player at all, and how often, is not known. Where: `Zone.Discoveries`
+  (`stash/1`, `profile/2`, `chest_ms/0`, `path_xp/1`, `spent_ms/0`, `uncovered?/3`, `prune/2`),
+  `Zone.Instance.discovery_uncovered/3` and `discovery_stash_opened/3`,
+  `BezgelorProtocol.CreatureView.shown_to?/2`; logs `[Discovery]`. Status: designed.
 
 ## Classes and resources
 
