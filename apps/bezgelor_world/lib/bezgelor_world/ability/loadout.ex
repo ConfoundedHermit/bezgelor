@@ -28,7 +28,7 @@ defmodule BezgelorWorld.Ability.Loadout do
   alias BezgelorData.{Abilities, Amps, Store}
   alias BezgelorDb.ActionSets
   alias BezgelorProtocol.AbilityPackets
-  alias BezgelorWorld.Spell.Unit
+  alias BezgelorWorld.Spell.Prerequisite
 
   @type ctx :: %{
           required(:level) => pos_integer(),
@@ -399,19 +399,12 @@ defmodule BezgelorWorld.Ability.Loadout do
   `prerequisiteIdInnateAbility0N` met (a level).
   """
   @spec stances(non_neg_integer(), pos_integer()) :: [non_neg_integer()]
-  def stances(class, level) do
-    case Store.get_class(class) do
-      {:ok, row} ->
-        unit = Unit.player_facts(%{class: class, level: level})
+  defdelegate stances(class, level), to: Prerequisite
 
-        for i <- 0..2,
-            Map.get(row, :"spell4IdInnateAbilityActive0#{i}", 0) > 0 or Map.get(row, :"spell4IdInnateAbilityPassive0#{i}", 0) > 0,
-            BezgelorWorld.Spell.Prerequisite.met?(Map.get(row, :"prerequisiteIdInnateAbility0#{i}", 0), unit),
-            do: i
-
-      :error ->
-        []
-    end
+  @doc "The selected stance if still usable at this level, otherwise the first stance."
+  @spec effective_stance(non_neg_integer(), non_neg_integer(), pos_integer()) :: non_neg_integer()
+  def effective_stance(class, index, level) do
+    if index in stances(class, level), do: index, else: 0
   end
 
   @doc "How many stances the class defines (the indexes the client may send)."

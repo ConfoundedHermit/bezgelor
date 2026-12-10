@@ -8,7 +8,7 @@ defmodule BezgelorWorld.Travel.TeleportTest do
   use BezgelorDb.DataCase
 
   alias BezgelorCore.{Entity, EntityId}
-  alias BezgelorDb.{Accounts, Characters, Realms}
+  alias BezgelorDb.{Accounts, ActionSets, Characters, Realms}
   alias BezgelorProtocol.{Connection, PacketReader, PacketWriter, Teleport}
   alias BezgelorProtocol.Handler.{CharacterSelectHandler, WorldEntryHandler}
   alias BezgelorWorld.Handler.{ClientChatHandler, ClientCheatHandler}
@@ -303,6 +303,7 @@ defmodule BezgelorWorld.Travel.TeleportTest do
     {:reply_multi_world_encrypted, entry, state} = WorldEntryHandler.handle(<<>>, state)
     assert {:server_player_entered_world, _} = List.last(entry)
     refute :server_quest_list in opcodes(entry)
+    refute :server_spec_changed in opcodes(entry)
     assert state.session_data.world_id == @world_b
     assert {:ok, %Entity{position: {-5.0, 1.0, 7.0}}} = Instance.get_entity({@world_b, 1}, guid)
     assert Instance.player_count({@world_a, 1}) == 0
@@ -310,6 +311,52 @@ defmodule BezgelorWorld.Travel.TeleportTest do
     # Logging out afterwards saves the new world.
     _state = Connection.leave_world(state)
     assert Characters.get_character(character.id).world_id == @world_b
+  end
+
+  test "a world transfer announces the restored or fallback action set after joining",
+       %{character: character, state: state} do
+    previous_store = Application.get_env(:bezgelor_world, :ability_store, :memory)
+    Application.put_env(:bezgelor_world, :ability_store, :db)
+    on_exit(fn -> Application.put_env(:bezgelor_world, :ability_store, previous_store) end)
+
+    assert {:ok, character} = Characters.admin_set_level(character, 17)
+    state = log_in(state, character)
+    guid = EntityId.player(character.id)
+    entry_ref = state.session_data.map_entry_ref
+
+    # A successful zone-side switch does not update the connection's character snapshot.
+    assert :ok = Instance.spec_request({@world_a, 1}, guid, {:set_spec, 1})
+    assert_receive {:ability_slots_changed, ^entry_ref, _, [{:server_spec_changed, _} | _]}
+    assert ActionSets.load(character.id).active == 1
+    assert state.session_data.character.active_spec == 0
+
+    assert {:ok, lowered} = Characters.admin_set_level(character, 5)
+    state = transfer_with_spec(state, @world_b, guid, 0)
+    assert ActionSets.load(character.id).active == 1
+
+    assert {:ok, _} = Characters.admin_set_level(lowered, 17)
+    _state = transfer_with_spec(state, @world_a, guid, 1)
+    assert ActionSets.load(character.id).active == 1
+  end
+
+  defp transfer_with_spec(state, world, guid, expected) do
+    assert {:ok, packets, state} =
+             Teleport.teleport_to(state, %{world_id: world, position: {1.0, 2.0, 3.0}})
+
+    assert :server_action_set in opcodes(packets)
+    refute :server_player_create in opcodes(packets)
+    refute :server_spec_changed in opcodes(packets)
+
+    assert {:reply_multi_world_encrypted, packets, state} = WorldEntryHandler.handle(<<>>, state)
+
+    assert [{:server_spec_changed, data}, {:server_player_entered_world, _}] = Enum.take(packets, -2)
+    assert {:ok, ^expected, reader} = PacketReader.read_bits(PacketReader.new(data), 3)
+    assert {:ok, 0, _} = PacketReader.read_bits(reader, 32)
+    assert state.session_data.character.active_spec == expected
+
+    {:ok, zone} = InstanceSupervisor.get_or_start_instance(world, 1)
+    assert :sys.get_state(zone).player_info[guid].spec.active == expected
+    state
   end
 
   test "the add-to-map sequence uses the character as stored now (level ups in play)",

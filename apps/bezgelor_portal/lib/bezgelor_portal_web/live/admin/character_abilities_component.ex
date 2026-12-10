@@ -193,13 +193,7 @@ defmodule BezgelorPortalWeb.Admin.CharacterAbilitiesComponent do
     with {p, ""} <- Integer.parse(power),
          {t, ""} <- Integer.parse(points),
          true <- p >= 0 and t >= 0 do
-      execute(
-        socket,
-        {:bonus, p, t},
-        "ability_bonus",
-        %{power: p, tier_points: t},
-        "Bonus AMP power #{p} and tier points #{t} set"
-      )
+      submit_bonus(socket, p, t)
     else
       _ -> {:noreply, assign(socket, notice: {:error, "Enter whole numbers, 0 or more."})}
     end
@@ -212,6 +206,50 @@ defmodule BezgelorPortalWeb.Admin.CharacterAbilitiesComponent do
         else: {:noreply, assign(socket, notice: {:error, "No such AMP."})}
     end)
   end
+
+  # Compare with this view's loaded values so an untouched input cannot undo another edit.
+  defp submit_bonus(
+         %{assigns: %{summary: %{amp_power_bonus: old_power, tier_points_bonus: old_points}}} =
+           socket,
+         power,
+         points
+       ) do
+    case {old_power != power, old_points != points} do
+      {true, true} ->
+        execute(
+          socket,
+          {:bonus, power, points},
+          "ability_bonus",
+          %{power: power, tier_points: points},
+          "Bonus AMP power #{power} and tier points #{points} set"
+        )
+
+      {true, false} ->
+        execute(
+          socket,
+          {:bonus_power, power},
+          "ability_bonus",
+          %{power: power},
+          "Bonus AMP power #{power} set"
+        )
+
+      {false, true} ->
+        execute(
+          socket,
+          {:bonus_tier_points, points},
+          "ability_bonus",
+          %{tier_points: points},
+          "Bonus tier points #{points} set"
+        )
+
+      {false, false} ->
+        {:noreply, socket |> load() |> assign(notice: {:info, "No bonus changes submitted."})}
+    end
+  end
+
+  defp submit_bonus(socket, _power, _points),
+    do:
+      {:noreply, assign(socket, notice: {:error, "Could not load this character's action sets."})}
 
   defp with_int(socket, value, fun) do
     case Integer.parse(value) do

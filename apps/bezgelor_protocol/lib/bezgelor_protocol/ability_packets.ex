@@ -46,7 +46,7 @@ defmodule BezgelorProtocol.AbilityPackets do
 
   require Logger
 
-  alias BezgelorData.{Abilities, Store}
+  alias BezgelorData.{Abilities, Amps, Store}
   alias BezgelorDb.ActionSets
   alias BezgelorProtocol.PacketWriter
 
@@ -509,7 +509,11 @@ defmodule BezgelorProtocol.AbilityPackets do
   never saved, and abilities the character doesn't know are dropped from every
   set (with their tiers). An AMP-gated ability is known to the sets whose own
   AMPs grant it: it stays on such a set's bar while another set is active, and
-  leaves any other set's. An unreachable database gives the default state.
+  leaves any other set's. The effective build also respects the character's
+  level after an admin decrease. When dormant ranks return but no longer all
+  fit, the last accepted allocation takes priority. Reading does not rewrite
+  saved choices.
+  An unreachable database gives the default state.
   """
   @spec spec_state(map()) :: ActionSets.state()
   def spec_state(character), do: character |> load_state() |> with_defaults(character)
@@ -517,6 +521,8 @@ defmodule BezgelorProtocol.AbilityPackets do
   @doc "`spec_state/1` for a state already loaded (the zone's)."
   @spec with_defaults(ActionSets.state(), map()) :: ActionSets.state()
   def with_defaults(state, character) do
+    level = Map.get(character, :level) || 1
+    state = level_choices(state, character.class, level)
     active = active_amp_ids(state)
     known = abilities(character, active)
     ungated = known -- amp_granted(character, active)
@@ -538,18 +544,89 @@ defmodule BezgelorProtocol.AbilityPackets do
         allowed =
           if set.amps == active, do: known, else: ungated ++ amp_granted(character, set.amps)
 
-        slots =
-          Map.filter(set.slots, fn
-            # An unavailable inventory cannot establish that a saved Gadget is stale.
-            {8, base} -> gadget == {:ok, base} or gadget == {:error, :storage_unavailable}
-            {_slot, base} -> base in allowed
-          end)
+        slots = usable_slots(set.slots, allowed, level, gadget)
 
-        placed = Map.values(slots)
-        {spec, %{set | slots: slots, tiers: Map.filter(set.tiers, fn {base, _} -> base in placed end)}}
+        tiers = tiers_at_level(set.tiers, slots, level)
+        preferred = Map.get(set, :preferred_tiers, %{})
+        tiers = tiers_within_budget(tiers, preferred, level, state.bonus_tier_points)
+        {spec, set |> Map.delete(:preferred_tiers) |> Map.merge(%{slots: slots, tiers: tiers})}
       end)
 
     %{state | sets: sets}
+  end
+
+  @doc "Ranks that would become usable from a saved set on entry, before applying the tier-point budget."
+  @spec eligible_saved_tiers(
+          ActionSets.set(),
+          map(),
+          non_neg_integer(),
+          {:ok, non_neg_integer() | nil} | {:error, :storage_unavailable} | nil
+        ) :: %{non_neg_integer() => pos_integer()}
+  def eligible_saved_tiers(set, character, bonus_power, gadget) do
+    level = Map.get(character, :level) || 1
+    amps = usable_amps(set.amps, Abilities.amp_power(level, bonus_power))
+    slots = usable_slots(set.slots, abilities(character, amps), level, gadget)
+    tiers_at_level(set.tiers, slots, level)
+  end
+
+  defp usable_slots(slots, allowed, level, gadget) do
+    Map.filter(slots, fn
+      # An unavailable inventory cannot establish that a saved Gadget is stale.
+      {8, base} -> gadget == {:ok, base} or gadget == {:error, :storage_unavailable}
+      {slot, base} -> base in allowed and Abilities.slot_unlocked?(slot, level)
+    end)
+  end
+
+  defp level_choices(state, class, level) do
+    active =
+      if Abilities.spec_unlocked?(state.active, level, state.unlocked_specs),
+        do: state.active,
+        else: 0
+
+    innate =
+      if state.innate != 0 and Code.ensure_loaded?(@prerequisite) and
+           state.innate not in @prerequisite.stances(class, level),
+         do: 0,
+         else: state.innate
+
+    power = Abilities.amp_power(level, state.bonus_power)
+
+    sets =
+      Map.new(state.sets, fn {index, set} ->
+        {index, %{set | amps: usable_amps(set.amps, power)}}
+      end)
+
+    %{state | active: active, innate: innate, sets: sets}
+  end
+
+  # Do not pick an arbitrary subset out of a prerequisite-dependent allocation.
+  defp usable_amps(amps, power), do: if(Amps.power_used(amps) > power, do: [], else: amps)
+
+  defp tiers_at_level(tiers, slots, level) do
+    placed = Map.values(slots)
+
+    for {base, tier} <- tiers,
+        base in placed,
+        usable = Abilities.tier_at_level(tier, level),
+        usable > 1,
+        into: %{},
+        do: {base, usable}
+  end
+
+  defp tiers_within_budget(tiers, preferred, level, bonus) do
+    if Abilities.available_tier_points(level, bonus, tiers) >= 0 do
+      tiers
+    else
+      accepted =
+        for {base, rank} <- preferred,
+            {:ok, eligible} <- [Map.fetch(tiers, base)],
+            usable = min(eligible, Abilities.tier_at_level(rank, level)),
+            usable > 1,
+            into: %{},
+            do: {base, usable}
+
+      if Abilities.available_tier_points(level, bonus, accepted) >= 0, do: accepted, else: %{}
+    end
   end
 
   @doc "Read the equipped Gadget's activation Spell4Base, distinguishing an empty slot from a failed read."

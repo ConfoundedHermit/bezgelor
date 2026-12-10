@@ -20,9 +20,10 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
      introduces the players to each other and sends the player's stats, quests'
      path episodes, resources, auras and scripts' hooks.
   4. Tell `BezgelorWorld.Instances` the player is inside (occupancy, unload).
-  5. Creatures around, the quest log, then ServerPlayerEnteredWorld (dismisses
-     the loading screen). The player's own ServerEntityCreate went out with the
-     map entry (NF `AddVisible(self)` in `OnAddToMap`) and is not repeated.
+  5. Creatures around, the quest log and any transfer action set change, then
+     ServerPlayerEnteredWorld (dismisses the loading screen). The player's own
+     ServerEntityCreate went out with the map entry (NF `AddVisible(self)` in
+     `OnAddToMap`) and is not repeated.
   """
 
   @behaviour BezgelorProtocol.Handler
@@ -44,7 +45,7 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
               BezgelorWorld.Zone.InstanceSupervisor
             ]}
 
-  alias BezgelorProtocol.Packets.World.ServerPlayerEnteredWorld
+  alias BezgelorProtocol.Packets.World.{ServerPlayerEnteredWorld, ServerSpecChanged}
 
   alias BezgelorWorld.Zone.PlayerQuests
 
@@ -204,10 +205,14 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
     character = Map.merge(character, %{login: login?, arriving: true})
     map_entry_ref = session[:map_entry_ref]
 
-    state =
+    {state, spec_packets} =
       case enter_zone(zone_key, entity, character, carried_cooldowns(state), map_entry_ref) do
-        :ok -> put_in(state.session_data[:entered_map_entry_ref], map_entry_ref)
-        {:error, _} -> state
+        :ok ->
+          {put_in(state.session_data[:entered_map_entry_ref], map_entry_ref),
+           transfer_spec_packets(session[:pending_teleport], Map.get(character, :active_spec))}
+
+        {:error, _} ->
+          {state, []}
       end
 
     state = Connection.finish_ability_entry(state)
@@ -256,13 +261,13 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
       "Sending #{length(creature_packets)} creature entity packets to player at #{inspect(spawn.position)}"
     )
 
-    # Order: creatures, quest list, entered world (dismisses loading). Zone-entry
-    # cinematics come from the zone's map scripts (BezgelorWorld.Scripts), sent
-    # by the zone right after.
+    # Dismiss loading after the creatures, quest and action set packets. The zone's
+    # map scripts (BezgelorWorld.Scripts) send the entry cinematics right after.
     final_packets =
       creature_packets ++
         early_quest_changes ++
         quest_ability_packets ++
+        spec_packets ++
         [{:server_player_entered_world, encode(%ServerPlayerEnteredWorld{})}]
 
     {:reply_multi_world_encrypted, final_packets, state}
@@ -275,6 +280,14 @@ defmodule BezgelorProtocol.Handler.WorldEntryHandler do
       do: BezgelorProtocol.HeldCalls.start(session),
       else: session
   end
+
+  # The transfer's bars are already loaded, but it skips ServerPlayerCreate.
+  # Tell the client if the destination restored a different effective set.
+  defp transfer_spec_packets(%{previous_spec: previous}, active)
+       when is_integer(active) and active != previous,
+       do: [{:server_spec_changed, encode(%ServerSpecChanged{action_set_index: active})}]
+
+  defp transfer_spec_packets(_pending, _active), do: []
 
   # The connection is still in another zone instance: leave it. Same instance:
   # the zone replaces the registration itself (Zone.Instance enter/6).
