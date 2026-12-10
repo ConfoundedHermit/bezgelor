@@ -27,6 +27,7 @@ defmodule BezgelorWorld.Spell.Caster do
       property modifier, fluff) lands on a unit for `aura.duration` ms
     * `{:spell_success, spell4_id, target_guids}` - the spell executed, hitting
       those units (besides the caster): quest SpellSuccess objectives
+    * `{:actuators_spent, spell4_id}` - a player executed a spell that paid an Actuator cost
     * `{:spell_completed, spell4_id, target_guids}` - a creature's cast ran to its end
       (its last execution just ran: a single cast, the last channel pulse, the last
       multiphase phase) and was not interrupted; `target_guids` are the units that last
@@ -413,6 +414,7 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:schedule_threshold, non_neg_integer(), non_neg_integer()}
           | {:drop_held_cast, non_neg_integer()}
           | {:spell_success, non_neg_integer(), [non_neg_integer()]}
+          | {:actuators_spent, non_neg_integer()}
           | {:spell_completed, non_neg_integer(), [non_neg_integer()]}
           | {:quest_advance_step, non_neg_integer(), non_neg_integer(), non_neg_integer(),
              pos_integer()}
@@ -1984,6 +1986,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
         {caster,
          cost_actions ++
+           actuator_spend_action(unit, spell4, cost_actions) ++
            item_actions ++
            cooldown_actions ++
            modify_actions ++
@@ -2370,6 +2373,18 @@ defmodule BezgelorWorld.Spell.Caster do
     do: [{:spell_completed, spell4.id, hit}]
 
   defp completed_action(_last?, _unit, _spell4, _hit), do: []
+
+  # Fissure's next-spender refund needs a paid Actuator cost (client vital 18),
+  # not a generated spell in the same group or an execution that did not pay.
+  # Dispatch at payment, before the paid hit can end a duel and clear combat.
+  @actuator_vital 18
+  defp actuator_spend_action(%{type: :player}, spell4, costs) do
+    if Enum.any?(costs, &match?({:modify_vital, _, @actuator_vital, _}, &1)),
+      do: [{:actuators_spent, spell4.id}],
+      else: []
+  end
+
+  defp actuator_spend_action(_unit, _spell4, _costs), do: []
 
   # What an execution costs: a single execution pays the spell's innate costs;
   # each channel pulse pays them again ("per tick", the client's channel cost
@@ -5814,10 +5829,17 @@ defmodule BezgelorWorld.Spell.Caster do
         do: consumed ++ [{:consume_shield, victim.guid, d.shield_absorb_amount}],
         else: consumed
 
+    damage_source =
+      if dealt == 0 and not periodic? and
+           match?(%{type: :player}, victim) and match?(%{type: :player}, caster_unit) and
+           absorbed + multi_absorbed + d.shield_absorb_amount > 0,
+         do: Map.put(source, :defense_only?, true),
+         else: source
+
     {d, dealt,
      packets ++
        consumed ++
-       [{:damage, victim.guid, dealt, source}] ++
+       [{:damage, victim.guid, dealt, damage_source}] ++
        threat(victim, caster_unit, effect, dealt) ++
        lifesteal_heal(caster_unit, dealt + d.shield_absorb_amount) ++
        crit_procs(d, caster_unit, victim, source) ++ multi_procs(d, caster_unit, victim, source) ++

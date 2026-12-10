@@ -219,7 +219,7 @@ defmodule BezgelorWorld.Spell.MultiHitTest do
     assert Prerequisite.met?(@atomize_prerequisite, %{warrior(0.0) | class: 4, auras: [@atomize_fluff]})
   end
 
-  test "the Medic's On Start passive is cast, and only its Multi-Hit proc fires" do
+  test "the Medic's On Start Multi-Hit works without enabling unknown damage proc rows" do
     assert @medic_start in SpecHooks.aura_spells(%{class: 4, level: 50}, BezgelorDb.ActionSets.new_state(), 50)
 
     proc = fn id, trigger, spell ->
@@ -238,7 +238,7 @@ defmodule BezgelorWorld.Spell.MultiHitTest do
     {auras, _} = Auras.add(%{}, proc.(1, 251, @atomize_fluff), 0)
     {auras, _} = Auras.add(auras, proc.(2, 12, 52_449), 0)
 
-    # The Gamma Rays actuator on trigger 12 stays off.
+    # A different damage row stays off even when it requests the same refund spell.
     assert {_, [], []} = Procs.fire(auras, :dealt_damage, 7, 9, 0)
 
     # dataBits05 5 is per window, not a number of charges.

@@ -103,9 +103,9 @@ defmodule BezgelorWorld.Zone.SpecHooks do
   # supply their Multi-Hit rows (trigger 251; the Medic's lights Atomize), each conditioned on
   # the ability being on the action set. The Medic's Multi-Heal row (253) likewise readies slotted
   # Dual Shock. Incoming Glance readies slotted Atomic Spear and Feedback
-  # through the Warrior and Engineer passives (trigger 249). Other Engineer and Medic proc rows
-  # stay disabled (`Spell.Procs`). The Medic's Gamma Rays trigger-12 row, for example, names only
-  # its spells, so a tier-1 Gamma Rays would get the tier-8 actuator.
+  # through the Warrior and Engineer passives (trigger 249). Medic row 212574 refunds an
+  # Actuator for Tier 8 Gamma Rays hits. Its group 622 contains only that rank and its lines.
+  # Other Engineer and Medic proc rows stay disabled (Spell.Procs).
   # The Spellslinger's 69704 is cast for its crit row (175756): it gives Flame
   # Burst's Crit Fluff 69706 on a group-333 critical while Flame Burst is on the action set, which the
   # ability's cast prerequisite (29143) asks for (reports 1354, 1469, 1588, 1635); its rows on
