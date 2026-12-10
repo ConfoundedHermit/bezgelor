@@ -16,7 +16,9 @@ defmodule BezgelorWorld.Combat.TelegraphRowsTest do
   alias BezgelorCore.Telegraph
   alias BezgelorData.Store
   alias BezgelorProtocol.PacketReader
-  alias BezgelorWorld.Spell.{Caster, CastMethod, TelegraphRows, Unit}
+  alias BezgelorProtocol.Packets.World.ClientRequestActionSetChanges
+  alias BezgelorWorld.Ability.Persistence
+  alias BezgelorWorld.Spell.{Caster, CastMethod, Procs, TelegraphRows, Unit, Vital}
   alias BezgelorWorld.Zone.Instance
 
   @moduletag timeout: 60_000
@@ -163,6 +165,95 @@ defmodule BezgelorWorld.Combat.TelegraphRowsTest do
     assert length(lines) == length(lanes) - 1
     assert length(hits) == length(lanes)
   end
+
+  @gamma_base 16_322
+  @gamma_refund_row 212_574
+  @gamma_refund 52_449
+  @actuators 6
+
+  test "Tier 8 Gamma Rays refunds one Actuator across its three landed beams", ctx do
+    {medic, target, auras} = ranked_gamma_rays(ctx, 504, 9)
+
+    # Neither route can start the window for a hit from outside the Gamma Rays group.
+    for event <- [:dealt_damage, :dealt_defense_damage] do
+      assert {^auras, [], []} =
+               Procs.fire(auras, event, medic, target, 0, source: %{spell4_id: 32_893})
+    end
+
+    landed = hits(ctx, 504, medic, target, @gamma_base)
+
+    assert Enum.sort(for {_, _, spell, damage} <- landed, damage > 0, do: spell) ==
+             [52_427, 52_437, 52_446]
+
+    assert Vital.value(zone_state(ctx.zone).player_info[medic], @actuators) == 3.0
+
+    # Check the actual window independently of cast timing: another line at +499 ms
+    # is suppressed, but at +500 ms the same listener can refund its owner again.
+    auras = zone_state(ctx.zone).player_info[medic].auras
+    assert %{proc: %{window_at: fired_at, fired: 1}} = gamma_proc(auras)
+    source = %{spell4_id: 52_446, root_spell4_id: 52_427}
+
+    assert {^auras, [], []} =
+             Procs.fire(auras, :dealt_damage, medic, target, fired_at + 499, source: source)
+
+    assert {_, [], [{^medic, %{spell4_id: @gamma_refund, user_initiated: false} = request}]} =
+             Procs.fire(auras, :dealt_damage, medic, target, fired_at + 500, source: source)
+
+    refute Map.has_key?(request, :target_id)
+  end
+
+  test "Tier 7 Gamma Rays still spends two Actuators when it lands", ctx do
+    {medic, target, _auras} = ranked_gamma_rays(ctx, 505, 8)
+
+    landed = hits(ctx, 505, medic, target, @gamma_base)
+    assert Enum.any?(landed, &match?({_, _, 52_426, damage} when damage > 0, &1))
+    assert Vital.value(zone_state(ctx.zone).player_info[medic], @actuators) == 2.0
+  end
+
+  defp ranked_gamma_rays(ctx, id, rank) do
+    previous = Application.fetch_env(:bezgelor_world, :innate_passives)
+    Application.put_env(:bezgelor_world, :innate_passives, true)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:bezgelor_world, :innate_passives, value)
+        :error -> Application.delete_env(:bezgelor_world, :innate_passives)
+      end
+    end)
+
+    Persistence.reset(id)
+    on_exit(fn -> Persistence.reset(id) end)
+    medic = enter_player(ctx.zone, id, class: 4, level: 50, position: @pos, health: 1_000_000)
+
+    Instance.spec_request(
+      ctx.zone,
+      medic,
+      {:changes,
+       %ClientRequestActionSetChanges{
+         actions: [@gamma_base],
+         action_set_index: 0,
+         action_tiers: [{@gamma_base, rank}]
+       }}
+    )
+
+    target = spawn_creature(ctx.world_id, ahead(@pos, 0.0, 3.0), health: 50_000_000, level: 50)
+    view(target, connection_of(ctx.zone, medic))
+    Instance.creature_enter_combat(ctx.zone, target, medic)
+    eventually(fn -> MapSet.member?(zone_state(ctx.zone).players_in_combat, medic) end)
+    assert Vital.value(zone_state(ctx.zone).player_info[medic], @actuators) == 4.0
+
+    auras =
+      eventually(fn ->
+        auras = zone_state(ctx.zone).player_info[medic][:auras] || %{}
+        if gamma_proc(auras), do: auras
+      end)
+
+    {medic, target, auras}
+  end
+
+  defp gamma_proc(auras),
+    do:
+      Enum.find_value(auras, fn {_, aura} -> if aura.effect_id == @gamma_refund_row, do: aura end)
 
   test "Gamma Rays' own hit area is its centre lane; a spell whose Proxy repeats its one area keeps it" do
     placed = Caster.telegraphs(spell4!(@gamma_rays), %{position: @pos, rotation: {0.0, 0.0, 0.0}})

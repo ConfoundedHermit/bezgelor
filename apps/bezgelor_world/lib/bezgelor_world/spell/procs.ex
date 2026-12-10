@@ -115,8 +115,8 @@ defmodule BezgelorWorld.Spell.Procs do
   @crit_landed 49
   @resource_gained 95
 
-  # Triggers fired for the named proc spells only (`Spell.EsperProcs`): the other rows naming them
-  # stay as they were.
+  # Esper events (Spell.EsperProcs) are limited to the named proc spells.
+  # The paid Actuator event reuses trigger 10 but has its own exact-row gate.
   @only_spells %{
     @spell_landed => [51_963, 56_992],
     @spell_cast => [41_594],
@@ -125,12 +125,13 @@ defmodule BezgelorWorld.Spell.Procs do
   }
 
   @targets_other [4, 12]
+  @medic_start 52_081
 
   # These always-present passives expose only selected rows (Zone.SpecHooks).
   # The Medic's Dual Shock and Stalker's Decimate rows are gated separately by effect.
   @only_triggers %{
     58_450 => [@dealt_multi_hit, @glanced],
-    52_081 => [@dealt_multi_hit],
+    @medic_start => [@dealt_multi_hit],
     69_704 => [@dealt_crit]
   }
 
@@ -158,6 +159,7 @@ defmodule BezgelorWorld.Spell.Procs do
     do: %{
       death: @death,
       dealt_damage: @dealt_damage,
+      dealt_defense_damage: @dealt_damage,
       took_damage: @took_damage,
       dealt_heal: @dealt_heal,
       left_combat: @left_combat,
@@ -172,6 +174,7 @@ defmodule BezgelorWorld.Spell.Procs do
       left_stealth: @left_stealth,
       spell_landed: @spell_landed,
       spell_cast: @spell_cast,
+      actuators_spent: @spell_cast,
       crit_landed: @crit_landed,
       resource_gained: @resource_gained
     }
@@ -206,9 +209,8 @@ defmodule BezgelorWorld.Spell.Procs do
     |> Enum.filter(
       &(trigger != :dealt_periodic_crit or Map.get(&1, :effect_id) == @storm_crit_proc_row)
     )
-    |> Enum.filter(&enabled?(&1, id))
-    |> Enum.filter(&only_spell?(id, Map.get(&1, :spell4_id)))
-    |> Enum.filter(&(Auras.proc_ready?(&1, now) and set_off?(&1.proc, source)))
+    |> Enum.filter(&event_allowed?(trigger, id, &1))
+    |> Enum.filter(&(Auras.proc_ready?(&1, now) and source_matches?(trigger, &1.proc, source)))
     |> Enum.reject(&source_excluded?(&1, source))
     |> Enum.filter(&conditions_met?(&1, holder, other, met?))
     |> Enum.reduce({auras, [], []}, fn aura, {auras, events, casts} ->
@@ -260,12 +262,28 @@ defmodule BezgelorWorld.Spell.Procs do
 
   defp source_spells(_source), do: []
 
-  defp only_spell?(trigger, spell4_id) do
-    case Map.fetch(@only_spells, trigger) do
-      {:ok, spells} -> spell4_id in spells
-      :error -> true
-    end
+  # Fissure's one-use helper only listens when the holder actually spends Actuators.
+  defp event_allowed?(:actuators_spent, @spell_cast, %{spell4_id: 70_598, effect_id: 179_560}),
+    do: true
+
+  defp event_allowed?(:actuators_spent, _trigger, _aura), do: false
+
+  # A hit absorbed by a player's defenses can refund Tier 8 Gamma Rays. It does
+  # not opt other damage procs into an event that dealt no health damage.
+  defp event_allowed?(:dealt_defense_damage, @dealt_damage, aura), do: gamma_rays_refund?(aura)
+
+  defp event_allowed?(_event, trigger, aura) do
+    enabled?(aura, trigger) and
+      case Map.fetch(@only_spells, trigger) do
+        {:ok, spells} -> Map.get(aura, :spell4_id) in spells
+        :error -> true
+      end
   end
+
+  # The debit is the source check for this exact Fissure row. Group 82 contains
+  # free proxies and omits paid higher Gamma Rays ranks and Flash.
+  defp source_matches?(:actuators_spent, _proc, _source), do: true
+  defp source_matches?(_event, proc, source), do: set_off?(proc, source)
 
   defp source_excluded?(aura, source) do
     case Map.get(@proc_excluded_source_bases, Map.get(aura, :effect_id)) do
@@ -289,8 +307,14 @@ defmodule BezgelorWorld.Spell.Procs do
   defp enabled?(aura, @dealt_multi_heal),
     do: Map.get(aura, :effect_id) in @multi_heal_rows
 
+  defp enabled?(%{spell4_id: @medic_start} = aura, @dealt_damage), do: gamma_rays_refund?(aura)
+
   defp enabled?(aura, @vital_changed), do: Map.get(aura, :effect_id) in @vital_changed_rows
   defp enabled?(aura, id), do: id in Map.get(@only_triggers, Map.get(aura, :spell4_id), [id])
+
+  # Group 622 on the refund row contains only Tier 8 Gamma Rays and its two lines.
+  defp gamma_rays_refund?(%{spell4_id: @medic_start, effect_id: 212_574}), do: true
+  defp gamma_rays_refund?(_aura), do: false
 
   # dataBits06 on the proc's target, dataBits09 on the holder (the moduledoc); 0 is none.
   defp conditions_met?(%{proc: proc} = aura, holder, other, met?) do

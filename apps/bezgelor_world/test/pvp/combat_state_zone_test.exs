@@ -256,6 +256,49 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
     end
   end
 
+  for pool <- [:absorb, :shield] do
+    test "Tier 8 Gamma Rays refunds an Actuator when the #{pool} pool takes all the damage" do
+      pool = unquote(pool)
+      zone = start_zone()
+
+      defender =
+        enter(zone, connection(),
+          id: 1,
+          luck: false,
+          position: CombatCase.ahead({0.0, 0.0, 0.0}, 0.0, 3.0),
+          character: [class: 3, level: 50, faction_id: 166]
+        )
+
+      medic = enter(zone, connection(), id: 2, character: [class: 4, level: 50, faction_id: 167])
+      :ok = disable_multi_hit_for_shield(zone, medic, pool)
+      set_up_match(zone)
+      establish_pool(zone, defender, pool)
+      Instance.pvp(zone, {:state, :in_progress})
+
+      cast(zone, medic, 52_081)
+
+      assert eventually(
+               fn ->
+                 zone_state(zone).player_info[medic]
+                 |> Map.get(:auras, %{})
+                 |> Map.values()
+                 |> Enum.any?(&(&1.effect_id == 212_574))
+               end,
+               2_000
+             )
+
+      {:ok, %{health: health}} = Instance.get_entity(zone, defender)
+      assert builder_balance(zone_state(zone), medic) == 4.0
+      before = pool_left(zone, defender, pool)
+
+      cast(zone, medic, 52_427, defender)
+      wait_for_pool_spend(zone, defender, pool, before)
+
+      assert_no_health_damage(zone, defender, health)
+      assert builder_balance(zone_state(zone), medic) == 3.0
+    end
+  end
+
   test "fully absorbed Ignite ticks start and refresh combat without health damage" do
     zone = start_zone()
 
@@ -376,6 +419,55 @@ defmodule BezgelorWorld.Pvp.CombatStateZoneTest do
     cast(zone, enemy, @ignite, esper)
 
     assert_periodic_absorb_debit(zone, esper, initial_absorb, health)
+  end
+
+  test "Fissure refunds the paid cast that ends an active duel" do
+    zone = start_zone()
+
+    opponent =
+      enter(zone, connection(),
+        id: 1,
+        luck: false,
+        health: 50_000,
+        position: CombatCase.ahead({0.0, 0.0, 0.0}, 0.0, 3.0),
+        character: [level: 50, faction_id: 167]
+      )
+
+    medic = enter(zone, connection(), id: 2, character: [class: 4, level: 50, faction_id: 167])
+    Instance.set_target(zone, medic, opponent)
+    Instance.duel(zone, medic, :initiate)
+    await_packet(:server_duel_challenge)
+    Instance.duel(zone, opponent, :accept)
+    await_packet(:server_duel_countdown)
+
+    duel = Duels.duel_of(zone_state(zone).duels, medic)
+    send(GenServer.whereis(via(zone)), {:duel_timer, duel.id, :countdown})
+    await_packet(:server_duel_start)
+    assert MapSet.member?(combatants(zone), medic)
+
+    cast(zone, medic, 60_099, opponent)
+
+    assert eventually(
+             fn ->
+               info = zone_state(zone).player_info[medic]
+               info.caster.pending == %{} and
+                 Enum.any?(Map.values(info.auras), &(&1.spell4_id == 70_598))
+             end,
+             4_000
+           )
+
+    :ok = Instance.update_entity(zone, opponent, &%{&1 | health: 3})
+    assert builder_balance(zone_state(zone), medic) == 4.0
+
+    cast(zone, medic, 29_874, opponent)
+    # Require the refund child before the duel result. A regen tick after combat
+    # could otherwise change the balance before the test process sees the result.
+    await_spell_start(70_602, 4_000)
+    await_packet(:server_duel_result, 4_000)
+    refute MapSet.member?(combatants(zone), medic)
+    # The refund proxy has a 60 ms delay. One resource regen tick grants less
+    # than a whole Actuator, so it cannot reach 3.0 alone within this window.
+    assert eventually(fn -> builder_balance(zone_state(zone), medic) >= 3.0 end, 500)
   end
 
   test "an NPC damage-over-time tick spends the absorb it reports outside PvP" do

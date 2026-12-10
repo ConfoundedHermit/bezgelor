@@ -4153,7 +4153,10 @@
         "apps/bezgelor_world/test/spell/aura_effects_test.exs",
         "apps/bezgelor_world/test/combat/glance_procs_test.exs",
         "apps/bezgelor_world/test/combat/decimate_deflect_test.exs",
+        "apps/bezgelor_world/test/combat/fissure_refund_test.exs",
         "apps/bezgelor_world/test/combat/multi_heal_dual_shock_test.exs",
+        "apps/bezgelor_world/test/combat/telegraph_rows_test.exs",
+        "apps/bezgelor_world/test/pvp/combat_state_zone_test.exs",
         "apps/bezgelor_world/test/spell/augmented_blade_cutoff_test.exs",
         "apps/bezgelor_world/test/spell/whirlwind_empower_test.exs",
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
@@ -4161,7 +4164,13 @@
       "special_cases": [
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@only_triggers",
          "ids": [58450, 52081, 69704], "issue": "#463",
-         "reason": "Outside Glance, the Engineer On Start passive fires only its Multi-Hit row, the Medic fires only the Atomize and Dual Shock readiness rows, and the Spellslinger fires only the Flame Burst critical-hit row."},
+         "reason": "Outside Glance, the Engineer On Start passive fires only its Multi-Hit row, the Medic's Atomize and Dual Shock readiness and Tier 8 Gamma Rays refund are scoped, and the Spellslinger fires only the Flame Burst critical-hit row."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "effect_id: 212_574",
+         "ids": [52081, 212574], "issue": "#708",
+         "reason": "Build 16042 tooltip 514632 refunds one Actuator after a Tier 8 Gamma Rays hit. Row 212574 matches only group 622 (the Tier 8 parent and both lines), including hits spent entirely on a player's shield or absorb."},
+        {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "effect_id: 179_560",
+         "ids": [70598, 179560], "issue": "#708",
+         "reason": "Build 16042 tooltip 514917 requires Fissure's next spender to pay Actuators. Group 82 includes costless generated hits and omits paid higher Gamma Rays ranks and Flash. Only this row substitutes the actual Actuator debit for the group check."},
         {"where": "apps/bezgelor_world/lib/bezgelor_world/spell/procs.ex", "match": "@glance_start_rows",
          "ids": [119202, 178862, 204049], "issue": "#708",
          "reason": "Warrior and Engineer On Start support the Atomic Spear and Feedback readiness listeners and Feedback's separate Tier 4 cooldown modifier. Other sources keep their own Glance rows."},
@@ -6124,7 +6133,7 @@
             57786
           ],
           "issue": "#238",
-          "reason": "Proc triggers 27, 10, 49 and 95 fire only the named Esper rows (Psi Charge tier 8, Follow Through, Mental Overflow, B-I-N-G-O, Quick Response, True Sight); the other rows on those triggers have not been read. Reading them would replace the list"
+          "reason": "The Esper event dispatches for triggers 27, 10, 49 and 95 fire only the named rows (Psi Charge tier 8, Follow Through, Mental Overflow, B-I-N-G-O, Quick Response, True Sight). Fissure's separate trigger-10 dispatch requires actual Actuator payment"
         },
         {
           "where": "apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex",

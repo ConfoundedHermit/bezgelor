@@ -3785,6 +3785,7 @@ defmodule BezgelorWorld.Zone.Instance do
   defp state_action?({:sap_vital, _, _, _}), do: true
   defp state_action?({:apply_aura, _, _}), do: true
   defp state_action?({:spell_success, _, _}), do: true
+  defp state_action?({:actuators_spent, _}), do: true
   defp state_action?({:quest_advance_step, _, _, _, _}), do: true
   defp state_action?({:summon_mount, _, _}), do: true
   defp state_action?({:unlock_mount, _, _}), do: true
@@ -3939,6 +3940,17 @@ defmodule BezgelorWorld.Zone.Instance do
     |> spell_cast_hooks(guid, spell4_id, hit)
     |> ActivityHooks.cast(guid, spell4_id, &script_effect/2)
     |> cast_procs(guid, spell4_id)
+  end
+
+  defp apply_state_action(state, guid, {:actuators_spent, spell4_id}) do
+    # Fissure's helper persists in combat only. Do not spend it between combat exit
+    # and the next aura-persistence sweep.
+    if MapSet.member?(state.players_in_combat, guid) do
+      source = %{spell4_id: spell4_id, root_spell4_id: spell4_id}
+      fire_player_procs(state, guid, :actuators_spent, guid, source: source)
+    else
+      state
+    end
   end
 
   defp apply_state_action(state, _guid, {:quest_advance_step, target, quest_id, index, amount}),
@@ -4224,7 +4236,17 @@ defmodule BezgelorWorld.Zone.Instance do
   defp apply_state_action(state, guid, {:damage, target_guid, amount, source})
        when is_map_key(state.player_info, target_guid) do
     state = damage_player(state, target_guid, amount, guid, 0, source)
-    if amount > 0, do: damage_procs(state, guid, target_guid, source), else: state
+
+    cond do
+      amount > 0 ->
+        damage_procs(state, guid, target_guid, source)
+
+      match?(%{defense_only?: true}, source) ->
+        attacker_procs(state, guid, :dealt_defense_damage, target_guid, source)
+
+      true ->
+        state
+    end
   end
 
   # A lasting effect on a player: kept in its info until it expires; crowd

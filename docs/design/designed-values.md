@@ -874,8 +874,12 @@ Within each area the most gameplay-relevant entries come first.
   (displayed Tier 4), as required by prerequisite 36465. A Glance without a
   running Feedback cooldown does not start the modifier's window.
   Plasma Wall's own Glance row can deal damage to the attacker. The
-  remaining Engineer and Medic startup rows stay disabled. Gamma Rays'
-  tier-8 actuator, for example, names its spells but has no rank condition.
+  Medic row 212574 refunds one Actuator to the caster when a Gamma Rays hit
+  lands from group 622. Build 16042 includes only the displayed Tier 8 center
+  spell (52427) and lines (52437, 52446) in that group. The three share the
+  row's 500 ms window. A direct hit spent entirely on a player's shield or
+  absorb still qualifies for this row without dispatching other damage procs.
+  Other Engineer and Medic startup rows stay disabled.
   Stalker row 179699 checks that Decimate is slotted when the Stalker
   deflects. It resets Decimate's cooldown at most once every three seconds
   (build 16042 tooltip 451641 and effects 179699 and 231551). Esper 75261
@@ -886,14 +890,28 @@ Within each area the most gameplay-relevant entries come first.
   prerequisite 29143 (type 50) asks for, on a critical by a group-333 spell
   while Flame Burst (30666) is on the action set (holder condition 31497). The
   only other grant of 69706 is the Multi-Burst AMP's trigger-251 row (135027).
-  Its trigger-214 rows (Runic Healing's no-move bonuses, one a tier-8 bonus)
-  do not fire; its Proxy row casts 29461 as the Warrior's does. Switch:
+  Its Proxy row casts 29461 as the Warrior's does. Runic Healing rows 228820
+  and 228831 stay disabled. The scoped Runic Healing handler uses recent
+  movement to apply the primary heal bonus and Tier 8 Focus reduction per
+  phase without dispatching trigger 214 or enabling generic type-55/56
+  rewrites. See the [spell effect survey](amp-spell-effects.md#needs-a-decision).
+  Switch:
   `config :bezgelor_world, :spellslinger_on_start, false` leaves it out.
   Basis: Spell4 "<Class> - On Start" and Spell4Base spellClass 40; that retail
   cast them on entry is not shown by any table or capture (first proposed in
   #460, "retail packet data", not supplied). Where: `zone/spec_hooks.ex`
   `@class_start`, `spell/procs.ex` `@only_triggers` and
   `@glance_start_rows` and `@multi_heal_rows`. Status: designed.
+- **Fissure's one-use Actuator refund.** Displayed Tier 4 and higher grant
+  helper 70598 in combat. Build 16042 tooltip 514917 says the next ability
+  that spends Actuators refunds one. Group 82 contains costless proxies and
+  omits higher Gamma Rays ranks and Flash even though they pay Actuators.
+  For this row eligibility is checked at the actual Actuator debit, before a
+  hit can end the duel and clear combat. Child 70602 adds one Actuator through
+  42568 and explicitly removes helper 70598. The refund does not depend on Mental Overflow's
+  trigger-10 switch and does not repeat when the row's one-second window
+  elapses. Where: `spell/caster.ex`, `zone/instance.ex` and `spell/procs.ex`.
+  Status: designed (the debit event interprets client spell and tooltip data).
 - **ForcedMove kinds (dataBits00):** 0, 1, 3 along the caster's facing; 4, 12
   away (the caster backwards, others away from the caster); 9, 10 to the
   primary target (the caster) or pulled to the caster (others); 8, 13 pulled;
