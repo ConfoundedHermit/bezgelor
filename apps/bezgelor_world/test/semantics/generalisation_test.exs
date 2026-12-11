@@ -41,7 +41,7 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
   alias BezgelorWorld.PublicEvent
   alias BezgelorWorld.PublicEvent.Definitions
   alias BezgelorWorld.Quest.{Info, Relations}
-  alias BezgelorWorld.Spell.{AuraEffects, Caster, EffectCoverage, Prerequisite}
+  alias BezgelorWorld.Spell.{Caster, EffectCoverage, Prerequisite}
 
   @semantics Path.expand("../../../bezgelor_data/priv/semantics", __DIR__)
   @coverage Path.join(@semantics, "coverage.json")
@@ -238,9 +238,7 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
   # the route exists, the row's own gate stopped it.
   defp gated?(effect) do
     Map.get(effect, :prerequisiteIdCasterApply, 0) != 0 or Map.get(effect, :prerequisiteIdTargetApply, 0) != 0 or
-      (Map.get(effect, :effectType) == 0x1A and Map.get(effect, :dataBits06, 0) != 0) or
-      (Map.get(effect, :effectType) == 0x49 and Map.get(effect, :prerequisiteIdCasterPersistence, 0) != 0 and
-         AuraEffects.handles?(effect))
+      (Map.get(effect, :effectType) == 0x1A and Map.get(effect, :dataBits06, 0) != 0)
   end
 
   defp spell_effect_coverage do

@@ -49,7 +49,7 @@ defmodule BezgelorWorld.Spell.LastingCooldownModsTest do
     assert cooldown_after(unit) == @kick_cooldown
   end
 
-  test "fold: mode 0 is taken from the original and never lengthens; 2 adds and floors at 0" do
+  test "fold: mode 0 is taken from the original base, the last one wins; 1.5 gives the base; 2 adds and floors at 0" do
     assert CooldownModifier.fold(1000, 1, [{:modify_cooldown, 4, 0, 0, 0.5}, {:modify_cooldown, 4, 0, 0, 0.8}]) == 800
     assert CooldownModifier.fold(1000, 1, [{:modify_cooldown, 4, 0, 0, 1.5}]) == 1000
     assert CooldownModifier.fold(1000, 1, [{:modify_cooldown, 4, 0, 2, -300.0}]) == 700
@@ -67,20 +67,37 @@ defmodule BezgelorWorld.Spell.LastingCooldownModsTest do
     refute Enum.any?(technician, &AuraEffects.handles?/1)
   end
 
-  test "an applied Well Equipped row lands as an aura and Auras.cooldown_mods lists it" do
-    {:ok, spell4} = Store.get(:spells, @well_equipped)
-    [row | _] = effects(@well_equipped)
-    caster = %{guid: 1, type: :player, entity_type: 20, health: 100, max_health: 100, faction: 166, alive?: true}
+  defp land(spell4_id, caster) do
+    {:ok, spell4} = Store.get(:spells, spell4_id)
     targets = [%{flags: 1, unit: caster, effects: []}]
+    world = %{effect_id: fn -> 7 end, random: fn low, _ -> low end}
 
-    {_targets, actions, _} =
-      AuraEffects.apply(row, 7, hd(targets), 0, spell4, caster, {targets, [], []})
+    for row <- effects(spell4_id), reduce: {targets, [], []} do
+      acc -> Caster.run_effect(row, spell4, caster, acc, world, %{})
+    end
+  end
 
-    assert [{:apply_aura, 1, aura} | _] = Enum.filter(actions, &match?({:apply_aura, _, _}, &1))
-    assert {:modify_cooldown, _, _, 0, value} = aura.cooldown_mod
-    assert_in_delta value, 0.9, 0.001
+  @player %{guid: 1, type: :player, entity_type: 20, health: 100, max_health: 100, faction: 166, alive?: true}
 
-    {auras, _} = Auras.add(Auras.new(), Map.merge(aura, %{cast_id: 1}), 0)
-    assert [{:modify_cooldown, _, _, 0, _}] = Auras.cooldown_mods(auras)
+  test "an applied Well Equipped row lands as an aura and Auras.cooldown_mods lists it" do
+    {_targets, actions, _} = land(@well_equipped, @player)
+
+    auras = for {:apply_aura, 1, aura} <- actions, do: aura
+    assert auras != []
+    assert Enum.all?(auras, &match?({:modify_cooldown, _, _, 0, _}, &1.cooldown_mod))
+    assert_in_delta elem(hd(auras).cooldown_mod, 4), 0.9, 0.001
+
+    {held, _} = Auras.add(Auras.new(), Map.merge(hd(auras), %{cast_id: 1}), 0)
+    assert [{:modify_cooldown, _, _, 0, _}] = Auras.cooldown_mods(held)
+    assert Auras.cooldown_mods(Auras.new()) == []
+  end
+
+  # Power Strike's GCD counter 54337 (row 128560) carries caster persistence 19411 (in combat): the
+  # aura is held back out of that state, the instant change of running cooldowns is not.
+  test "a row whose caster persistence is unmet keeps its instant part and holds back only its aura" do
+    {_targets, actions, _} = land(54_337, @player)
+
+    refute Enum.any?(actions, &match?({:apply_aura, _, _}, &1))
+    assert [{:modify_cooldown, 3, 107, 0, _}] = Enum.filter(actions, &match?({:modify_cooldown, _, _, _, _}, &1))
   end
 end
