@@ -2046,7 +2046,8 @@ defmodule BezgelorWorld.Zone.Instance do
                 &speed_pad_cast(&1, guid, &2),
                 &apply_state_action(&1, guid, {:despawn_unit, &2, 0})
               )
-              |> inert_units_moved(guid, entity.position, position),
+              |> inert_units_moved(guid, entity.position, position)
+              |> motion_procs_moved(guid),
             else: state
 
         {:noreply, state}
@@ -3113,6 +3114,14 @@ defmodule BezgelorWorld.Zone.Instance do
   # The global cooldown a queued cast was waiting for ended.
   @impl true
   def handle_info({:recheck_hidden, guid}, state), do: {:noreply, refresh_hidden(state, guid)}
+
+  # No change of the player's position since `stamp`: it stands still again (Spell.EsperProcs).
+  def handle_info({:player_still, guid, stamp}, state) do
+    case get_in(state.player_info, [guid, :moved_at]) do
+      ^stamp -> {:noreply, fire_player_procs(state, guid, :stopped, nil)}
+      _ -> {:noreply, state}
+    end
+  end
 
   # A step that came too soon after the last look at the player's hidden units (`nudge_hidden/2`).
   def handle_info({:nudge_hidden, guid}, state) do
@@ -5560,6 +5569,23 @@ defmodule BezgelorWorld.Zone.Instance do
     if BezgelorWorld.Spell.EsperProcs.psi_charge_landed?(caster, target, aura),
       do: fire_player_procs(state, target, :spell_landed, target),
       else: state
+  end
+
+  # A player holding a motion proc (the Esper's Tactician, Spell.EsperProcs) moved: its procs on moving,
+  # and a check that it stands still again after `EsperProcs.still_ms/0`.
+  defp motion_procs_moved(state, guid) do
+    info = Map.get(state.player_info, guid)
+
+    if info && BezgelorWorld.Spell.EsperProcs.motion_procs?(Map.get(info, :auras) || %{}) do
+      stamp = System.unique_integer([:monotonic])
+      Process.send_after(self(), {:player_still, guid, stamp}, BezgelorWorld.Spell.EsperProcs.still_ms())
+
+      state
+      |> put_in([Access.key(:player_info), guid, :moved_at], stamp)
+      |> fire_player_procs(guid, :moved, nil)
+    else
+      state
+    end
   end
 
   # Fire a player's procs for `trigger` (Spell.Procs, `opts` passed on: the event's `:source`)
