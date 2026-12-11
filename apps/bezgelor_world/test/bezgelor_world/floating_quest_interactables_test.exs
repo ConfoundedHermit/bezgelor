@@ -126,10 +126,14 @@ defmodule BezgelorWorld.FloatingQuestInteractablesTest do
 
   test "each designed move names exactly one captured spawn" do
     for {world_id, moves} <- DesignedSpawns.moves(), m <- moves do
-      {:ok, %{creature_spawns: spawns}} = Store.get_creature_spawns(world_id)
+      {:ok, %{creature_spawns: creatures, object_spawns: objects}} =
+        Store.get_creature_spawns(world_id)
+
+      # CollectableUnit (type 8) is captured as an object but spawned as a quest unit.
+      collectables = Enum.filter(objects, &(&1.entity_type == 8))
 
       matching =
-        for s <- spawns,
+        for s <- creatures ++ collectables,
             s.creature_id == m.creature_id,
             dist(Enum.map(s.position, &(&1 * 1.0)), m.from) <= 0.05,
             do: s

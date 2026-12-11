@@ -1,5 +1,5 @@
 {
- "_comment": "Designed moves of captured units (docs/design/designed-values.md, 'Designed spawns'): a captured unit the player cannot reach where the capture put it, because what it stood on is not in the world data, is moved to where the player can use it. Each entry names the captured spawn (creature and position, matched within 5 cm), where it goes, and the basis. Hand-written, not generated.",
+ "_comment": "Designed moves of captured units (docs/design/designed-values.md, 'Designed spawns'): a captured unit the player cannot reach where the capture put it is moved to where the player can use it. Each entry names the captured spawn (creature and position, matched within 5 cm), where it goes, and the basis. Hand-written, not generated.",
  "moves": [
   {
    "world_id": 870,
@@ -168,6 +168,22 @@
    ],
    "label": "Festive Drinks Menu - Shindig Hollow, Thayd (Shade's Eve quests 9586 Mixing Mayhem, 9578; GitHub #1058)",
    "basis": "designed: the capture stands the Shindig Hollow festival group 3.1 m over the terrain (-835.35; the heightmap reads -838.4 to -838.7 there, as under every other captured ground unit of the area, within 0.3 m). The festival deck the group stood on is not in the client world: the player of report 1307 stood at -838.4 beside the drink marker 46903, and the testers of release 1.2.1 see the group floating. Lowered onto the terrain, same x and z (derived from the heightmap)."
+  },
+  {
+   "world_id": 51,
+   "creature_id": 24538,
+   "from": [
+    3240.855,
+    -949.1599,
+    -287.5357
+   ],
+   "to": [
+    3252.855,
+    -951.976,
+    -279.536
+   ],
+   "label": "Pristine Snow (quest 5588 A Frosty Request, objective 8392, Wigwalli Playgrounds)",
+   "basis": "designed: player report 1898 (issue 1530). The nearest captured Pristine Snow to the report stands beneath snowy tree map prop 51855 in the build 16042 client. The tree mesh blocks all 25 sampled sightlines from above the captured snow. The new point is 14.4 m away on measured terrain in the same WorldZone (1831), with those sightlines clear. The placement is a local correction, not a retail capture."
   }
  ]
 }
