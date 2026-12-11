@@ -83,6 +83,7 @@ defmodule BezgelorWorld.Zone.Instance do
   alias BezgelorWorld.Zone.BoardTrail
   alias BezgelorWorld.Zone.Mobility
   alias BezgelorWorld.Zone.PassThrough
+  alias BezgelorWorld.Path.Missions
   alias BezgelorWorld.Zone.PlayerPaths
   alias BezgelorWorld.Zone.Discoveries
   alias BezgelorWorld.Zone.ReachLog
@@ -3963,6 +3964,7 @@ defmodule BezgelorWorld.Zone.Instance do
   defp state_action?({:carry_unit, _, _, _}), do: true
   defp state_action?({:teleport_unit, _, _}), do: true
   defp state_action?({:unit_activated, _, _}), do: true
+  defp state_action?({:fuel_tank_blast, _}), do: true
   defp state_action?({:set_busy, _, _, _}), do: true
   defp state_action?({:despawn_unit, _, _}), do: true
   defp state_action?({:quest_advance_by_unit, _, _, _, _, _}), do: true
@@ -4257,6 +4259,38 @@ defmodule BezgelorWorld.Zone.Instance do
   # ClientSideInteraction answered yes): the activation counts.
   defp apply_state_action(state, _guid, {:unit_activated, player, unit_id}),
     do: unit_activated(state, player, unit_id)
+
+  @fuel_tank 31_125
+  @fuel_explosion 34_729
+
+  # A Soldier with the mission started sets off the tank once per spawn. The same
+  # player also cannot re-arm it during the fuse (no owner on this busy flag).
+  # The native spell supplies the fuse, damage, telegraph and ground visual.
+  defp apply_state_action(state, player, {:fuel_tank_blast, tank}) do
+    with false <- Creatures.busy?(state.zone_creatures, tank),
+         %{entity: %{creature_id: @fuel_tank, position: at}} = creature <-
+           Creatures.get(state.zone_creatures, tank, now()),
+         false <- Map.get(creature, :despawned, false),
+         %{} = info <- state.player_info[player],
+         true <-
+           Enum.any?(PlayerPaths.open_missions(info, [5]), fn {row, progress} ->
+             row.id == 1712 and Missions.started?(progress)
+           end) do
+      request = %{
+        spell4_id: @fuel_explosion,
+        ground_position: at,
+        place_field_unit: true,
+        user_initiated: false
+      }
+
+      state
+      |> apply_state_action(nil, {:set_busy, tank, true, 0})
+      |> update_creature_caster(tank, &Caster.cast(&1, request, &2, now()))
+      |> unit_activated(player, tank)
+    else
+      _ -> state
+    end
+  end
 
   # SetBusy: other players cannot activate the creature until the row's duration is over (or the
   # default window, Spell.UnitEffects). The timer names the incarnation it was set for.
@@ -5004,6 +5038,12 @@ defmodule BezgelorWorld.Zone.Instance do
   # later (`{:creature_spell_impact, ...}`).
   defp perform_creature_actions(state, guid, actions) do
     Enum.reduce(actions, state, fn
+      {:spawn_field_unit, field}, state ->
+        spawn_field_unit(state, field)
+
+      {:despawn_field_unit, unit_id}, state ->
+        despawn_field_unit(state, unit_id)
+
       # A cast finished: a facing held for it goes shortly after (CreatureCombat.cast_finished/2).
       {:to_all, :server_spell_finish, data}, state ->
         send_near_creature(state, guid, :server_spell_finish, data)
@@ -5088,7 +5128,19 @@ defmodule BezgelorWorld.Zone.Instance do
               )
         }
 
-        ScriptHooks.creature_cast_completed(state, guid, spell4_id, hit, &script_effect/2)
+        state = ScriptHooks.creature_cast_completed(state, guid, spell4_id, hit, &script_effect/2)
+
+        # No retail DespawnUnit row: spend this tank after SpellFinish, using the
+        # normal despawn so that the captured unit returns on its spawn timer.
+        if spell4_id == @fuel_explosion and
+             match?(
+               %{entity: %{creature_id: @fuel_tank}},
+               Creatures.get(state.zone_creatures, guid, now())
+             ) do
+          apply_state_action(state, guid, {:despawn_unit, guid, 1})
+        else
+          state
+        end
 
       action, state when elem(action, 0) in @aura_actions ->
         apply_state_action(state, guid, action)
