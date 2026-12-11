@@ -13,6 +13,7 @@ defmodule BezgelorWorld.Handler.LogoutHandlerTest do
   alias BezgelorProtocol.Handler.{LogoutConfirmHandler, LogoutHandler}
   alias BezgelorWorld.CreatureViewers
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
+  import BezgelorWorld.TestHelpers, only: [wait_until: 1]
 
   @creature 0x4FF0_0001
 
@@ -85,7 +86,9 @@ defmodule BezgelorWorld.Handler.LogoutHandlerTest do
 
     assert Instance.player_count({world_id, 1}) == 0
     refute self() in CreatureViewers.viewers(@creature)
-    assert BezgelorWorld.WorldManager.get_session(91) == nil
+    # `unregister_session/2` is a cast: the session table is emptied a moment after the reply, so
+    # the test waits for it as the e2e sessions do (`wire_replay_session_test`).
+    :ok = wait_until(fn -> BezgelorWorld.WorldManager.get_session(91) == nil end)
 
     for key <- [:entity_guid, :entity, :world_id, :instance_id, :visible_creatures],
         do: refute(Map.has_key?(state.session_data, key))
