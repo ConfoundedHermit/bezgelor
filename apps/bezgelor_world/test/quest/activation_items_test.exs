@@ -20,8 +20,9 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
   alias BezgelorDb.{Accounts, Characters, Realms}
   alias BezgelorProtocol.PacketWriter
   alias BezgelorWorld.Handler.ItemUseHandler
-  alias BezgelorWorld.Inventory
+  alias BezgelorWorld.{CreatureViewers, Inventory}
   alias BezgelorWorld.Quest.{Info, MemoryStore}
+  alias BezgelorWorld.Test.SpellPacketDecode
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
   @quest 4743
@@ -96,7 +97,8 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
     }
 
     char = %{id: character.id, class: 1, race: 1, level: 11, total_xp: 0, faction_id: 167}
-    :ok = Instance.enter({world_id, 1}, entity, char, fake_connection())
+    connection = fake_connection()
+    :ok = Instance.enter({world_id, 1}, entity, char, connection)
 
     state = %{
       session_data: %{
@@ -107,7 +109,8 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
       }
     }
 
-    {:ok, character: character, state: state, zone: {world_id, 1}, guid: guid}
+    {:ok,
+     character: character, state: state, zone: {world_id, 1}, guid: guid, connection: connection}
   end
 
   defp fake_connection do
@@ -295,6 +298,34 @@ defmodule BezgelorWorld.Quest.ActivationItemsTest do
     assert MemoryStore.dump(character.id).quests[@quest].state == 2
     # The grenade is a quest clicky: using it costs nothing.
     assert item_count(character.id, @item) == 1
+  end
+
+  test "the grenade reports its hit and lets the flames play before hiding the spent shack", %{
+    character: character,
+    state: state,
+    zone: zone,
+    guid: guid,
+    connection: connection
+  } do
+    spawn_creature(zone, @giver, offset(@pos, 1))
+    Instance.quest_accept(zone, guid, @quest)
+    wait_until(fn -> item_count(character.id, @item) == 1 end)
+
+    shack = spawn_creature(zone, 17_398, offset(@pos, 2))
+    CreatureViewers.add(shack, connection)
+    on_exit(fn -> CreatureViewers.remove(shack, connection) end)
+
+    use_on(state, character.id, shack)
+    wait_until(fn -> objective(character.id, 0) == 1 end)
+
+    assert_receive {:sent, :server_spell_go, payload}
+
+    assert [%{unit_id: ^shack, flags: flags, effects: [%{spell4_effect_id: 43_805}]}] =
+             SpellPacketDecode.go(payload).targets
+
+    assert Bitwise.band(flags, 0x04) == 0x04
+    refute_receive {:sent, :server_entity_destroy, <<^shack::little-32, _::binary>>}, 150
+    assert_receive {:sent, :server_entity_destroy, <<^shack::little-32, _::binary>>}, 3_000
   end
 
   test "a quest whose supplied item the bags cannot hold is refused, and nothing is accepted", %{

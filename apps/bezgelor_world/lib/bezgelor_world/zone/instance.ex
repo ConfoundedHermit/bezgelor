@@ -3114,6 +3114,16 @@ defmodule BezgelorWorld.Zone.Instance do
   @impl true
   def handle_info({:recheck_hidden, guid}, state), do: {:noreply, refresh_hidden(state, guid)}
 
+  # Removing the target sooner would stop its attached spell visual on that client.
+  def handle_info({:hide_spent_after_visual, guid, unit_id, connection, incarnation}, state) do
+    with %{connection: ^connection} <- state.player_info[guid],
+         %{incarnation: ^incarnation} <- Creatures.get(state.zone_creatures, unit_id, now()) do
+      {:noreply, hide_spent_unit(state, guid, unit_id)}
+    else
+      _ -> {:noreply, state}
+    end
+  end
+
   # A step that came too soon after the last look at the player's hidden units (`nudge_hidden/2`).
   def handle_info({:nudge_hidden, guid}, state) do
     case Map.get(state.player_info, guid) do
@@ -3963,6 +3973,7 @@ defmodule BezgelorWorld.Zone.Instance do
   defp state_action?({:carry_unit, _, _, _}), do: true
   defp state_action?({:teleport_unit, _, _}), do: true
   defp state_action?({:unit_activated, _, _}), do: true
+  defp state_action?({:unit_activated, _, _, _}), do: true
   defp state_action?({:set_busy, _, _, _}), do: true
   defp state_action?({:despawn_unit, _, _}), do: true
   defp state_action?({:quest_advance_by_unit, _, _, _, _, _}), do: true
@@ -4257,6 +4268,9 @@ defmodule BezgelorWorld.Zone.Instance do
   # ClientSideInteraction answered yes): the activation counts.
   defp apply_state_action(state, _guid, {:unit_activated, player, unit_id}),
     do: unit_activated(state, player, unit_id)
+
+  defp apply_state_action(state, _guid, {:unit_activated, player, unit_id, hide_delay}),
+    do: unit_activated(state, player, unit_id, hide_delay)
 
   # SetBusy: other players cannot activate the creature until the row's duration is over (or the
   # default window, Spell.UnitEffects). The timer names the incarnation it was set for.
@@ -7846,7 +7860,7 @@ defmodule BezgelorWorld.Zone.Instance do
   # `{:unit_activated, ...}` from the spell's Activate effect; a ClientSideInteraction answered
   # yes is the same spell succeeding), or the unit has no activate spell. Lore, quests, paths,
   # activities, scripts.
-  defp unit_activated(state, guid, unit_id) do
+  defp unit_activated(state, guid, unit_id, hide_delay \\ 0) do
     log_activation(state, guid, unit_id)
     quests = quests_before_use(state, guid)
     state = harvest_cast_done(state, guid, unit_id)
@@ -7878,7 +7892,7 @@ defmodule BezgelorWorld.Zone.Instance do
     |> virtual_item_drops(guid, unit_id)
     |> ScriptHooks.unit_used(guid, :activate, unit_id, &script_effect/2)
     # (After the scripts: a unit its script set casting, such as an armed mine going off, stays.)
-    |> hide_spent_unit(guid, unit_id)
+    |> hide_after_activation(guid, unit_id, hide_delay)
     |> BezgelorWorld.Zone.HousingExit.used(guid, unit_id)
     |> BezgelorWorld.Zone.HousingDoors.used(guid, unit_id)
     |> path_unit(guid, unit_id)
@@ -8651,6 +8665,21 @@ defmodule BezgelorWorld.Zone.Instance do
     else
       _ -> state
     end
+  end
+
+  defp hide_after_activation(state, guid, unit_id, 0), do: hide_spent_unit(state, guid, unit_id)
+
+  defp hide_after_activation(state, guid, unit_id, delay) do
+    with %{connection: connection} <- state.player_info[guid],
+         %{incarnation: incarnation} <- Creatures.get(state.zone_creatures, unit_id, now()) do
+      Process.send_after(
+        self(),
+        {:hide_spent_after_visual, guid, unit_id, connection, incarnation},
+        delay
+      )
+    end
+
+    state
   end
 
   # bez-g3x: a unit the player activated and that has nothing left for them is no
