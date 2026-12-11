@@ -3506,18 +3506,27 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   change. Where: `quest/checklist_index.ex`, `zone/creatures.ex`
   `world_spawn_defs/1`; checked for levels 1-15 by
   `test/quest/checklist_indices_data_test.exs`. Status: derived.
-- **A unit whose visibility prerequisite needs its own checklist bit clear goes once the bit is set**
-  (2026-12-11, #1324): a Creature2 `prerequisiteIdVisibility` that reads the unit's own bit
-  (type 94, NotEqual) in a checklist objective that counts the creature, its other conditions
-  being quest conditions, is applied per unit, with the unit's index as ServerEntityCreate sends
-  it. The Trapped Scanbot 25036 of 5697 has 9918: its bit in objective 0 clear and 5697 neither
-  achieved nor completed, so a freed scanbot goes for the player who freed it and comes back if
-  they abandon the quest. 20 creatures of the spawn data have such a gate. Left out: 26 creatures
-  whose gate reads the bit of an objective that counts other units (the index would have to
-  match the unit they stand for, and the zone renumbers units the capture gave no index), a gate
-  with a condition the server does not read, and the Power Conduits 45720 and 52383 of 8785,
-  shown only once their bit is set although the step uses them. Where: `zone/visibility_gates.ex`
-  `checklist_gate/1`, `checklist_hidden/3`; `spell/prerequisite.ex` (type 94). Status: derived.
+- **A unit whose visibility prerequisite needs a checklist bit clear goes once the bit is set**
+  (2026-12-11, #1324): a Creature2 `prerequisiteIdVisibility` that needs checklist bits clear
+  (type 94, NotEqual, through plain AND references), its other conditions being quest
+  conditions, is applied per unit. The unit reads its own index as ServerEntityCreate sends it
+  when the bit's objective counts the unit itself: the Trapped Scanbot 25036 of 5697 has 9918,
+  its bit in objective 0 clear and 5697 neither achieved nor completed, so a freed scanbot goes
+  for the player who freed it and comes back if they abandon the quest (48 creatures of the
+  zones' spawns). A unit the objective does not count, standing on one it does, reads that
+  unit's index: the Soulcore Purifier holograms 26167 (5850), the incubating soldiers 26561
+  (5891, 5892), the radiator beams 62307 (9053), the canister gas 22259 (4745) and the soulrot
+  sprays 39035 (7913), 69 units. Where both were captured they already share an index (7 of 7,
+  29 of 29); the sprays keep the capture's 0 while the zone numbers their canisters, so they
+  take their canister's. Every unit of such a creature in the zone must stand within **8 m** of
+  one (they stand 0.2 to 5.9 m away; the 8 m are ours), or none follows: the fires of 6673 stand
+  16 to 240 m from the fires the step counts and stay. Left out as well: three NPCs of 4944 44 to
+  80 m from the recruits, gates on an objective that names no unit (4947, 5917, 6620) or is no
+  checklist (5627), a gate with a condition the server does not read, and the Power Conduits
+  45720 and 52383 of 8785, shown only once their bit is set although the step uses them. Where:
+  `zone/visibility_gates.ex` `checklist_gate/1`, `follower_gate/1`, `checklist_hidden/3`;
+  `spell/prerequisite.ex` (type 94). Status: derived (the gates and the indices); designed (the
+  8 m).
 - **A unit's activation counts when its activate spell succeeds** (not when
   ClientActivateUnitCast arrives): the Activate effect (0x07) of a player's
   spell on a creature credits it, whichever way the spell was cast (the

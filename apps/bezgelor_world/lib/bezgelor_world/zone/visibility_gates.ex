@@ -18,21 +18,34 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
 
   A gate may also read the unit's own checklist bit (QuestChecklistBit, 94: the unit's
   QuestChecklistIdx in the progress of a quest's objective, `BezgelorWorld.Spell.Prerequisite`).
-  Such a gate is per unit, not per creature, and it is applied (`checklist_gate/1`) when every
-  bit it reads must be clear for the unit to show (NotEqual) and belongs to a checklist objective
-  that counts the creature itself, its other conditions being quest conditions as above: a unit
-  the player has done goes from their view. The Trapped Scanbot (25036) of "When the Gooing Gets
-  Tough" (5697) has gate 9918: its bit in objective 0 clear and 5697 neither achieved nor
-  completed, so a freed scanbot goes for the player who freed it (#1324) and comes back if they
-  abandon the quest. The unit's own use sets its own bit (`Quest.QuestLog`), so the numbering of
-  `Quest.ChecklistIndex` keeps the gate and the credit on the same bit: 20 creatures of the spawn
-  data have such a gate. Left out: a gate on the bit of an objective that counts other units (26
-  creatures, whose index must match the unit they stand for), a gate with a condition the server
-  does not read, and a gate that shows a unit only once its bit is set (the Power Conduits of
-  8785, which the step itself uses).
+  Such a gate is per unit, not per creature. It is applied when every bit it reads must be clear
+  for the unit to show (NotEqual, through plain AND references), its other conditions being quest
+  conditions as above, so a unit goes from the view of the player who has done it:
+
+    * the unit is one the bit's checklist objective counts (`checklist_gate/1`). The Trapped
+      Scanbot (25036) of "When the Gooing Gets Tough" (5697) has gate 9918: its bit in objective 0
+      clear and 5697 neither achieved nor completed, so a freed scanbot goes for the player who
+      freed it (#1324) and comes back if they abandon the quest. The unit's own use sets its own
+      bit (`Quest.QuestLog`), and `Quest.ChecklistIndex` keeps the gate and the credit on the same
+      bit. 48 creatures of the zones' spawns, captured and designed, have such a gate.
+    * the unit stands on one the objective counts (`follower_gate/1`): a hologram over a Soulcore
+      Purifier (26167 on 26168, "Deactivate Soulcore Purifiers" 5850), a soldier in an incubator
+      (26561 on 26259, 5891 and 5892), a beam over a radiator (62307 on 52609, 9053), the gas over
+      a canister (22259 on 17414, 4745), the spray over a soulrot canister (39035 on 38164, 7913).
+      In the capture each of them has the index of the unit it stands on, where both were
+      captured (7 of 7, 29 of 29), so the unit reads that unit's index. Every unit of the creature
+      in the zone must stand within 8 m of one (designed; they stand 0.2 to 5.9 m away), or none
+      follows. The zone numbers the soulrot canisters, which the capture gives no index, and the
+      sprays keep the capture's 0: they take their canister's. 69 units of 5 creatures follow.
+
+  Left out: the fires of 6673, whose units mostly stand far (16 to 240 m) from the fires the step
+  counts; three NPCs of "Unlikely Heroes" (4944) 44 to 80 m from the recruits; gates on an
+  objective that names no unit (4947, 5917, 6620) or is no checklist (5627); a gate with a
+  condition the server does not read; and a gate that shows a unit only once its bit is set (the
+  Power Conduits of 8785, which the step itself uses).
 
   The zone indexes its creatures' gates when it loads (`index/1`, the creature ids that
-  have one; `checklist_index/1`, those with a gate on their own bit) and works out, for a
+  have one; `checklist_index/1`, those with a gate on a checklist bit) and works out, for a
   player's quest log, which of its units that player does not see (`hidden/3`,
   `checklist_hidden/3`). A gated unit the player needs now, whose copy for the player's step
   the zone does not have, stays in view (`stand_ins/3`).
@@ -95,6 +108,9 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @quest_types [6, 68, 43, 22, 23, 33, 34, 35, 36]
   @checklist_bit 94
   @not_equal 2
+  # How far a unit may stand from the unit it follows (`follow/4`). Designed: the followers of the
+  # spawn data stand 0.2 to 5.9 m from theirs.
+  @follow_radius 8.0
   @nested 11
   @max_depth 4
   @designed %{
@@ -181,14 +197,37 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   and the server applies it per unit (see the moduledoc), else nil.
   """
   @spec checklist_gate(non_neg_integer() | nil) :: non_neg_integer() | nil
-  def checklist_gate(creature_id) when is_integer(creature_id) do
+  def checklist_gate(creature_id) do
+    case bit_gate(creature_id) do
+      {id, objectives} -> if Enum.all?(objectives, &names?(&1, creature_id)), do: id
+      nil -> nil
+    end
+  end
+
+  @doc """
+  The visibility prerequisite of Creature2 `creature_id` when it reads the bits of checklist
+  objectives that count other units, not this one: the unit stands for one of them (see the
+  moduledoc), else nil. Two quests of one step for the two factions name the same units (the
+  incubating Ikthian soldiers 26561 read 5891 and 5892, which both count 26259).
+  """
+  @spec follower_gate(non_neg_integer() | nil) :: non_neg_integer() | nil
+  def follower_gate(creature_id) do
+    case bit_gate(creature_id) do
+      {id, objectives} -> if not Enum.any?(objectives, &names?(&1, creature_id)), do: id
+      nil -> nil
+    end
+  end
+
+  # A visibility prerequisite whose checklist bits must all be clear (type 94, NotEqual, read
+  # through plain AND references) and whose other conditions the server reads from the quest log:
+  # `{prerequisite_id, the checklist objectives of those bits}`, else nil.
+  defp bit_gate(creature_id) when is_integer(creature_id) do
     with {:ok, row} <- Store.get_creature_full(creature_id),
          id when is_integer(id) and id > 0 <- Map.get(row, :prerequisiteIdVisibility),
-         {:ok, entry} <- Store.get_prerequisite(id),
-         conditions = conditions(entry),
-         true <- Enum.any?(conditions, &match?({@checklist_bit, _, _, _}, &1)),
-         true <- Enum.all?(conditions, &own_bit_or_quest?(&1, creature_id)) do
-      id
+         {:ok, [_ | _] = bits} <- bit_conditions(id, @max_depth),
+         objectives = bits |> Enum.uniq() |> Enum.map(&bit_objective/1),
+         false <- nil in objectives do
+      {id, Enum.uniq(objectives)}
     else
       _ -> nil
     end
@@ -196,7 +235,62 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
     ArgumentError -> nil
   end
 
-  def checklist_gate(_creature_id), do: nil
+  defp bit_gate(_creature_id), do: nil
+
+  defp bit_objective({quest_id, index}) do
+    with {:ok, info} <- Info.get(quest_id),
+         %{} = objective <- Enum.at(info.objectives, index),
+         true <- Info.checklist?(objective) do
+      objective
+    else
+      _ -> nil
+    end
+  end
+
+  # `{:ok, [{quest_id, objective_index}]}`, the bits prerequisite `id` needs clear, or :error.
+  defp bit_conditions(_id, 0), do: :error
+
+  defp bit_conditions(id, depth) do
+    with {:ok, entry} <- Store.get_prerequisite(id),
+         {:ok, bits} <-
+           entry
+           |> conditions()
+           |> Enum.reduce_while({:ok, []}, &(bit_condition(&1, &2, depth) |> continue())) do
+      # (An OR entry with a bit in it shows the unit for some other reason as well.)
+      if bits != [] and Bitwise.band(Map.get(entry, :flags, 0), 1) == 1,
+        do: :error,
+        else: {:ok, bits}
+    else
+      _ -> :error
+    end
+  end
+
+  defp bit_condition({@checklist_bit, @not_equal, quest_id, index}, {:ok, bits}, _depth),
+    do: {:ok, [{quest_id, index} | bits]}
+
+  defp bit_condition({type, _comparison, _object, _value}, acc, _depth) when type in @quest_types,
+    do: acc
+
+  defp bit_condition({@nested, comparison, nested, _value}, {:ok, bits}, depth) do
+    cond do
+      quest_only?(nested, depth - 1) ->
+        {:ok, bits}
+
+      comparison != @not_equal ->
+        case bit_conditions(nested, depth - 1) do
+          {:ok, more} -> {:ok, more ++ bits}
+          :error -> :error
+        end
+
+      true ->
+        :error
+    end
+  end
+
+  defp bit_condition(_condition, _acc, _depth), do: :error
+
+  defp continue(:error), do: {:halt, :error}
+  defp continue(acc), do: {:cont, acc}
 
   defp conditions(entry) do
     for i <- 0..2,
@@ -207,56 +301,92 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
            Map.get(entry, :"objectId#{i}", 0), Map.get(entry, :"value#{i}", 0)}
   end
 
-  # A bit that must be clear, of a checklist objective that counts the creature; or a quest condition.
-  defp own_bit_or_quest?({@checklist_bit, @not_equal, quest_id, index}, creature_id) do
-    with {:ok, info} <- Info.get(quest_id),
-         %{} = objective <- Enum.at(info.objectives, index) do
-      Info.checklist?(objective) and names?(objective, creature_id)
-    else
-      _ -> false
-    end
-  end
-
-  defp own_bit_or_quest?({@checklist_bit, _comparison, _quest_id, _index}, _creature_id),
-    do: false
-
-  defp own_bit_or_quest?({type, _comparison, _object, _value}, _id) when type in @quest_types,
-    do: true
-
-  defp own_bit_or_quest?({@nested, _comparison, nested, _value}, _id),
-    do: quest_only?(nested, @max_depth - 1)
-
-  defp own_bit_or_quest?(_condition, _creature_id), do: false
-
-  @doc "The checklist gate (`checklist_gate/1`) of each creature id of `zone_creatures` that has one."
-  @spec checklist_index(map()) :: %{non_neg_integer() => non_neg_integer()}
+  @doc """
+  The checklist gates of `zone_creatures`: `creature_id => prerequisite_id` for a creature whose
+  gate reads its own bit (`checklist_gate/1`), and `{:unit, unit_id} => {prerequisite_id, index}`
+  for a unit that follows the unit it stands on (`follower_gate/1`): every unit of that creature
+  within #{@follow_radius} m of a unit its gate's objective counts, whose index it reads.
+  """
+  @spec checklist_index(map()) :: %{
+          (non_neg_integer() | {:unit, non_neg_integer()}) =>
+            non_neg_integer() | {non_neg_integer(), non_neg_integer() | nil}
+        }
   def checklist_index(%{creatures: creatures}) do
-    for id <- creatures |> Map.values() |> Enum.map(&creature_id/1) |> Enum.uniq(),
-        gate = checklist_gate(id),
-        gate != nil,
-        into: %{},
-        do: {id, gate}
+    ids =
+      creatures
+      |> Map.values()
+      |> Enum.map(&creature_id/1)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    own = for id <- ids, gate = checklist_gate(id), gate != nil, into: %{}, do: {id, gate}
+
+    for id <- ids, gate = follower_gate(id), gate != nil, reduce: own do
+      acc -> Map.merge(acc, follow(creatures, ids, id, gate))
+    end
   end
 
   def checklist_index(_zone_creatures), do: %{}
 
+  # The units of `creature_id` paired with the nearest unit that every objective of the gate counts,
+  # when each of them has such a unit within @follow_radius; else none.
+  defp follow(creatures, ids, creature_id, gate) do
+    {_id, objectives} = bit_gate(creature_id)
+    counted = for id <- ids, Enum.all?(objectives, &names?(&1, id)), into: MapSet.new(), do: id
+    leaders = for {_u, c} <- creatures, MapSet.member?(counted, creature_id(c)), do: c
+
+    pairs =
+      for {unit_id, c} <- creatures, creature_id(c) == creature_id do
+        {unit_id, nearest(leaders, position(c))}
+      end
+
+    if pairs != [] and Enum.all?(pairs, &match?({_, {_, d}} when d <= @follow_radius, &1)),
+      do:
+        Map.new(pairs, fn {unit_id, {leader, _d}} ->
+          {{:unit, unit_id}, {gate, checklist_idx(leader)}}
+        end),
+      else: %{}
+  end
+
+  defp nearest(_leaders, nil), do: nil
+
+  defp nearest(leaders, {x, y, z}) do
+    leaders
+    |> Enum.flat_map(fn c ->
+      case position(c) do
+        {a, b, d} -> [{c, :math.sqrt((a - x) ** 2 + (b - y) ** 2 + (d - z) ** 2)}]
+        nil -> []
+      end
+    end)
+    |> Enum.min_by(&elem(&1, 1), fn -> nil end)
+  end
+
+  defp position(%{entity: %{position: {_, _, _} = position}}), do: position
+  defp position(_creature), do: nil
+
   @doc """
   The units of `zone_creatures` a player with quest log `log` does not see by their checklist gate
   (`checklist_index/1`): the gate read with the unit's own index, as ServerEntityCreate sends it
-  (its spawn's, 0 when it has none; none from 32 up).
+  (its spawn's, 0 when it has none; none from 32 up), or a follower's with its unit's index.
   """
   @spec checklist_hidden(map(), map(), struct()) :: MapSet.t()
   def checklist_hidden(%{creatures: creatures}, gates, %QuestLog{} = log)
       when map_size(gates) > 0 do
     for {unit_id, creature} <- creatures,
-        gate = Map.get(gates, creature_id(creature)),
-        gate != nil,
-        not Prerequisite.met?(gate, %{quests: log, checklist_idx: checklist_idx(creature)}),
+        {gate, idx} <- [unit_gate(gates, unit_id, creature)],
+        not Prerequisite.met?(gate, %{quests: log, checklist_idx: idx}),
         into: MapSet.new(),
         do: unit_id
   end
 
   def checklist_hidden(_zone_creatures, _gates, _log), do: MapSet.new()
+
+  defp unit_gate(gates, unit_id, creature) do
+    case Map.get(gates, creature_id(creature)) do
+      nil -> Map.get(gates, {:unit, unit_id})
+      gate -> {gate, checklist_idx(creature)}
+    end
+  end
 
   defp checklist_idx(creature) do
     case Map.get(Map.get(creature, :spawn_def) || %{}, :quest_checklist_idx) || 0 do

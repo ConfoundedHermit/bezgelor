@@ -74,4 +74,97 @@ defmodule BezgelorWorld.Zone.ChecklistVisibilityTest do
     assert Prerequisite.met?(@scanbot_gate, %{quests: QuestLog.new([]), checklist_idx: 0})
     refute Prerequisite.met?(@scanbot_gate, %{quests: QuestLog.new([])})
   end
+
+  # A Soulcore Purifier Hologram (26167) stands on a Soulcore Purifier (26168), which "Deactivate
+  # Soulcore Purifiers" (5850, objective 0) counts. The hologram's gate (8896) reads that objective's
+  # bit and its own index: in the capture each hologram has its purifier's index (7 of 7).
+  @hologram 26_167
+  @purifier 26_168
+  @purifiers 5850
+
+  defp placed(creature_id, idx, position),
+    do: %{
+      entity: %{creature_id: creature_id, position: position},
+      spawn_def: %{quest_checklist_idx: idx}
+    }
+
+  defp purifiers(bits),
+    do:
+      QuestLog.new([
+        %{id: @purifiers, state: 1, flags: 2, objectives: [1], checklist: %{0 => bits}}
+      ])
+
+  test "a unit standing on a unit its gate's objective counts follows that unit's bit" do
+    zone = %{
+      creatures: %{
+        1 => placed(@purifier, 2, {0.0, 0.0, 0.0}),
+        2 => placed(@purifier, 5, {40.0, 0.0, 0.0}),
+        3 => placed(@hologram, 0, {4.0, 0.0, 0.0}),
+        4 => placed(@hologram, 0, {44.0, 1.0, 0.0})
+      }
+    }
+
+    assert VisibilityGates.follower_gate(@hologram) == 8896
+    assert VisibilityGates.follower_gate(@scanbot) == nil
+    gates = VisibilityGates.checklist_index(zone)
+    assert gates[{:unit, 3}] == {8896, 2}
+    assert gates[{:unit, 4}] == {8896, 5}
+
+    assert VisibilityGates.checklist_hidden(zone, gates, purifiers(0b100)) == MapSet.new([3])
+
+    assert VisibilityGates.checklist_hidden(zone, gates, purifiers(0b100_100)) ==
+             MapSet.new([3, 4])
+
+    assert VisibilityGates.checklist_hidden(zone, gates, purifiers(0b1)) == MapSet.new()
+  end
+
+  test "followers are paired only when every one of them stands on such a unit" do
+    zone = %{
+      creatures: %{
+        1 => placed(@purifier, 2, {0.0, 0.0, 0.0}),
+        3 => placed(@hologram, 0, {4.0, 0.0, 0.0}),
+        4 => placed(@hologram, 1, {60.0, 0.0, 0.0})
+      }
+    }
+
+    refute zone
+           |> VisibilityGates.checklist_index()
+           |> Map.keys()
+           |> Enum.any?(&match?({:unit, _}, &1))
+  end
+
+  # "Secure Leaking Soulrot Canisters" (7913, objective 1) counts the canisters (38164), which the
+  # zone numbers 0 to 10 (the capture gives them all 0); the soulrot spray over each (39035, gate
+  # 15210 on the same bit) keeps the capture's 0, so it takes its canister's index.
+  test "in Wilderrun each soulrot spray follows the canister it stands on" do
+    {:ok, defs, _} = BezgelorWorld.Zone.Creatures.world_spawn_defs(22)
+
+    zone = %{
+      creatures:
+        defs
+        |> Enum.with_index()
+        |> Map.new(fn {d, i} ->
+          {i, placed(d.creature_id, d[:quest_checklist_idx], List.to_tuple(d.position))}
+        end)
+    }
+
+    gates = VisibilityGates.checklist_index(zone)
+    sprays = for {i, %{entity: %{creature_id: 39_035}}} <- zone.creatures, do: i
+    canisters = for {_i, %{entity: %{creature_id: 38_164}} = c} <- zone.creatures, do: c
+
+    assert length(sprays) == 11
+
+    for i <- sprays do
+      %{entity: %{position: {x, y, z}}} = zone.creatures[i]
+
+      %{spawn_def: %{quest_checklist_idx: idx}} =
+        Enum.min_by(canisters, fn %{entity: %{position: {a, b, c}}} ->
+          (a - x) ** 2 + (b - y) ** 2 + (c - z) ** 2
+        end)
+
+      assert gates[{:unit, i}] == {15_210, idx}
+    end
+
+    assert sprays |> Enum.map(&elem(gates[{:unit, &1}], 1)) |> Enum.uniq() |> length() == 11
+  end
 end

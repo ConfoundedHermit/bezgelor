@@ -5,7 +5,7 @@
     "improved": [
       "Spells that rename a creature now show its new name: a Trapped Scanbot you free becomes Scanbot.",
       {
-        "text": "A Trapped Scanbot you free stands up before it leaves your view, and more quest objects leave your view once you have finished with them.",
+        "text": "A Trapped Scanbot you free stands up before it leaves your view. More quest objects, and effects that stand on them such as holograms, beams and leaking gas, leave your view once you have finished with them.",
         "credit": "Reported by players"
       }
     ]
