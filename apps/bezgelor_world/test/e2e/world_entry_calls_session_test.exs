@@ -128,4 +128,20 @@ defmodule BezgelorWorld.E2E.WorldEntryCallsSessionTest do
     assert [_] = calls(packets)
     TestClient.close(client)
   end
+
+  test "with hold_calls_at_entry off, the call comes with the entry, as in 1.2.1", ctx do
+    previous = Application.get_env(:bezgelor_world, :hold_calls_at_entry)
+    Application.put_env(:bezgelor_world, :hold_calls_at_entry, false)
+
+    on_exit(fn ->
+      if previous == nil,
+        do: Application.delete_env(:bezgelor_world, :hold_calls_at_entry),
+        else: Application.put_env(:bezgelor_world, :hold_calls_at_entry, previous)
+    end)
+
+    client = ctx |> log_in() |> enter_world(ctx.character)
+    {client, packets} = TestClient.collect(client, 3_000)
+    assert [_] = calls(packets)
+    TestClient.close(client)
+  end
 end
