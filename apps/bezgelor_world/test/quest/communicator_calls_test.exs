@@ -12,13 +12,17 @@ defmodule BezgelorWorld.Quest.CommunicatorCallsTest do
   alias BezgelorWorld.Quest.{ClientActivation, Communicator, EarlyCalls, QuestLog}
   alias BezgelorWorld.Zone.PlayerQuests
 
+  # The tester's id lies far above any database character's: the calls save quest state under it in the shared test
+  # quest store, and a low id (1, 4) is a real test character's in a fresh database (quest_command_handler_test).
+  @character_id 7_000_001
+
   @exile 167
   # World 51 (the Exile continent); WorldZone 1088 is inside 993 inside 29, the
   # WorldZone call 2099 is tied to.
   @world 51
 
   defp tester_info(overrides \\ %{}) do
-    character = %{id: 1, level: 14, race: 1, class: 1, faction_id: @exile}
+    character = %{id: @character_id, level: 14, race: 1, class: 1, faction_id: @exile}
     Map.merge(%{character: character, quests: QuestLog.new()}, overrides)
   end
 
@@ -107,7 +111,7 @@ defmodule BezgelorWorld.Quest.CommunicatorCallsTest do
     @before_5959 [5855, 5856, 5857, 5868, 6789, 5859, 5860]
 
     defp dominion_info(quests) do
-      character = %{id: 4, level: 6, race: 1, class: 1, faction_id: @dominion}
+      character = %{id: @character_id + 3, level: 6, race: 1, class: 1, faction_id: @dominion}
       %{character: character, quests: QuestLog.new(quests)}
     end
 
@@ -164,7 +168,7 @@ defmodule BezgelorWorld.Quest.CommunicatorCallsTest do
 
     test "a player who does not meet the delivered quest's conditions hears nothing" do
       # An Exile character: 5960 is Dominion only, so call 2624 would not have offered it.
-      info = %{dominion_info(done(@before_5959 ++ [5959])) | character: %{id: 1, level: 6, race: 1, class: 1, faction_id: @exile}}
+      info = %{dominion_info(done(@before_5959 ++ [5959])) | character: %{id: @character_id, level: 6, race: 1, class: 1, faction_id: @exile}}
       assert {_, [], []} = PlayerQuests.mention_missed_calls(info, 5959)
     end
 
