@@ -59,6 +59,12 @@ defmodule BezgelorWorld.Quest.LastOneInEventPlaceTest do
     assert Enum.any?(out, &match?({:player, :server_quest_objective_update, _}, &1))
   end
 
+  test "using the first console credits its defence without movement" do
+    {info, out} = PlayerQuests.activated(info([1, 0, 0, 0, 0]), 18_341)
+    assert progress(info) == [1, 1, 1, 0, 0]
+    assert Enum.count(out, &match?({:player, :server_quest_objective_update, _}, &1)) == 2
+  end
+
   test "6852 (event 98, on another map) is placed at its QuestDirection's first entry as well as its marker" do
     o = objective(@quest, 6852)
     assert o.type == 25 and o.data == 98
@@ -74,7 +80,18 @@ defmodule BezgelorWorld.Quest.LastOneInEventPlaceTest do
     assert Enum.any?(out, &match?({:player, :server_quest_objective_update, _}, &1))
   end
 
+  test "using the second console credits its defence without movement" do
+    {info, out} = PlayerQuests.activated(info([1, 1, 1, 0, 0]), 18_342)
+    assert progress(info) == [1, 1, 1, 1, 1]
+    assert Enum.count(out, &match?({:player, :server_quest_objective_update, _}, &1)) == 2
+  end
+
   describe "controls" do
+    test "the second console cannot skip the first defence" do
+      {info, _} = PlayerQuests.activated(info([1, 1, 0, 0, 0]), 18_342)
+      assert progress(info) == [1, 1, 0, 0, 0]
+    end
+
     test "the entrance marker still completes 6751, as it did for the 8 who finished" do
       {info, _} = PlayerQuests.moved(info([1, 1, 0, 0, 0]), @world, @entrance)
       assert progress(info) == [1, 1, 1, 0, 0]
@@ -97,11 +114,16 @@ defmodule BezgelorWorld.Quest.LastOneInEventPlaceTest do
       assert objective(4023, objective_id(4023)).locations == [13_150]
     end
 
-    test "with the switch off, 6751 keeps only its marker" do
+    test "with the switch off, the defences keep only the entrance marker" do
       Application.put_env(:bezgelor_world, :event_direction_places, false)
       on_exit(fn -> Application.delete_env(:bezgelor_world, :event_direction_places) end)
       assert objective(@quest, 6751).locations == [37_190]
       assert objective(@quest, 6852).locations == [37_190]
+
+      {first, _} = PlayerQuests.activated(info([1, 0, 0, 0, 0]), 18_341)
+      {second, _} = PlayerQuests.activated(info([1, 1, 1, 0, 0]), 18_342)
+      assert progress(first) == [1, 1, 0, 0, 0]
+      assert progress(second) == [1, 1, 1, 1, 0]
     end
 
     test "nobody away from both places completes it" do
