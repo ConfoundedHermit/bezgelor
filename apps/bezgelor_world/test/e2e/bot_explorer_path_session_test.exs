@@ -236,7 +236,7 @@ defmodule BezgelorWorld.E2E.BotExplorerPathSessionTest do
 
   test "Hunt: the bot starts the hunt, digs at the first clue and opens the clue object", ctx do
     # Mission 311: start creature 19582; a Dig clue, then an ActivateCreature clue (37407, an object). The
-    # kill clues of 816 and 843 name level 19 creatures, out of a level 3 bot's reach.
+    # kill clues of 816 and 843 name level 15 to 22 creatures, out of a level 3 bot's reach.
     s = bot_near_start(ctx.port, 311)
     refute Bot.sweep_path_completed?(s, 311)
 
@@ -261,21 +261,22 @@ defmodule BezgelorWorld.E2E.BotExplorerPathSessionTest do
     Bot.sweep_close(s)
   end
 
-  test "Hunt: the lockbox clues are opened, not fought", ctx do
-    # Mission 879 (episode 120): clues 0 and 1 name 23135 and 23137 (Eldan Lockboxes, entity type 10), which
-    # are ActivateCreature clues; an attack on one is refused (0x33), as the first version of this bot found
-    # when it read them as kill clues. Opening them solves both.
-    s = bot_near_start(ctx.port, 879)
-    s = Bot.sweep_path_mission(s, 879, 900)
+  test "Hunt: an object clue is opened, not fought", ctx do
+    # Mission 1716 (Celestial Alchemist, Woodhaven): clue 0 names 31119, an object with an activate spell
+    # (entity type 10): an ActivateCreature clue, solved by opening it. (Before the clue types were read the
+    # right way round it was planned as a kill, and an attack on such an object is refused.) Clue 1 is a
+    # kill, clue 2 a dig; only the object clue is asserted here.
+    s = bot_near_start(ctx.port, 1716)
+    s = Bot.sweep_path_mission(s, 1716, 900)
 
-    assert Bitwise.band(Bot.sweep_path_flags(s, 879), 0b011) == 0b011,
-           "flags #{Bot.sweep_path_flags(s, 879)} " <> Enum.join(Enum.take(s.report.notes, -25), "\n")
+    assert Bitwise.band(Bot.sweep_path_flags(s, 1716), 0b001) == 0b001,
+           "flags #{Bot.sweep_path_flags(s, 1716)} " <> Enum.join(Enum.take(s.report.notes, -25), "\n")
 
     Bot.sweep_close(s)
   end
 
   test "Hunt: a clue that names no creature is reported as a server gap", ctx do
-    # Mission 815 (Galeras): clue 2 is a kill clue with creature 0 and target group 0.
+    # Mission 815 (Galeras): clue 2 is an object clue with creature 0 and target group 0.
     s = bot_near_start(ctx.port, 815)
     s = Bot.sweep_path_mission(s, 815)
 

@@ -172,9 +172,9 @@ defmodule BezgelorWorld.Path.Explorer do
 
   @doc """
   Clue kinds (PathExplorerScavengerClue.explorerScavengerClueTypeEnum): 0 a creature that carries the
-  piece, killed ("last seen in the possession of a Deadstar Marauder", clue 4; none of the 91 creatures
-  of type 0 clues has an activate spell); 1 an object, opened ("encased in ice", clue 5; 48 of the 49
-  creatures of type 1 clues have one); 2 a dig. The Lua enum's names (ActivateCreature, CreatureDrop,
+  piece, killed ("last seen in the possession of a Deadstar Marauder", clue 4; no creature of a type 0
+  clue has an activate spell, and all spawn as units); 1 an object, opened ("encased in ice", clue 5;
+  nearly all creatures of type 1 clues have an activate spell and spawn as objects); 2 a dig. The Lua enum's names (ActivateCreature, CreatureDrop,
   Dig) are not in the table's order.
   """
   def clue_kind(%{explorerScavengerClueTypeEnum: 0}), do: :kill

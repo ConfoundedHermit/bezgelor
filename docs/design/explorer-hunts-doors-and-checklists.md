@@ -13,20 +13,15 @@ under the first gap the plan meets (start creature, then clues in order), so its
 The server starts a hunt on activating its start creature and solves a clue on a kill (CreatureDrop, type 0), an
 activation (ActivateCreature, type 1) or a search within the clue's radius (Dig, type 2) (`Zone.PathHooks.hunt_unit/7`,
 `search/4`). Until 2026-12-11 the server read types 0 and 1 the other way round, from the order of the Lua enum's names:
-type 0 clues name creatures that carry the piece ("last seen in the possession of a Deadstar Marauder"; none of their
-91 creatures has an activate spell) and type 1 clues objects to open (48 of their 49 creatures have one). The counts
-below were made with that reading and need to be made again; the "kill clues that name objects" below are the
-activate clues.
-Activate and dig clues work over the wire (816, 843). The rest:
+type 0 clues name creatures that carry the piece ("in the possession of", "take it from"; none has an activate spell and
+all spawn as units) and type 1 clues objects to open ("encased in ice", "a crate", "a chest"; nearly all have an activate
+spell and spawn as objects). Under the old reading no clue could be solved by a real client: on production 82 hunts
+started in two days and none had a clue solved. The counts in this section's title were made with the old reading and
+need to be made again. What is known with the right reading:
 
-* **Kill clues that name objects (20 hunts).** The creatures of a CreatureDrop clue are nearly all crates, lockboxes, mounds
-  and debris ("Eldan Lockbox", "Ammo Crate", "Disturbed Snow Mound"): of 51 creatures named by kill clues, 31 spawn only as
-  entity type 10 (Simple objects), 17 have no spawn in their episode's world, and 3 are units or type 32. An attack on one is
-  refused (cast result 0x33, no damage; seen over the wire on 23135 and 21211), so the server's kill credit never fires. What
-  would decide it: whether the client credits a CreatureDrop clue on opening the object (activation), which the server
-  credits for an ActivateCreature clue only. That is a guess; the client data does not say.
-* **Kill clues that name nothing (11 hunts).** 787, 815, 831, 880, 796 and others: creature 0 and target group 0, only a
-  minimap place and a radius. The server solves a clue by a creature, so these cannot be finished.
+* **Object clues that name nothing (11 hunts).** 787, 815, 831, 880, 796 and others: an ActivateCreature clue with
+  creature 0 and target group 0, only a minimap place and a radius ("hidden inside a slush crate"). The server solves a
+  clue by a creature, so these cannot be finished.
 * **Start creature without a spawn (11 hunts)**, and **clue creatures without a spawn (2)**: for example 831, whose start creature
   21917 has no spawn in world 51.
 
