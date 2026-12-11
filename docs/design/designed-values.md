@@ -4060,6 +4060,14 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   Where: `quest/objective_rules.ex` (`@csi_objective`). Status: designed,
   client check pending (does the cage show a CSI window?).
 
+- **Marauder Cage escape (quest 4520).** The client opens the cage from its checklist bit or
+  when the quest is achieved or completed (Creature2 13677 and 20263, animation prerequisites
+  29775 and 30008). The Algoroc capture pairs each cage with the captive at the same position
+  and checklist index, or with Ellie Tashmore for the separate cage. When a player sets a cage's
+  bit, its captive runs 7 m along the cage's facing at 5 m/s, then leaves that player's view
+  200 ms after the run. Captives stay in place for other players. These timings and the escape
+  direction are designed, not retail measurements. Where: `Zone.TremorRidgeCages`.
+
 - **An unfinished optional objective doesn't hold back later sequential
   objectives** (NF waits for every earlier objective). Basis: optional means
   skippable, and "Touring Woodhaven" (9087) puts the optional "Join Rogum for a
