@@ -983,12 +983,22 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   # Radu while that step is open counts. Switch: `config :bezgelor_world, show_and_tell_stand_in: false`.
   @stand_in_steps %{40_448 => {6341, 2}, 33_624 => {5925, 3}, 22_274 => {4766, 3}}
 
+  # The Special Delivery supplies (TargetGroup 6286) check the Exile quest 5837 in the client
+  # before offering their activate spell. Dominion quest 9105 uses the same three units.
+  @special_delivery_step {9105, 0}
+  @stand_in_pickups %{
+    26_429 => @special_delivery_step,
+    26_667 => @special_delivery_step,
+    26_668 => @special_delivery_step
+  }
+  @all_stand_in_steps Map.merge(@stand_in_steps, @stand_in_pickups)
+
   # A stand-in step that has a switch of its own, beside `stand_in_steps` for all of them (default on).
   @stand_in_switches %{22_274 => :show_and_tell_stand_in}
 
   @doc "The step `{quest_id, index}` done by standing in Creature2 `creature_id`, or nil."
   @spec stand_in_step(non_neg_integer()) :: {non_neg_integer(), non_neg_integer()} | nil
-  def stand_in_step(creature_id), do: Map.get(@stand_in_steps, creature_id)
+  def stand_in_step(creature_id), do: Map.get(@all_stand_in_steps, creature_id)
 
   @doc "Is the stand-in step of Creature2 `creature_id` switched on (`@stand_in_switches`)?"
   @spec stand_in_on?(non_neg_integer()) :: boolean()
@@ -998,6 +1008,10 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
       switch -> Application.get_env(:bezgelor_world, switch, true)
     end
   end
+
+  @doc "Whether standing in the unit picks it up, using the unit up as a click would."
+  @spec stand_in_pickup?(non_neg_integer()) :: boolean()
+  def stand_in_pickup?(creature_id), do: Map.has_key?(@stand_in_pickups, creature_id)
 
   # The rule covers the steps of quests up to this level: the band the 2026-12-03 sweep read step by step.
   # Above it the same shape (28 steps) holds turret placements, a reputation threshold and steps done
