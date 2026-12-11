@@ -100,6 +100,8 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
   @yetis [11945, 11948, 51126]
 
   test "fight a yeti, get hit, die, see the ghost and resurrect, all over the wire", ctx do
+    # Wake Here costs copper (Death.wake_here_cost/1) and is refused without it.
+    {:ok, _} = BezgelorDb.Inventory.modify_currency(ctx.character.id, :gold, 1_000)
     client = ctx |> log_in() |> enter_world(ctx.character)
     {client, _} = TestClient.collect(client, 500)
     client = TestClient.clear(client)
