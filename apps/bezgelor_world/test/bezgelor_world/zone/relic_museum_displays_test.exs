@@ -56,6 +56,8 @@ defmodule BezgelorWorld.Zone.RelicMuseumDisplaysTest do
 
     assert displays(51, 53_740) == []
     assert displays(22, 53_612) == []
+    assert VisibilityGates.gate(53_739) == nil
+    assert VisibilityGates.gate(53_756) == nil
 
     # The pedestals stay: they are the Illium fix's placements and are not under this switch.
     assert [_ | _] = displays(51, 53_739) ++ displays(22, 53_610)

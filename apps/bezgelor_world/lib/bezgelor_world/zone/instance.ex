@@ -4706,15 +4706,18 @@ defmodule BezgelorWorld.Zone.Instance do
   # in view range that don't know it get its ServerEntityCreate now rather than
   # at their next view sync (which only runs as they move).
   @view_range 200.0
-  defp introduce_creature(state, guid) do
+  defp introduce_creature(state, guid), do: introduce_creature(state, guid, state.player_info)
+
+  defp introduce_creature(state, guid, players) do
     with %{entity: %{position: position}} = creature <-
-           Creatures.get(state.zone_creatures, guid, now()) do
+           Creatures.get(state.zone_creatures, guid, now()),
+         false <- Map.get(creature, :despawned, false) do
       viewers = BezgelorWorld.CreatureViewers.viewers(guid)
       packets = BezgelorProtocol.CreatureView.packets_for(creature)
 
       # (Not to a player it is kept from, `unseen_units/1`: an uncovered discovery that respawned
       # came back into the view of the player who uncovered it.)
-      for {player_guid, %{connection: connection} = info} <- state.player_info,
+      for {player_guid, %{connection: connection} = info} <- players,
           connection not in viewers,
           not unseen?(info, guid),
           %Entity{position: player_position} <- [state.entities[player_guid]],
@@ -8977,9 +8980,12 @@ defmodule BezgelorWorld.Zone.Instance do
           VisibilityGates.faction_hidden(Map.get(state, :faction_limited, %{}), faction)
         )
 
+      info = Map.put(info, :gated_units, new)
+      state = put_in(state.player_info[guid], info)
+
       if old != nil and new != old, do: show_gate_changes(state, info, connection, old, new)
 
-      %{state | player_info: Map.put(state.player_info, guid, Map.put(info, :gated_units, new))}
+      state
     else
       _ -> state
     end
@@ -8990,22 +8996,37 @@ defmodule BezgelorWorld.Zone.Instance do
     back = MapSet.difference(old, new)
     spent = Map.get(info, :hidden_units, MapSet.new())
 
-    for unit_id <- gone do
-      if connection in BezgelorWorld.CreatureViewers.viewers(unit_id) do
-        {:ok, writer} =
-          ServerEntityDestroy.write(%ServerEntityDestroy{guid: unit_id}, PacketWriter.new())
+    replaces_viewed_unit? =
+      for unit_id <- gone, reduce: false do
+        replaced? ->
+          viewed? = connection in BezgelorWorld.CreatureViewers.viewers(unit_id)
 
-        Connection.send_packet(connection, :server_entity_destroy, PacketWriter.to_binary(writer))
-        BezgelorWorld.CreatureViewers.remove(unit_id, connection)
+          if viewed? do
+            {:ok, writer} =
+              ServerEntityDestroy.write(%ServerEntityDestroy{guid: unit_id}, PacketWriter.new())
+
+            Connection.send_packet(
+              connection,
+              :server_entity_destroy,
+              PacketWriter.to_binary(writer)
+            )
+
+            BezgelorWorld.CreatureViewers.remove(unit_id, connection)
+          end
+
+          send(connection, {:hide_creature, unit_id})
+          replaced? or viewed?
       end
-
-      send(connection, {:hide_creature, unit_id})
-    end
 
     for unit_id <- back,
         not MapSet.member?(spent, unit_id),
-        not script_hidden?(info, unit_id),
-        do: send(connection, {:unhide_creature, unit_id})
+        not script_hidden?(info, unit_id) do
+      # Finish a live swap without waiting for movement. When no old unit was in view,
+      # leave discovery to the normal view sync, including the initial world view.
+      # Queue the introduction before clearing the hidden flag to avoid rediscovery.
+      if replaces_viewed_unit?, do: introduce_creature(state, unit_id, [{info.guid, info}])
+      send(connection, {:unhide_creature, unit_id})
+    end
 
     if MapSet.size(gone) + MapSet.size(back) > 0 do
       Logger.debug(
