@@ -342,6 +342,16 @@ defmodule BezgelorWorld.Spell.Unit do
     }
   end
 
+  @doc """
+  The same hit-test fields of a player's unit (`from_player/6`): its `guid`, `position` and
+  `hit_radius`, equal to those of the whole unit, which has no `field_unit?` (a player is never
+  one). For picking the players a telegraph covers before building the whole unit of each.
+  """
+  @spec light_from_player(map()) :: map()
+  def light_from_player(entity) do
+    %{guid: entity.guid, position: entity.position, hit_radius: @default_hit_radius}
+  end
+
   defp creature_properties(%{creature_id: id, level: level} = entity) when is_integer(id) do
     id
     |> BezgelorWorld.CreatureProperties.properties(level || 1)

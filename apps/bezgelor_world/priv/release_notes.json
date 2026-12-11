@@ -1,5 +1,16 @@
 [
   {
+    "date": "2026-12-12",
+    "title": "Abilities respond faster in crowds",
+    "improved": [
+      {
+        "text": "Abilities used near lots of players respond faster: the server now checks who an ability's area actually covers before working out each player's full details.",
+        "group": "World",
+        "credit": "Community contribution"
+      }
+    ]
+  },
+  {
     "version": "1.2.1",
     "date": "2026-12-10",
     "title": "Protogames Academy rebuilt: Super-Invulnotron and Seek-N-Slaughter reworked, Everstar Grove brought to life, a Discovery Stash, and 110 fixes",
