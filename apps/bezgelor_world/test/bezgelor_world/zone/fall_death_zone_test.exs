@@ -132,4 +132,28 @@ defmodule BezgelorWorld.Zone.FallDeathZoneTest do
       refute dead?(zone, guid)
     end
   end
+
+  test "a fall that hurts fails a running Careful Descent (#1709), a harmless one does not", %{zone: zone} do
+    guid = enter_player(zone, 4, health: 1_000)
+    now = System.system_time(:millisecond)
+    {c, _} = BezgelorWorld.Challenge.unlock(%BezgelorWorld.Challenge{}, 415, now)
+    {c, _} = BezgelorWorld.Challenge.activate(c, 415, now, %{force: true})
+
+    :sys.replace_state(Instance.via_tuple(elem(zone, 0), 1), fn state ->
+      entry = %{challenges: c, character_id: nil, zones: nil}
+      Map.put(state, :player_challenges, Map.put(Map.get(state, :player_challenges) || %{}, guid, entry))
+    end)
+
+    running? = fn ->
+      state = :sys.get_state(Instance.via_tuple(elem(zone, 0), 1))
+      BezgelorWorld.Challenge.active?(state.player_challenges[guid].challenges, 415)
+    end
+
+    # 15 m is the safe drop: no damage, the challenge runs on.
+    Instance.fall_landed(zone, guid, 10.0)
+    assert running?.()
+
+    Instance.fall_landed(zone, guid, 39.0)
+    refute running?.()
+  end
 end

@@ -1259,6 +1259,14 @@ Within each area the most gameplay-relevant entries come first.
   button (ChallengeDisplay.lua, the failed-challenge panel) shows for every failure. Where:
   `challenge.ex` `fail/4`, `retry_without_tier?/0`; `config :bezgelor_world, :challenge_retry_without_tier`
   (`CHALLENGE_RETRY_WITHOUT_TIER`). Status: designed, on. The retail rule for a failure is not captured.
+- **A hurtful fall fails Careful Descent, behind a switch (on)** (2026-12-11, GitHub #1709). The
+  challenge's text says "Reach the base of the Canopy Tree without taking damage from falling", but
+  nothing told it about a fall, so it completed after one. Designed: a fall that costs health fails
+  the run (Retry is allowed at once, see above). The Challenge table has no flag for this and 415 is
+  the only challenge whose progress text says it, so the list is `[415]` in `challenge.ex`. Where:
+  `Challenge.fall_damage/2`, called from `Zone.Instance.fall_hit/3`; `config :bezgelor_world,
+  :challenge_fall_damage_fails` (`CHALLENGE_FALL_DAMAGE_FAILS`). Status: designed, on. Retail's
+  exact rule (any damage, or a threshold) is not captured.
 - **A General challenge's reward pane counts with its target, behind a switch (on)** (2026-12-10,
   player reports 1061 and the 1.2.0 build; the five challenges below). A General challenge (type 2)
   with a target and a reward pane counted only its target. Help Wanted (708) has a target (553) that
