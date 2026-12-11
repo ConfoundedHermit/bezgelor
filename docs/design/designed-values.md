@@ -3570,6 +3570,13 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   every sub-zone change. Basis: the dev log; retail's scripted trigger is not
   known (guess for "once"). Where: `zone/player_quests.ex` (`zone_entered/4`,
   `:rung_calls`). Status: guess; tune if retail rang calls again.
+- **Communicator: a world entry holds the zone's calls as an in-world teleport does** (2026-12-11). Since
+  1.2.1 the zone rings its server-started calls while ClientEnteredWorld is handled
+  (`WorldZone.entry_complete/1`), before the client has settled in; a player's Datachron reported "Lua event
+  handler has exceeded 6090 ms" in `Communicator_ShowSpamMsg`. The calls now wait for the client's zone
+  report or the same 5 s. Basis: the client's limit and our test of the entry; the hold is ours. Where:
+  `handler/world_entry_handler.ex`, `held_calls.ex`. Switch: `config :bezgelor_world, hold_calls_at_entry:
+  false` (default on). Status: designed.
 - **Communicator: after an in-world teleport, calls wait until the client reports the zone the server has
   it in, for at most 5 s** (2026-12-02, reports 297, 403, 517, 518). The server places the player at the
   destination and rings the new zone's calls before the client has moved. The client re-checks a call's
