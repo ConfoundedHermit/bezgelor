@@ -125,7 +125,9 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
     client = TestClient.send_packet(client, :client_entity_select, <<guid::little-32>>)
     client = TestClient.send_packet(client, :client_cast_default_attack, <<1>>)
 
-    {client, _} = TestClient.expect(client, :server_combat_log)
+    # The punch's hit: the client logs a direct hit from the result in the cast's ServerSpellGo, so the server sends
+    # no ServerCombatLog for it (Spell.Caster `@client_hit_results`, 1.2.1: a hit is logged once).
+    {client, _} = TestClient.expect(client, :server_spell_go)
     # The yeti fights back: it enters combat, targets us and hits us.
     {client, _} = TestClient.expect(client, :server_entity_aggro_switch, 30_000)
     {client, _} = TestClient.expect(client, :server_player_health_update, 30_000)
