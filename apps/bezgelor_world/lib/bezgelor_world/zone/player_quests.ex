@@ -1830,8 +1830,6 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
     else
       _ -> []
     end
-  rescue
-    _ -> []
   end
 
   # ---------------------------------------------------------------------------

@@ -490,6 +490,12 @@ defmodule BezgelorWorld.Housing.ResidenceFlowTest do
 
     refute List.keyfind(out, opcode, 1)
     assert Housing.residence_of(other.id) == nil
+
+    # A character already past 14 gets no second packet from a level up.
+    {_info, out} =
+      BezgelorWorld.Zone.PlayerQuests.grant_xp(%{info | character: info.character}, 100_000_000, 1)
+
+    refute List.keyfind(out, opcode, 1)
   end
 
   test "below level 14 there's no residence until one is made", %{state: state} do
