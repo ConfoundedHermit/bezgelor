@@ -44,11 +44,20 @@ defmodule BezgelorWorld.Combat.SightAtImpactTest do
   @yaw 1.5
 
   setup do
+    # A creature's cast goes to the players who have the creature (player views, on from 1.2.1); this test's
+    # connection is no viewer, so it sees the whole zone, as the test was written (range 0).
+    previous_view = Application.get_env(:bezgelor_world, :player_view)
+    Application.put_env(:bezgelor_world, :player_view, range: 0.0)
+
     previous = Application.get_env(:bezgelor_data, :terrain_dir)
     Application.put_env(:bezgelor_data, :terrain_dir, @tmp)
     write_ridge()
 
     on_exit(fn ->
+      if previous_view,
+        do: Application.put_env(:bezgelor_world, :player_view, previous_view),
+        else: Application.delete_env(:bezgelor_world, :player_view)
+
       if previous,
         do: Application.put_env(:bezgelor_data, :terrain_dir, previous),
         else: Application.delete_env(:bezgelor_data, :terrain_dir)
