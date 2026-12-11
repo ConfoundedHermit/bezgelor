@@ -2538,7 +2538,10 @@ table or NF data has drop rates) and **to tune**.
   so the buff comes back about 1.75 s after the Esper stops. Where: `BezgelorWorld.Spell.EsperProcs`, `Zone.Instance`
   `motion_procs_moved/2`. Switch: `config :bezgelor_world, :tactician_motion, false`; the wait:
   `:tactician_still_ms`. Status: designed (trigger readings, the wait), client (effects, spells). The Medic's 58979
-  has the same pair of rows (11 and 214) and is not fired.
+  has the same pair of rows (11 and 214), and the "Remove if moving" rows (31317) trigger 11: neither is fired, on
+  purpose, until each is checked. Known limit: 77183's 1 s delay is a delayed cast, not an aura, so 77179 cannot
+  cancel it; an Esper who starts moving within that second gets the buff until the next position report (about
+  250 ms), when trigger 11 takes it again.
 - **B-I-N-G-O, Quick Response and Follow Through** (2026-12-08). Their procs name triggers 49, 49 and 27, whose
   meaning no source gives. We read 49 as a critical hit landed and 27 as a hit landed, for these spells only, with the
   spell groups the rows name (builders 235, damage finishers 252, assault finishers 608), which match the tooltips
