@@ -412,6 +412,11 @@ defmodule BezgelorWorld.Spell.Auras do
   def spell_immunities(auras),
     do: for(%{spell_immunity: {_, id} = s} <- Map.values(auras), id != 0, uniq: true, do: s)
 
+  @doc "The lasting cooldown modifiers a unit holds (ModifySpellCooldown auras, `Spell.AuraEffects`)."
+  @spec cooldown_mods(t()) :: [tuple()]
+  def cooldown_mods(auras),
+    do: for(%{cooldown_mod: mod} <- auras |> Map.values() |> Enum.sort_by(& &1.effect_unique_id), do: mod)
+
   @doc "Crowd-control states the unit is under (CCStateSet auras)."
   @spec cc_states(t()) :: [non_neg_integer()]
   def cc_states(auras),

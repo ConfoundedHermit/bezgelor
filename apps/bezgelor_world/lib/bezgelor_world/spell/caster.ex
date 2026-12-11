@@ -1093,6 +1093,7 @@ defmodule BezgelorWorld.Spell.Caster do
         do: round(cooldown * Vital.property_factor(unit, @property_cooldown_reduction)),
         else: cooldown
 
+    cooldown = lasting_cooldown(cooldown, spell4, unit)
     ids = Enum.uniq([spell4.id | List.wrap(pressed_id)])
 
     if cooldown > 0 do
@@ -1121,6 +1122,23 @@ defmodule BezgelorWorld.Spell.Caster do
   end
 
   defp start_cooldown(caster, _spell4, _now, _unit, _pressed_id), do: {caster, []}
+
+  # The unit's lasting ModifySpellCooldown auras (AMPs, timed reductions) act on a cooldown as it
+  # starts, after the cooldown-reduction property (`Spell.CooldownModifier.fold/3`). Switch:
+  # `:lasting_cooldown_mods` (config.exs).
+  defp lasting_cooldown(cooldown, spell4, %{} = unit) do
+    case Map.get(unit, :cooldown_mods) do
+      [_ | _] = mods ->
+        if Application.get_env(:bezgelor_world, :lasting_cooldown_mods, true) == true,
+          do: CooldownModifier.fold(cooldown, spell4.id, mods),
+          else: cooldown
+
+      _ ->
+        cooldown
+    end
+  end
+
+  defp lasting_cooldown(cooldown, _spell4, _unit), do: cooldown
 
   # Queue a cast blocked by global cooldown `channel`. Only the first queued
   # cast schedules the wake-up; later presses replace the request.

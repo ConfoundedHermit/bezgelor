@@ -117,6 +117,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   @effect_faction_set 0x09
   @effect_reputation_modify 0x25
   @effect_personal_dmg_heal_mod 0x97
+  @effect_modify_spell_cooldown 0x49
 
   @flag_until_removed 0x2
   # Spell4.spellDuration 0xFFFFFFFF: no end (31165, a settler aura).
@@ -142,7 +143,8 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     @effect_reward_property_modifier,
     @effect_faction_set,
     @effect_action_bar_set,
-    @effect_personal_dmg_heal_mod
+    @effect_personal_dmg_heal_mod,
+    @effect_modify_spell_cooldown
   ]
 
   @instant [
@@ -181,9 +183,26 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       type in [@effect_heal, @effect_proxy, @effect_vital_modifier, @effect_heal_shields] -> periodic?(effect)
       type == @effect_cc_state_set -> true
       type in [@effect_disguise, @effect_full_screen_effect] -> true
+      type == @effect_modify_spell_cooldown -> lasting?(effect) and shortens_cooldown?(effect)
       type in @lasting -> lasting?(effect)
       type in @instant -> true
       true -> false
+    end
+  end
+
+  @doc """
+  Does a ModifySpellCooldown (73) row only ever shorten the cooldowns it meets: mode 0 with a
+  multiplier of 1 or less, or mode 2 with a negative delta? Only those are kept on the unit while
+  they last (`Spell.CooldownModifier.fold/3`; `docs/design/designed-values.md`, ModifySpellCooldown).
+  """
+  @spec shortens_cooldown?(map()) :: boolean()
+  def shortens_cooldown?(effect) do
+    value = SupportEffects.bits_to_float(Map.get(effect, :dataBits03) || 0)
+
+    case Map.get(effect, :dataBits02) || 0 do
+      0 -> value >= 0 and value <= 1
+      2 -> value < 0
+      _ -> false
     end
   end
 
@@ -292,6 +311,30 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       true ->
         listed(acc, t, index, effect, effect_id)
     end
+  end
+
+  # A lasting ModifySpellCooldown that only shortens (an AMP's, a timed global cooldown
+  # reduction): the row is kept on its holder as an aura that cooldown start consults
+  # (`Auras.cooldown_mods/1`). Its instant effect on the running cooldowns still runs, as in the client.
+  defp run(@effect_modify_spell_cooldown, effect, effect_id, t, index, spell4, caster, acc) do
+    mod =
+      {:modify_cooldown, Map.get(effect, :dataBits00) || 0, Map.get(effect, :dataBits01) || 0,
+       Map.get(effect, :dataBits02) || 0, SupportEffects.bits_to_float(Map.get(effect, :dataBits03) || 0)}
+
+    {targets, actions, proxies} = acc
+    aura = aura(effect, effect_id, spell4, caster, %{cooldown_mod: mod})
+
+    SupportEffects.apply(
+      @effect_modify_spell_cooldown,
+      effect,
+      effect_id,
+      t,
+      index,
+      spell4,
+      caster,
+      [],
+      {targets, actions ++ [{:apply_aura, t.unit.guid, aura}], proxies}
+    )
   end
 
   defp run(@effect_unit_property_modifier, effect, effect_id, t, index, spell4, caster, acc),

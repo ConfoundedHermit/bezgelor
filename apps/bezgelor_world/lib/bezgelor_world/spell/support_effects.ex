@@ -634,14 +634,15 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   defp cast_data(caster, target, spell4, result),
     do: %{caster_id: caster.guid, target_id: target.guid, spell4_id: spell4.id, combat_result: result}
 
-  defp bits_to_float(bits) when is_integer(bits) do
+  @doc false
+  def bits_to_float(bits) when is_integer(bits) do
     case <<bits::unsigned-32>> do
       <<value::float-32>> -> value
       _ -> 0.0
     end
   end
 
-  defp bits_to_float(_), do: 0.0
+  def bits_to_float(_), do: 0.0
 
   defp encode(%module{} = packet) do
     {:ok, writer} = module.write(packet, PacketWriter.new())
