@@ -9,7 +9,7 @@ defmodule BezgelorWorld.Path.Explorer do
   client's GetNumNeeded is the node count). The client reports a reached node
   with ClientPathExplorerProgressReport (mission, node index) after the path
   action there. A scavenger hunt (PathExplorerScavengerHunt) is a list of
-  clues (PathExplorerScavengerClue: ActivateCreature 0, CreatureDrop 1, Dig 2,
+  clues (PathExplorerScavengerClue: CreatureDrop 0, ActivateCreature 1, Dig 2,
   with a creature / target group or a minimap place and an active radius);
   bit = clue index. A power map (PathExplorerPowerMap) collects
   collectQuantity orbs. A door (PathExplorerDoor) is an entrance creature
@@ -170,9 +170,15 @@ defmodule BezgelorWorld.Path.Explorer do
     |> Enum.uniq()
   end
 
-  @doc "Clue kinds (ExplorerScavengerClueType)."
-  def clue_kind(%{explorerScavengerClueTypeEnum: 0}), do: :activate
-  def clue_kind(%{explorerScavengerClueTypeEnum: 1}), do: :kill
+  @doc """
+  Clue kinds (PathExplorerScavengerClue.explorerScavengerClueTypeEnum): 0 a creature that carries the
+  piece, killed ("last seen in the possession of a Deadstar Marauder", clue 4; no creature of a type 0
+  clue has an activate spell, and all spawn as units); 1 an object, opened ("encased in ice", clue 5;
+  nearly all creatures of type 1 clues have an activate spell and spawn as objects); 2 a dig. The Lua enum's names (ActivateCreature, CreatureDrop,
+  Dig) are not in the table's order.
+  """
+  def clue_kind(%{explorerScavengerClueTypeEnum: 0}), do: :kill
+  def clue_kind(%{explorerScavengerClueTypeEnum: 1}), do: :activate
   def clue_kind(%{explorerScavengerClueTypeEnum: 2}), do: :dig
   def clue_kind(_), do: :activate
 

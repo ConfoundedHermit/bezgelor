@@ -98,7 +98,11 @@ defmodule BezgelorWorld.Path.MissionRulesTest do
       # Chillfang 17546 in wave 2, the Dagunlord 17545 only in the last. (Stacking every earlier wave sent 7.)
       m33 = PathData.holdout(33)
       assert Enum.map(0..3, &length(Holdout.wave_creatures(m33, &1))) == [3, 3, 4, 4]
-      assert Enum.all?(0..1, fn w -> Enum.all?(Holdout.wave_creatures(m33, w), &(&1 in [36_429, 17_547])) end)
+
+      assert Enum.all?(0..1, fn w ->
+               Enum.all?(Holdout.wave_creatures(m33, w), &(&1 in [36_429, 17_547]))
+             end)
+
       assert Enum.sort(Holdout.wave_creatures(m33, 2)) == [14_054, 14_055, 17_546, 36_442]
       assert 17_545 in Holdout.wave_creatures(m33, 3) and Holdout.boss_wave?(m33, 3)
       refute Enum.any?(0..2, &(17_545 in Holdout.wave_creatures(m33, &1)))
@@ -124,8 +128,13 @@ defmodule BezgelorWorld.Path.MissionRulesTest do
       for {mission, plan} <- for(m <- holdouts, do: {m, PathData.holdout(String.to_integer(m))}) do
         assert plan, "holdout #{mission}"
         n = Holdout.wave_count(plan)
-        assert Enum.all?(0..(n - 1), &(length(Holdout.wave_creatures(plan, &1)) <= 4)), "holdout #{mission}"
-        for boss <- plan.boss, w <- 0..(n - 2)//1, do: refute(boss in Holdout.wave_creatures(plan, w), "holdout #{mission}")
+
+        assert Enum.all?(0..(n - 1), &(length(Holdout.wave_creatures(plan, &1)) <= 4)),
+               "holdout #{mission}"
+
+        for boss <- plan.boss,
+            w <- 0..(n - 2)//1,
+            do: refute(boss in Holdout.wave_creatures(plan, w), "holdout #{mission}")
       end
     end
 
@@ -133,7 +142,10 @@ defmodule BezgelorWorld.Path.MissionRulesTest do
       # 2512 (4 waves, 10 kinds, no boss): its second half has 8 slots and sends 8 different kinds; before, the
       # second wave restarted deep in the list and Creeping Peep 42623 and Creeping Crawler 42624 (both in its
       # waves) never came
-      kinds = fn m, ws -> ws |> Enum.flat_map(&Holdout.wave_creatures(PathData.holdout(m), &1)) |> MapSet.new() end
+      kinds = fn m, ws ->
+        ws |> Enum.flat_map(&Holdout.wave_creatures(PathData.holdout(m), &1)) |> MapSet.new()
+      end
+
       assert MapSet.size(kinds.(2512, 2..3)) == 8
       assert 42_623 in kinds.(2512, 0..3) and 42_624 in kinds.(2512, 0..3)
       assert 32_066 in kinds.(1766, 0..2), "Scarhide Sureshot"
@@ -141,7 +153,11 @@ defmodule BezgelorWorld.Path.MissionRulesTest do
     end
 
     test "a kind whose versions are all difficulty 4 or more still comes, last, at its easiest" do
-      kinds = fn m -> 0..(Holdout.wave_count(PathData.holdout(m)) - 1) |> Enum.flat_map(&Holdout.wave_creatures(PathData.holdout(m), &1)) end
+      kinds = fn m ->
+        0..(Holdout.wave_count(PathData.holdout(m)) - 1)
+        |> Enum.flat_map(&Holdout.wave_creatures(PathData.holdout(m), &1))
+      end
+
       # Algoroc 256: Crowe Sharpshooter 37298 and Crowe Ex-Soldier 37299; 675: Dominion Captain 37572
       assert 37_298 in kinds.(256) and 37_299 in kinds.(256)
       assert 37_572 in kinds.(675)
@@ -153,13 +169,41 @@ defmodule BezgelorWorld.Path.MissionRulesTest do
 
     test "Algoroc 256: a Soldier already in the holdout who presses the beacon again gets its status (nothing answered)" do
       plan = PathData.holdout(256)
-      running = %{plan: plan, participants: MapSet.new([7]), wave: 1, mode: :active, started_at: 0, next_wave_at: 30_000, done: false}
-      ctx = BezgelorWorld.Script.Context.new(%{zone_id: 51, instance_id: 0}, {:path_holdout, 256}, nil, running, %{beacon: 99}, %{}, 10_000)
 
-      assert [{:packet, 7, %BezgelorProtocol.Packets.World.ServerPathSoldierHoldoutStatus{path_soldier_event_id: 26, wave_index: 1}}] =
+      running = %{
+        plan: plan,
+        participants: MapSet.new([7]),
+        wave: 1,
+        mode: :active,
+        started_at: 0,
+        next_wave_at: 30_000,
+        done: false
+      }
+
+      ctx =
+        BezgelorWorld.Script.Context.new(
+          %{zone_id: 51, instance_id: 0},
+          {:path_holdout, 256},
+          nil,
+          running,
+          %{beacon: 99},
+          %{},
+          10_000
+        )
+
+      assert [
+               {:packet, 7,
+                %BezgelorProtocol.Packets.World.ServerPathSoldierHoldoutStatus{
+                  path_soldier_event_id: 26,
+                  wave_index: 1
+                }}
+             ] =
                BezgelorWorld.Scripts.PathHoldout.on_signal({:join, 7}, nil, ctx)
 
-      assert BezgelorWorld.Scripts.PathHoldout.on_signal({:join, 7}, nil, %{ctx | state: %{running | done: true}}) == :ok
+      assert BezgelorWorld.Scripts.PathHoldout.on_signal({:join, 7}, nil, %{
+               ctx
+               | state: %{running | done: true}
+             }) == :ok
     end
 
     test "waves appear on a ring around the holdout" do
@@ -175,7 +219,8 @@ defmodule BezgelorWorld.Path.MissionRulesTest do
         plan = PathData.holdout(mission)
 
         for wave <- 0..(Holdout.wave_count(plan) - 1) do
-          assert Holdout.wave_creatures(plan, wave) != [], "holdout #{mission} wave #{wave} is empty"
+          assert Holdout.wave_creatures(plan, wave) != [],
+                 "holdout #{mission} wave #{wave} is empty"
         end
       end
 
@@ -266,6 +311,17 @@ defmodule BezgelorWorld.Path.MissionRulesTest do
 
       assert :complete in steps
       assert p.objective_flags > 0
+    end
+
+    # PathExplorerScavengerClue's type: 0 names a creature that carries the piece ("This piece of the relic
+    # was last seen in the possession of a Deadstar Marauder", clue 4, target group 4450), 1 an object to
+    # open ("encased in ice on the northern side of Coldwater Gulch", clue 5, creature 19189, which has an
+    # activate spell), 2 a place to dig. Of the clues' creatures, none of type 0's 91 has an activate spell
+    # and 48 of type 1's 49 do. Read the other way round, no clue was ever solved on production.
+    test "a clue of type 0 is solved by a kill, type 1 by an activation, type 2 by a dig" do
+      assert Explorer.clue_kind(PathData.row(:scavenger_clue, 4)) == :kill
+      assert Explorer.clue_kind(PathData.row(:scavenger_clue, 5)) == :activate
+      assert Explorer.clue_kind(%{explorerScavengerClueTypeEnum: 2}) == :dig
     end
 
     test "scavenger hunt clues and kinds" do

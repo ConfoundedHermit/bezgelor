@@ -5460,7 +5460,7 @@ messages; everything below is ours.
   entered 75% of the episode zone's subzones (bits kept in the flags, which
   the client ignores for this type). Status: designed.
 - **Scavenger hunts:** started by activating the start creature; ActivateCreature
-  clues solved by activating a unit of the clue, CreatureDrop by killing one,
+  clues (type 1) solved by activating a unit of the clue, CreatureDrop (type 0) by killing one,
   Dig by searching within max(activeRadius, 20) of its minimap place. Status:
   designed.
 - **Power maps:** one ClientPathExplorerPowerMapProgress = one orb (no server

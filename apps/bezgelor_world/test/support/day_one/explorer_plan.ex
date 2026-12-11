@@ -119,8 +119,8 @@ defmodule BezgelorWorld.DayOne.ExplorerPlan do
               [] ->
                 {:error, {:clue_no_spawn, index, kind, ids}}
 
-              # A kill needs a creature that is a unit; most CreatureDrop clues name crates, mounds and
-              # lockboxes, placed as objects, which no attack reaches.
+              # A kill needs a creature that is a unit; an object (entity type 10) no attack reaches. Every
+              # CreatureDrop clue's creature in the data spawns as a unit; the objects are ActivateCreature's.
               here when kind == :kill ->
                 case Enum.filter(here, unit?) do
                   [] -> {:error, {:clue_object, index, here}}
