@@ -178,6 +178,10 @@ defmodule BezgelorWorld.Zone.Instance do
   # ability pressed with none of its units in reach (its prerequisite, "You must be near a
   # Catapult in Point Firestorm", as the server judges it; `refuse_cast/4`).
   @cast_result_spell_prerequisites 0x11
+
+  @aggression_enhancer 30_849
+  @unmodified_pumera 24_268
+  @enhanced_pumera 24_266
   # (CastResult CasterMovement: what a player the server is flying is told for a cast)
   @cast_result_in_flight 0x22
 
@@ -2152,6 +2156,10 @@ defmodule BezgelorWorld.Zone.Instance do
       allowed and in_reach ->
         handle_cast({:cast_spell, guid, request}, state)
 
+      allowed and spell4_id == @aggression_enhancer ->
+        refuse_cast(state, guid, request, @cast_result_spell_prerequisites)
+        {:noreply, state}
+
       allowed ->
         Logger.info(
           "[Quest] Player #{guid}'s quest ability #{spell4_id} refused: none of its units within " <>
@@ -4084,32 +4092,9 @@ defmodule BezgelorWorld.Zone.Instance do
     end
   end
 
-  # Quest objectives from casts (SpellSuccess, QuestAdvanceObjective).
-  # A unit hit counts once per player for a SpellSuccess objective with a TargetGroup, and
-  # is taken out of their view when it has nothing left for them, as a used unit is
-  # (`hide_spent_unit/3`): the Suspicious Bush the Decloaking Grenade searched ("Flush the
-  # Ambush" 6625; Spell4 34684's Damage is 200% of the target's maximum health, so in
-  # retail the bush is gone).
   defp apply_state_action(state, guid, {:spell_success, spell4_id, hit}) do
-    units =
-      for target <- hit,
-          id = creature_id_of(Creatures.get(state.zone_creatures, target, now())),
-          id != nil,
-          do: {target, id}
-
-    targets =
-      for {target, id} <- units,
-          do: {id, unit_key(state, target, id), checklist_bit(state, target)}
-
-    info = Map.get(state.player_info, guid)
-    quest_spell? = is_map(info) and PlayerQuests.has_spell_objective?(info, spell4_id)
-
-    state =
-      update_quests(state, guid, &PlayerQuests.spell_succeeded(&1, spell4_id, targets))
-
-    # (Only a quest spell can have spent a unit: an ordinary ability hit hides nothing.)
-    if(quest_spell?, do: units, else: [])
-    |> Enum.reduce(state, fn {target, _id}, state -> hide_spent_unit(state, guid, target) end)
+    state
+    |> credit_spell_success(guid, spell4_id, hit)
     |> spell_cast_hooks(guid, spell4_id, hit)
     |> ActivityHooks.cast(guid, spell4_id, &script_effect/2)
     |> cast_procs(guid, spell4_id)
@@ -8259,6 +8244,99 @@ defmodule BezgelorWorld.Zone.Instance do
     end
   end
 
+  # Spell4 30849 only sends RavelSignal 8806 on the targeted Unmodified Pumera.
+  # The quest asks the player to fight the Enhanced Pumera that takes its place.
+  defp credit_spell_success(state, guid, @aggression_enhancer, [target]) do
+    with %{entity: %{position: position, rotation: {yaw, _, _}}} <-
+           enhancement_target(state, guid, target),
+         true <- PlayerQuests.quest_ability?(state.player_info[guid], @aggression_enhancer) do
+      summon = %{
+        creature_id: @enhanced_pumera,
+        source_spell4_id: @aggression_enhancer,
+        count: 1,
+        position: position,
+        yaw: yaw,
+        angle: 0.0,
+        min_distance: 0.0,
+        max_distance: 0.0,
+        duration_ms: BezgelorWorld.Spell.Summons.undated_ms()
+      }
+
+      opts = [
+        now: now(),
+        level: BezgelorWorld.CreatureProperties.level(@enhanced_pumera),
+        target: guid
+      ]
+
+      case Summons.summon(state, guid, summon, opts) do
+        {state, [replacement]} ->
+          targets = [
+            {@unmodified_pumera, unit_key(state, target, @unmodified_pumera),
+             checklist_bit(state, target)}
+          ]
+
+          state = %{state | zone_creatures: Creatures.despawn_unit(state.zone_creatures, target)}
+          introduce_creature(state, replacement)
+
+          update_quests(
+            state,
+            guid,
+            &PlayerQuests.spell_succeeded(&1, @aggression_enhancer, targets)
+          )
+
+        {state, []} ->
+          state
+      end
+    else
+      _ -> state
+    end
+  end
+
+  defp credit_spell_success(state, _guid, @aggression_enhancer, _hit), do: state
+
+  # A unit hit counts once per player for a SpellSuccess objective with a TargetGroup,
+  # and goes from their view when nothing still needs it.
+  defp credit_spell_success(state, guid, spell4_id, hit) do
+    units =
+      for target <- hit,
+          id = creature_id_of(Creatures.get(state.zone_creatures, target, now())),
+          id != nil,
+          do: {target, id}
+
+    targets =
+      for {target, id} <- units,
+          do: {id, unit_key(state, target, id), checklist_bit(state, target)}
+
+    info = Map.get(state.player_info, guid)
+    quest_spell? = is_map(info) and PlayerQuests.has_spell_objective?(info, spell4_id)
+
+    state =
+      update_quests(state, guid, &PlayerQuests.spell_succeeded(&1, spell4_id, targets))
+
+    # (Only a quest spell can have spent a unit: an ordinary ability hit hides nothing.)
+    if(quest_spell?, do: units, else: [])
+    |> Enum.reduce(state, fn {target, _id}, state -> hide_spent_unit(state, guid, target) end)
+  end
+
+  defp enhancement_target(state, guid, target) do
+    with %Entity{} = player <- state.entities[guid],
+         %{} = info <- state.player_info[guid],
+         %{entity: %{creature_id: @unmodified_pumera}, ai: %{state: ai}} = creature
+         when ai != :dead <- Creatures.get(state.zone_creatures, target, now()),
+         {:ok, spell} <- BezgelorData.Store.get(:spells, @aggression_enhancer),
+         :ok <-
+           BezgelorWorld.Sight.reaches(
+             spell_unit(state, player, info),
+             Unit.from_creature(creature),
+             spell,
+             state.zone_id
+           ) do
+      creature
+    else
+      _ -> nil
+    end
+  end
+
   # A player's cast executed: the spell's scripts' on_cast (ScriptHooks.spell_cast) with the units
   # it hit. A quest's zone ability (BezgelorWorld.Quest.ZoneAbilities: "Call a Greenbough Guardian
   # in Point Firestorm to destroy Firestorm Flingatron catapults", 6672, Spell4 34493, whose only
@@ -8364,6 +8442,9 @@ defmodule BezgelorWorld.Zone.Instance do
   # May `guid` press zone ability `spell4_id` here, aimed at `target_id`? True for any other spell.
   # Not at a unit of its objectives the player has used already: Rowsdower Roundup's target
   # prerequisite 12467 "That rowsdower has already been rounded up!".
+  defp zone_ability_in_reach?(state, guid, @aggression_enhancer, target_id),
+    do: enhancement_target(state, guid, target_id) != nil
+
   defp zone_ability_in_reach?(state, guid, spell4_id, target_id) do
     BezgelorWorld.Quest.ZoneAbilities.objectives_of(spell4_id) == [] or
       (not spent_target?(state, guid, spell4_id, target_id) and
