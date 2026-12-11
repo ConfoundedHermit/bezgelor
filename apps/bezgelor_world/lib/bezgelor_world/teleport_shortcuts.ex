@@ -708,15 +708,21 @@ defmodule BezgelorWorld.TeleportShortcuts do
   end
 
   # An object can sit slightly below the ground (Vitalium Crystal, 15888), and the landing spot
-  # keeps its height: the player would stand under the world. Never lower than the spawn
-  # (bridges, floors), but at least the terrain under the landing spot. `opts[:ground]` is
+  # keeps its height: the player would stand under the world. A spawn up to @max_raise below the
+  # terrain is raised onto it; one further down is really underground (a cave, an interior under the
+  # heightmap) and stays where it is. Never lower than the spawn. `opts[:ground]` is
   # `(world_id, x, z -> height | nil)`, the terrain by default.
+  @max_raise 3.0
+
   defp on_ground(%{position: {x, y, z}, world_id: world_id} = location, opts) do
     ground = Keyword.get(opts, :ground, &BezgelorData.Terrain.height_at/3)
 
     case ground.(world_id, x, z) do
-      h when is_number(h) and h > y -> %{location | position: {x, h * 1.0, z}}
-      _ -> location
+      h when is_number(h) and h > y and h - y <= @max_raise ->
+        %{location | position: {x, h * 1.0, z}}
+
+      _ ->
+        location
     end
   end
 

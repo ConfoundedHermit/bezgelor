@@ -66,6 +66,11 @@ defmodule BezgelorWorld.TeleportShortcutsTest do
       assert {:go, location, _, _} = Shortcuts.run(["npc", "30526"], session(), ground: lower)
       assert elem(location.position, 1) == elem(@laveka_spawn, 1)
 
+      # A spawn far below the surface is underground (a cave, an interior): it stays.
+      cave = fn _world, _x, _z -> elem(@laveka_spawn, 1) + 40.0 end
+      assert {:go, location, _, _} = Shortcuts.run(["npc", "30526"], session(), ground: cave)
+      assert elem(location.position, 1) == elem(@laveka_spawn, 1)
+
       none = fn _world, _x, _z -> nil end
       assert {:go, location, _, _} = Shortcuts.run(["npc", "30526"], session(), ground: none)
       assert elem(location.position, 1) == elem(@laveka_spawn, 1)
