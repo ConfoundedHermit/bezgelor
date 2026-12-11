@@ -101,7 +101,8 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
 
   test "fight a yeti, get hit, die, see the ghost and resurrect, all over the wire", ctx do
     # Wake Here costs copper (Death.wake_here_cost/1) and is refused without it.
-    {:ok, _} = BezgelorDb.Inventory.modify_currency(ctx.character.id, :gold, 1_000)
+    # (The test environment keeps money in memory: `:ability_store` is `:memory` in test_helper.exs.)
+    BezgelorWorld.Ability.Wallet.set_memory(ctx.character.id, 1_000)
     # Wake Here is also refused during the death countdown (5 s by default): shorten it, then wait it out below.
     previous_overrides = Application.get_env(:bezgelor_world, :death_overrides)
     Application.put_env(:bezgelor_world, :death_overrides, %{countdown_ms: 500})
