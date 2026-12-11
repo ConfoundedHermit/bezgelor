@@ -4294,8 +4294,9 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   quests up to level 15 (the band the sweep read; above it the shape also holds turret placements, a reputation
   threshold and steps done with a tool named in words, 28 steps, left alone): with no
   TargetGroup and a map marker, by being in the marker (its `data` is a stand-in for the place: "Investigate the
-  Ancient Tower" 3667, "Escape the blast" 6901); a step that a quest ability advances is not one (the four
-  mapjabbit releases of 6963 are done by casting Spell4 36553, whose `data` read as a unit); otherwise by the player's movement entering a column about a unit's spawn
+  Ancient Tower" 3667, "Escape the blast" 6901); a step that a quest ability advances is not one. The four
+  mapjabbit releases of 6963 are done by casting Spell4 36553. That ID also names the Savage Coast Radar Dish
+  in Creature2, but using the dish does not count. Other inert steps are done by entering a column about a unit's spawn
   point of radius hit radius + 4 m (5 m at the default hit radius, the Vigilance value) and height the hit
   radius, at least 8 m ("Listen to Elderoot" 8784, a tree of hit radius 75; "Listen to Clanlord Makaza" 3163;
   "Eavesdrop" 5914; "Commune with Watcher Yalesh Sageroot" 6619; "Survive Apprentice Laveka's demonstration"
