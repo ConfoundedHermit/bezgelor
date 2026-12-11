@@ -309,7 +309,7 @@ defmodule BezgelorWorld.TeleportShortcuts do
       spawns ->
         {spawn, _distance} = nearest(spawns, me(session))
 
-        {:go, spawn |> in_front() |> on_ground(opts),
+        {:go, in_front(spawn, opts),
          "To #{name} (#{place(spawn.world_id, spawn.area_id)})", forget(session)}
     end
   end
@@ -693,16 +693,18 @@ defmodule BezgelorWorld.TeleportShortcuts do
   end
 
   # Two units in front of the spawn, turned to face it. Forward is (-sin yaw, -cos yaw).
-  defp in_front(spawn) do
+  defp in_front(spawn, opts \\ []) do
     {x, y, z} = spawn.position
     yaw = spawn.yaw
 
-    %{
+    location = %{
       world_id: spawn.world_id,
       zone_id: if(spawn.area_id > 0, do: spawn.area_id),
       position: {x - :math.sin(yaw) * @front, y, z - :math.cos(yaw) * @front},
       rotation: {normalise(yaw + :math.pi()), 0.0, 0.0}
     }
+
+    on_ground(location, opts)
   end
 
   # An object can sit slightly below the ground (Vitalium Crystal, 15888), and the landing spot
