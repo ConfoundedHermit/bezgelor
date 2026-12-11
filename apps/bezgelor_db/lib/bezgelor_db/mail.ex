@@ -249,8 +249,9 @@ defmodule BezgelorDb.Mail do
   end
 
   @doc """
-  Take one attachment out of a mail: deletes its row (the other attachments
-  keep their indexes) and marks the mail NotReturnable. `{:ok, attachment}` or
+  Take one attachment out of a mail: deletes its row, moves the later attachments up one
+  index (the client numbers them by place in its list and moves the rest up after a take,
+  GitHub #1738) and marks the mail NotReturnable. `{:ok, attachment}` or
   `:none` when there is no such attachment (already taken).
   """
   @spec claim_attachment(integer(), integer()) :: {:ok, MailAttachment.t()} | :none
@@ -261,6 +262,22 @@ defmodule BezgelorDb.Mail do
 
     case {n, rows} do
       {1, [attachment]} ->
+        # (mail_id, index) is unique and not deferrable: park the later rows at -index, then
+        # put them one place below their old index, so no statement meets a row in its way.
+        Repo.transaction(fn ->
+          from(a in MailAttachment,
+            where: a.mail_id == ^mail_id and a.index > ^index,
+            update: [set: [index: fragment("-?", a.index)]]
+          )
+          |> Repo.update_all([])
+
+          from(a in MailAttachment,
+            where: a.mail_id == ^mail_id and a.index < 0,
+            update: [set: [index: fragment("-? - 1", a.index)]]
+          )
+          |> Repo.update_all([])
+        end)
+
         from(m in Mail,
           where: m.id == ^mail_id,
           update: [set: [flags: fragment("? | ?", m.flags, ^@flag_not_returnable)]]

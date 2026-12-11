@@ -233,14 +233,14 @@ defmodule BezgelorDb.MailTest do
              ]
     end
 
-    test "removes that row and keeps the other indexes", %{alice: a, bob: b} do
+    test "removes that row and moves the later ones up", %{alice: a, bob: b} do
       {:ok, mail} = Mail.insert_mail(attrs(b, a), items(3))
 
       assert {:ok, %{item_id: 1001}} = Mail.claim_attachment(mail.id, 0)
       assert :none = Mail.claim_attachment(mail.id, 0)
 
       remaining = Mail.get_mail(mail.id)
-      assert Enum.map(remaining.attachments, &{&1.index, &1.item_id}) == [{1, 1002}, {2, 1003}]
+      assert Enum.map(remaining.attachments, &{&1.index, &1.item_id}) == [{0, 1002}, {1, 1003}]
       assert Bitwise.band(remaining.flags, Mail.flag_not_returnable()) != 0
     end
 
