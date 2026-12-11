@@ -159,4 +159,31 @@ defmodule BezgelorCore.TelegraphTest do
     t = Telegraph.new(%{damageShapeEnum: 6, param00: 100.0}, @origin, 0.0)
     refute Telegraph.inside?(t, ahead(1.0), 1.0)
   end
+
+  describe "a cone's answer does not depend on how the facing is written" do
+    # A facing outside -pi..pi (the yaw plus a turn can leave the range) names the same direction as
+    # the facing minus a whole turn. The side of the edge a unit past the half-angle is tested against
+    # came from an angle that folded a difference below -2 pi into 2 pi too much, so the edge test
+    # of the unit's radius used the far edge and missed (seed 504193 of the rotation property).
+    test "facings of 4.621, 5.5 and -4.2 rad answer as the same facing less (or plus) a whole turn" do
+      tau = 2 * :math.pi()
+
+      # (degrees off the facing, hit?) for the 100 degree cone 168, a unit of radius 1 at 4 m:
+      # 52 degrees is 0.14 m outside the edge (its radius crosses it), 70 degrees is 1.37 m outside.
+      cases = [{0, true}, {45, true}, {-45, true}, {52, true}, {-52, true}, {70, false}, {-70, false}, {130, false}, {-130, false}]
+
+      for yaw <- [0.0, 4.621, 5.5, -4.2], {degrees, hit?} <- cases do
+        point =
+          Telegraph.point_for_telegraph(@origin, yaw + degrees * :math.pi() / 180 + :math.pi() / 2, 4.0)
+
+        wrapped = if yaw > 0, do: yaw - tau, else: yaw + tau
+
+        assert Telegraph.inside?(Telegraph.new(@cone_168, @origin, yaw), point, 1.0) == hit?,
+               "facing #{yaw}, #{degrees} degrees off"
+
+        assert Telegraph.inside?(Telegraph.new(@cone_168, @origin, wrapped), point, 1.0) == hit?,
+               "facing #{wrapped}, #{degrees} degrees off"
+      end
+    end
+  end
 end
