@@ -203,6 +203,45 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
     assert Enum.sort(damaged) == Enum.sort(Enum.map(Enum.take(foes, 5), & &1.guid))
   end
 
+  # The damage the casts a spell's execution proxied at a delay do (a player's Proxy rows go off
+  # later, `{:delayed_cast, ms, request}`): each is cast and executed as the zone does.
+  defp damage_of_delayed_proxies(spell4_id, caster, units, target) do
+    {state, actions} = run(spell4_id, caster, units, target)
+
+    for {:delayed_cast, ms, request} <- actions, reduce: [] do
+      acc ->
+        now = 1_000 + ms
+        {child_state, child} = Caster.cast(state, request, caster, now)
+        timed = for {:schedule, _, id} <- child, do: id
+
+        executed =
+          for id <- timed do
+            {_state, done} = Caster.execute(child_state, id, caster, now, world([caster | units]))
+            done
+          end
+
+        acc ++ for {:damage, guid, _, _} <- List.flatten([child | executed]), do: guid
+    end
+  end
+
+  # Esper Crush (32812, reports #1007): its cone takes the closest foe (targetCount 1), and the
+  # Proxy row (42297, targetFlags 0x6, constraints 704: 4 closest foes within 4 m) hits the foes
+  # round that one. The proxied cast has no telegraph of its own and no point, so the circle is
+  # never taken and only the primary target is hit.
+  test "Esper Crush (32812) hits the primary foe and the foes within 4 m of it" do
+    esper = player(0x2000_0001, 3, @pos)
+    primary = creature(0x4000_0011, at(5.0, 0.0), @hostile)
+    near_a = creature(0x4000_0012, at(5.5, 6.0), @hostile)
+    near_b = creature(0x4000_0013, at(6.0, -6.0), @hostile)
+    far = creature(0x4000_0014, at(20.0, 0.0), @hostile)
+
+    damaged =
+      damage_of_delayed_proxies(32_812, esper, [primary, near_a, near_b, far], primary.guid)
+
+    # Each once: the primary target is not hit a second time as one of the circle's units.
+    assert Enum.sort(damaged) == Enum.sort([primary.guid, near_a.guid, near_b.guid])
+  end
+
   test "a spell without constraints (Nullifier 70757) still takes every unit in its shape" do
     medic = player(0x2000_0001, 4, @pos)
     # Its square is 14 m wide, 8 m ahead of the caster.
