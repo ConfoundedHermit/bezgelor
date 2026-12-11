@@ -4321,6 +4321,13 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   Imprisoned Survivors stand 1.5 m from captured units (Skeech Scratcher 11910, Xenobite 15728, Xenobite Egg 12836)
   at their height, not on the 12 m ring round marker 8858, whose units players found inside the cave walls. Where:
   `tools/designed_spawns/generate.py` `TOP_UP_SPOTS`. Status: guess until checked in the client.
+- **Poxbrew Enclave prisoners** (The New Plague, 5618): the three captured Black Hoods Cages
+  (Creature2 13276) already take the cure, but the capture has no occupants. Creature2 13284 is
+  the Enclave Prisoner for this quest and shares animation prerequisite 8402 with its cage.
+  One Friendly To All prisoner stands at each captured cage origin and facing, with no prop binding
+  of its own. The cage remains the cure target. The prisoner identity, level and faction come from
+  the client table. The count and placement are inferred from the three cages and are a guess
+  until checked in a client. Where: `designed_scenery.json`.
 - **Making Contact attackers** (2026-12-03, quest 6969, objective 12713, the attackers in the chamber). Nothing
   spawned the step's N22 Extractor (Creature2 33184, the only unit of the objective's TargetGroup 3979; in no capture
   and no spawn file), so the Exile story stopped at level 10. Evidence: 12713 is ActivateEntity of the Avatar (data
