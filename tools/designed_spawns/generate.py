@@ -1929,6 +1929,10 @@ def main():
     # away beside its giver). Receivers are left alone: a hand-in may have a copy at each of its locations.
     with open(DATA + 'designed_scenery.json') as f:
         scenery = {(s['world_id'], s['creature_id'], s.get('quest_id')) for s in json.load(f)['spawns'] if s['role'] == 'activate'}
+    # The watch script spawns its own actor. A permanent activation stand-in made bystanders see a
+    # parked Crimson Siege Tank alongside the moving one (4762, This Little Land of Mines).
+    scenery.update((r['world_id'], r['creature_id'], r['quest_id']) for r in escort_routes
+                   if r['kind'] == 'watch' and (r.get('spline_ids') or r.get('points')))
     out = [e for e in out if not (e['role'] == 'activate' and (e['world_id'], e['creature_id'], e['quest_id']) in scenery)]
 
     # The relic displays (#1544). A "Relic Quest End" unit (Creature2, "... - Relic Quest End Qnnnn - ...") is the object a
