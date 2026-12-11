@@ -1800,6 +1800,7 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
     # and the Ability inventory that aren't ported yet.
     Logger.info("[Quest] Character #{Map.get(info.character, :id)} reached level #{level}")
     emit(info, :character_level_up, %{level: level, from: level - length(levels)})
+    housing = housing_on_level(info.character, level - length(levels), level)
 
     stat =
       for l <- levels do
@@ -1810,7 +1811,25 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
         })
       end
 
-    {info, stat}
+    {info, housing ++ stat}
+  end
+
+  # A residence is made when the character reaches the housing level; without the basics
+  # packet the client keeps no residence until the next login (no teleport home, no crate).
+  defp housing_on_level(character, from, level) do
+    min = BezgelorWorld.Housing.min_level()
+
+    with true <- from < min and level >= min and is_integer(Map.get(character, :id)),
+         %{id: id, privacy_level: privacy} <- BezgelorWorld.Housing.login_residence(character) do
+      [
+        player(%BezgelorProtocol.Packets.World.Housing.ServerHousingBasics{
+          residence_id: id,
+          privacy_flags: BezgelorWorld.Housing.Rules.privacy_flags(privacy || 0)
+        })
+      ]
+    else
+      _ -> []
+    end
   end
 
   # ---------------------------------------------------------------------------
