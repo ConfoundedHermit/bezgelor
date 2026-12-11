@@ -1166,6 +1166,15 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
 
   # -- purchases -------------------------------------------------------------------
 
+  # Quest 9448, objective 18069 (type 5): the client text names Item2 54409 and Creature2 47172.
+  # Its WorldLocation2 marks the shop, not the action that earns credit.
+  @scripted_purchases %{18_069 => {47_172, 54_409}}
+
+  @doc "The {vendor creature, Item2} required by a scripted purchase objective, or nil."
+  @spec scripted_purchase(map()) :: {non_neg_integer(), non_neg_integer()} | nil
+  def scripted_purchase(%{type: @activate_entity, id: id}), do: Map.get(@scripted_purchases, id)
+  def scripted_purchase(_objective), do: nil
+
   @doc """
   Whether buying Item2 `item_id` from a vendor in `groups` (its TargetGroups) advances `objective`: a
   VirtualCollect (32) whose TargetGroup holds the vendor, for the item that is the virtual item's twin
@@ -1176,14 +1185,30 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   rows. They are a pair when they share the Item2Type (170, the quest item type) and the name; two
   objectives are like this (the other is "Something Old, New, Eldan, and Blue", 8319, virtual item 288
   New Lopp Energy Rod, Item2 21416). A designed reading (docs/design/designed-values.md, Quests).
+
+  Scripted purchases instead match the exact vendor creature and item the client text names.
   """
-  @spec purchase_matches?(map(), non_neg_integer(), [non_neg_integer()] | MapSet.t()) :: boolean()
-  def purchase_matches?(%{type: @virtual_collect, data: virtual_id} = objective, item_id, groups) do
+  @spec purchase_matches?(
+          map(),
+          non_neg_integer(),
+          [non_neg_integer()] | MapSet.t(),
+          non_neg_integer() | nil
+        ) ::
+          boolean()
+  def purchase_matches?(objective, item_id, groups, vendor_creature_id \\ nil)
+
+  def purchase_matches?(
+        %{type: @virtual_collect, data: virtual_id} = objective,
+        item_id,
+        groups,
+        _vendor
+      ) do
     tg = Map.get(objective, :target_group, 0)
     tg != 0 and tg in groups and virtual_twin?(virtual_id, item_id)
   end
 
-  def purchase_matches?(_objective, _item_id, _groups), do: false
+  def purchase_matches?(objective, item_id, _groups, vendor_creature_id),
+    do: scripted_purchase(objective) == {vendor_creature_id, item_id}
 
   defp virtual_twin?(virtual_id, item_id) do
     with {:ok, virtual} <- Store.get(:virtual_items, virtual_id),
@@ -1255,6 +1280,7 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
       not (Map.has_key?(event_success_objectives(), Map.get(objective, :id)) and
              Map.get(objective, :id) not in @event_success_keeps_marker) and
       not BezgelorWorld.Tutorial.unit_objective?(Map.get(objective, :id)) and
+      is_nil(scripted_purchase(objective)) and
       not MapSet.member?(anim_unit_steps(), Map.get(objective, :id)) and
       not BezgelorWorld.Quest.Abilities.spell_advanced?(Map.get(objective, :id)) and
       (objective.type == @enter_area or

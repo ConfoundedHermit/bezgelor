@@ -781,6 +781,15 @@
     },
     {
      "where": "apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex",
+     "match": "@scripted_purchases",
+     "ids": [
+      18069
+     ],
+     "issue": "#1532",
+     "reason": "Quest 9448 objective 18069 names item 54409 from creature 47172 in its client text. Its location marker points to the shop; only a successful purchase there advances it."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex",
      "match": "@delivery_tallies",
      "ids": [
       12833,
