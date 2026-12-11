@@ -35,6 +35,24 @@ defmodule BezgelorWorld.Quest.MeetingInDarknessTest do
     assert eventually(fn -> objectives(id) == [1, 1, 1, 1] end, 3_000), inspect(objectives(id))
   end
 
+  test "one successful totem activation completes the demonstration while standing still", %{
+    id: id,
+    zone: zone
+  } do
+    guid = at(zone, id, [1, 0, 0, 0])
+    Instance.player_moved(zone, guid, @totem, nil)
+
+    totem =
+      zone
+      |> Instance.creatures_in_range(@totem, 2.0)
+      |> Enum.find(&(&1.entity.creature_id == 33_624))
+
+    assert totem
+    assert objectives(id) == [1, 0, 0, 0]
+    Instance.activate_unit(zone, guid, totem.entity.guid, :cast, 1)
+    assert eventually(fn -> objectives(id) == [1, 1, 1, 1] end, 5_000), inspect(objectives(id))
+  end
+
   # The holdout (8924, CompleteEvent 333) has no event of ours, so being at the totem stands in for it (a
   # designed rule since #95): a player who arrives before it is done gets the holdout first, then the step.
   test "arriving at the totem with the holdout open does the holdout and then the demonstration",
