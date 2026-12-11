@@ -1296,8 +1296,9 @@ Within each area the most gameplay-relevant entries come first.
   turns it off) such a cast takes the units of its constraints round the unit it was cast at, the unit
   itself counted among them and hit once (its entry gets the telegraph flag as well). Applies to a player's
   proxied cast (`user_initiated: false`) at a unit other than the caster, with a constraints circle
-  (`angle` 0 or 360, `maxRange` above 0) and no telegraph: also Engineer's Unstable Anomaly, Bio Shell and
-  the Bruiser Bot's player cast, which have the same shape. Evidence: client data (the rows above); the
+  (`angle` 360 or none, `maxRange` above 0), no telegraph, and a primary target in reach (one out of sight
+  takes no circle either). Engineer's Unstable Anomaly and Bio Shell have the same shape in the client data
+  (not tested separately). Evidence: client data (the rows above); the
   tooltips say the same ("closest enemy and the enemies near it"), and three reports. Where:
   `spell/caster.ex` `circle_at_proxy_target/3`, `config :bezgelor_world, :proxy_circle_at_target`.
   Status: derived, on.

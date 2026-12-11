@@ -222,7 +222,6 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
 
         acc ++ for {:damage, guid, _, _} <- List.flatten([child | executed]), do: guid
     end
-    |> Enum.uniq()
   end
 
   # Esper Crush (32812, reports #1007): its cone takes the closest foe (targetCount 1), and the
@@ -239,6 +238,7 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
     damaged =
       damage_of_delayed_proxies(32_812, esper, [primary, near_a, near_b, far], primary.guid)
 
+    # Each once: the primary target is not hit a second time as one of the circle's units.
     assert Enum.sort(damaged) == Enum.sort([primary.guid, near_a.guid, near_b.guid])
   end
 

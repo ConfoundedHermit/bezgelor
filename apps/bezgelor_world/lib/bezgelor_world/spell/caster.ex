@@ -3061,7 +3061,7 @@ defmodule BezgelorWorld.Spell.Caster do
   defp circle_at_proxy_target(%{user_initiated: false, target_id: id} = cast, %{type: :player, guid: guid}, world)
        when is_integer(id) and id != 0 and id != guid do
     with true <- Application.get_env(:bezgelor_world, :proxy_circle_at_target, true) == true,
-         %{maxRange: max, angle: angle} when is_number(max) and max > 0 and angle in [nil, 0, 0.0, 360, 360.0] <-
+         %{maxRange: max, angle: angle} when is_number(max) and max > 0 and angle in [nil, 360, 360.0] <-
            Store.spell4_aoe_target_constraints(cast.spell4.id),
          lookup when is_function(lookup, 1) <- Map.get(world, :unit),
          %{position: {_, _, _} = at} <- lookup.(id) do
@@ -3153,7 +3153,8 @@ defmodule BezgelorWorld.Spell.Caster do
 
     # A cast placed at a point with no telegraph takes its "telegraph" targets by the spell's AoE
     # target constraints round the point (Spell.AoeTargets).
-    circle = if telegraphs == [], do: circle_at_proxy_target(cast, unit, world)
+    # Not when the primary target was out of reach (`missed`): the foes round it are not hit either.
+    circle = if telegraphs == [] and missed == nil, do: circle_at_proxy_target(cast, unit, world)
 
     telegraphed =
       cond do
