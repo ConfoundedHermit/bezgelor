@@ -152,7 +152,15 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
 
     # Wake Here (ClientResurrectAccept, ResurrectionType 1).
     Process.sleep(600)
-    client = TestClient.send_packet(client, :client_resurrect_accept, <<player::little-32, 1::little-32>>)
+    # The client's pack: unit 32 bits, type 7 bits, data 32 bits (ClientResurrectAccept); a shorter payload fails to parse.
+    accept =
+      PacketWriter.new()
+      |> PacketWriter.write_uint32(player)
+      |> PacketWriter.write_bits(1, 7)
+      |> PacketWriter.write_bits(0, 32)
+      |> PacketWriter.to_binary()
+
+    client = TestClient.send_packet(client, :client_resurrect_accept, accept)
     {client, alive} = TestClient.expect(client, :server_entity_death_state, 30_000)
     assert <<^player::little-32, _::binary>> = alive
     {:ok, entity} = BezgelorWorld.Zone.Instance.get_entity(zone, player)
