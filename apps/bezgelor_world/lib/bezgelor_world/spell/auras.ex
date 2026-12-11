@@ -414,8 +414,12 @@ defmodule BezgelorWorld.Spell.Auras do
 
   @doc "The lasting cooldown modifiers a unit holds (ModifySpellCooldown auras, `Spell.AuraEffects`)."
   @spec cooldown_mods(t()) :: [tuple()]
-  def cooldown_mods(auras),
-    do: for(%{cooldown_mod: mod} <- auras |> Map.values() |> Enum.sort_by(& &1.effect_unique_id), do: mod)
+  def cooldown_mods(auras) do
+    case for(%{cooldown_mod: _} = aura <- Map.values(auras), do: aura) do
+      [] -> []
+      mods -> mods |> Enum.sort_by(& &1.effect_unique_id) |> Enum.map(& &1.cooldown_mod)
+    end
+  end
 
   @doc "Crowd-control states the unit is under (CCStateSet auras)."
   @spec cc_states(t()) :: [non_neg_integer()]

@@ -256,6 +256,7 @@ defmodule BezgelorWorld.Spell.Caster do
   @effect_housing_escape 0x74
   # SupportStuck (130): the unstuck kills its caster; dataBits00 (a float) is 1.0 for the free one.
   @effect_support_stuck 130
+  @effect_modify_spell_cooldown 0x49
   @effect_summon_mount 0x24
   # SummonVehicle (SpellEffectType 6): dataBits00 Creature2, dataBits01 UnitVehicle, the same
   # layout as SummonMount. A quest unit's activate spell uses it for its ride (Storm the Gates,
@@ -3607,7 +3608,7 @@ defmodule BezgelorWorld.Spell.Caster do
       # Lasting effects (auras) and the effects that act on them
       # (Spell.AuraEffects): crowd control, property modifiers, fluff, HoTs,
       # periodic proxies, procs, interrupt armor, stealth, dispels.
-      AuraEffects.handles?(effect) and
+      AuraEffects.handles?(effect) and type != @effect_modify_spell_cooldown and
           Prerequisite.met?(Map.get(effect, :prerequisiteIdCasterApply, 0), caster_unit) ->
         effect_id = next_effect_id(world)
 
@@ -3896,27 +3897,34 @@ defmodule BezgelorWorld.Spell.Caster do
         targets
         |> Enum.with_index()
         |> Enum.reduce({targets, actions, proxies}, fn {t, index}, acc ->
-          if Bitwise.band(t.flags, flags) != 0,
-            do:
-              on_impact(
-                acc,
+          if Bitwise.band(t.flags, flags) != 0 do
+            acc
+            |> then(
+              &on_impact(
+                &1,
                 SupportEffects.apply(
                   type,
                   effect,
                   effect_id,
-                  current_target(acc, index),
+                  current_target(&1, index),
                   index,
                   spell4,
                   caster_unit,
                   calc_opts,
-                  acc
+                  &1
                 ),
                 timing,
                 t,
                 caster_unit,
                 params
-              ),
-            else: acc
+              )
+            )
+            # A lasting ModifySpellCooldown that only shortens is also kept on its holder as an aura;
+            # its gates (target prerequisite, persistence, duel) hold the aura back, not the instant part.
+            |> AuraEffects.keep_cooldown_mod(effect, effect_id, current_target(acc, index), spell4, caster_unit)
+          else
+            acc
+          end
         end)
 
       true ->

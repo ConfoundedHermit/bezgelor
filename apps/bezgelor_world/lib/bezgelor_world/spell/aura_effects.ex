@@ -248,6 +248,30 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   end
 
   @doc """
+  A lasting ModifySpellCooldown (73) row that only shortens (an AMP's, a timed global cooldown
+  reduction) is also kept on its holder as an aura that cooldown start consults
+  (`Auras.cooldown_mods/1`). `Spell.Caster` runs its instant part (`SupportEffects`) as for any
+  row; the gates of an aura (target prerequisite, caster persistence, a duel) hold back only this
+  aura. Returns `acc` with the `{:apply_aura, guid, aura}` action added.
+  """
+  def keep_cooldown_mod(acc, effect, effect_id, t, spell4, caster) do
+    effect = bounded(effect, spell4)
+
+    if handles?(effect) and Map.get(effect, :effectType) == @effect_modify_spell_cooldown and
+         Prerequisite.met?(Map.get(effect, :prerequisiteIdTargetApply, 0), t.unit, caster) and
+         caster_persistence_holds?(effect, caster) and
+         not BezgelorWorld.Zone.Duels.interferes?(t.unit, caster) do
+      mod =
+        {:modify_cooldown, Map.get(effect, :dataBits00) || 0, Map.get(effect, :dataBits01) || 0,
+         Map.get(effect, :dataBits02) || 0, SupportEffects.bits_to_float(Map.get(effect, :dataBits03) || 0)}
+
+      add_action(acc, {:apply_aura, t.unit.guid, aura(effect, effect_id, spell4, caster, %{cooldown_mod: mod})})
+    else
+      acc
+    end
+  end
+
+  @doc """
   An until-removed effect (flag 0x2, no durationTime) of a spell with a
   duration of its own (Spell4.spellDuration: the Aura cast method's fields,
   Nullifier's 6 s field) lasts that long; only spells without one (stance
@@ -311,30 +335,6 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       true ->
         listed(acc, t, index, effect, effect_id)
     end
-  end
-
-  # A lasting ModifySpellCooldown that only shortens (an AMP's, a timed global cooldown
-  # reduction): the row is kept on its holder as an aura that cooldown start consults
-  # (`Auras.cooldown_mods/1`). Its instant effect on the running cooldowns still runs, as in the client.
-  defp run(@effect_modify_spell_cooldown, effect, effect_id, t, index, spell4, caster, acc) do
-    mod =
-      {:modify_cooldown, Map.get(effect, :dataBits00) || 0, Map.get(effect, :dataBits01) || 0,
-       Map.get(effect, :dataBits02) || 0, SupportEffects.bits_to_float(Map.get(effect, :dataBits03) || 0)}
-
-    {targets, actions, proxies} = acc
-    aura = aura(effect, effect_id, spell4, caster, %{cooldown_mod: mod})
-
-    SupportEffects.apply(
-      @effect_modify_spell_cooldown,
-      effect,
-      effect_id,
-      t,
-      index,
-      spell4,
-      caster,
-      [],
-      {targets, actions ++ [{:apply_aura, t.unit.guid, aura}], proxies}
-    )
   end
 
   defp run(@effect_unit_property_modifier, effect, effect_id, t, index, spell4, caster, acc),
