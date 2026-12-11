@@ -4090,6 +4090,7 @@ defmodule BezgelorWorld.Zone.Instance do
   # (`hide_spent_unit/3`): the Suspicious Bush the Decloaking Grenade searched ("Flush the
   # Ambush" 6625; Spell4 34684's Damage is 200% of the target's maximum health, so in
   # retail the bush is gone).
+  @bloodbane_toxoid 34_435
   defp apply_state_action(state, guid, {:spell_success, spell4_id, hit}) do
     units =
       for target <- hit,
@@ -4107,8 +4108,9 @@ defmodule BezgelorWorld.Zone.Instance do
     state =
       update_quests(state, guid, &PlayerQuests.spell_succeeded(&1, spell4_id, targets))
 
-    # (Only a quest spell can have spent a unit: an ordinary ability hit hides nothing.)
-    if(quest_spell?, do: units, else: [])
+    # Bloodbane Toxoid (quest 6624) applies a four-second Damage aura (Spell4Effects 68061).
+    # Credit the injection now, but leave the Draken visible for the poison and its normal death.
+    if(quest_spell? and spell4_id != @bloodbane_toxoid, do: units, else: [])
     |> Enum.reduce(state, fn {target, _id}, state -> hide_spent_unit(state, guid, target) end)
     |> spell_cast_hooks(guid, spell4_id, hit)
     |> ActivityHooks.cast(guid, spell4_id, &script_effect/2)
