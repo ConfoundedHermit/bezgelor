@@ -101,6 +101,9 @@ defmodule BezgelorWorld.Sweep.Semantics do
       (vehicle = BezgelorWorld.Escorts.ride_vehicle(o.id)) && match?({:ok, _}, Store.get_vehicle_route(vehicle)) ->
         :ride
 
+      BezgelorWorld.Scripts.OpeningDoors.scripted_objective?(o.id) ->
+        :quest_script
+
       o.type == @complete_event and BezgelorWorld.Scripts.HostileNegotiations.handles?(o.id) ->
         :quest_script
 

@@ -1915,7 +1915,17 @@
     "apps/bezgelor_world/test/bezgelor_world/public_event/public_event_zone_test.exs",
     "apps/bezgelor_world/test/semantics/generalisation_test.exs"
    ],
-   "special_cases": [],
+   "special_cases": [
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/scripts/opening_doors.ex",
+     "match": "@cube 1757",
+     "ids": [
+      1757
+     ],
+     "issue": "#1563",
+     "reason": "After the reveal, either the first activation or a repeat interaction with the Genesis Chamber datacube advances this player's story."
+    }
+   ],
    "next_experiment": "",
    "columns": {
     "objectId": {
@@ -3328,6 +3338,33 @@
      ],
      "issue": "#820",
      "reason": "Protogames Academy's ready circles (PR 820): the script opens the gather objective before each boss and spawns the boss when the event counts every member inside (8.5 m, the definition's radii: designed). Which of the Seminar's three gathers (4491, 4494, 4343) goes with which of its bosses is a guess (docs/design/designed-values.md)."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/scripts/opening_doors.ex",
+     "match": "@enter 1755",
+     "ids": [
+      1755
+     ],
+     "issue": "#1563",
+     "reason": "Opening Doors advances Genesis Prime when this player reaches the Genesis Chamber. The pad marks the way in, so crossing the pad alone cannot establish arrival."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/scripts/opening_doors.ex",
+     "match": "@return 1759",
+     "ids": [
+      1759
+     ],
+     "issue": "#1563",
+     "reason": "Genesis Prime requires the player to return to the lab pad after the datacube. The chamber pad points the player back to the lab."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/scripts/opening_doors.ex",
+     "match": "@escape 1770",
+     "ids": [
+      1770
+     ],
+     "issue": "#1563",
+     "reason": "The escape marker is also the instance entrance. Opening Doors awards credit only after the player returns from the chamber and the rescue finishes."
     }
    ],
    "next_experiment": "Find what places the trigger volume in the client (objectId resolves as a TargetGroup in 204 of 243 rows; the TargetGroup may name volume creatures).",
@@ -4815,6 +4852,15 @@
      ],
      "issue": "#242",
      "reason": "A dungeon or expedition script names objective 678 (type 17, Main) of event 202 by id and advances, activates, fails or reads it by hand; the data (type, count, TargetGroup) gives no way to know that this id is the one the script means."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/scripts/opening_doors.ex",
+     "match": "@speak 1756",
+     "ids": [
+      1756
+     ],
+     "issue": "#1563",
+     "reason": "Several Genesis Prime conversations use Drusera's target group. Only talking to her in the chamber advances this player's reveal."
     }
    ],
    "next_experiment": "",

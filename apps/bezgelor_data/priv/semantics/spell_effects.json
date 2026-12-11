@@ -2658,7 +2658,18 @@
       "tests": [
         "apps/bezgelor_world/test/semantics/generalisation_test.exs"
       ],
-      "special_cases": [],
+      "special_cases": [
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/zone/mounts.ex",
+          "match": "@vehicle_bars",
+          "ids": [
+            22404,
+            320
+          ],
+          "issue": "#1735",
+          "reason": "Storm the Gates links the Mark IX Rocket Bike to the action bar containing Rocket Barrage. No client table connects the summoned vehicle to that bar."
+        }
+      ],
       "next_experiment": "No tooltip names its columns: find the client code that reads the type, or a retail capture of one of its 11 spells.",
       "columns": {
         "dataBits00": {
@@ -18016,6 +18027,11 @@
       "apps/bezgelor_world/lib/bezgelor_world/zone/heal_threat.ex"
     ],
     "allow": [
+      {
+        "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+        "match": "angle == 360",
+        "reason": "A full circle spans 360 degrees. This comparison checks the shape of the target area."
+      },
       {
         "where": "apps/bezgelor_world/lib/bezgelor_world/spell/damage_calculator.ex",
         "match": "@rating_formulas",

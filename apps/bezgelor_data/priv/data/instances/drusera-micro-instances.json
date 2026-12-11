@@ -2,7 +2,7 @@
  "instances": [
   {
    "schema": "bezgelor.instance.v2",
-   "generated_by": "hand-written from client tables: World 2173, WorldZone 2593, WorldLocation2 38712, Creature2 50377 and 50402",
+   "generated_by": "hand-written from client tables: World 2173, WorldZone 2593, WorldLocation2 38712, 39028 and 39027, Creature2 50377, 50402, 48318, 48447 and 48448",
    "slug": "drusera-micro-instance-1",
    "name": "Drusera micro instance 1",
    "kind": "micro",
@@ -62,9 +62,54 @@
     }
    ],
    "notes": [
-    "The arrival only: no creatures, objects, script or exit unit of the instance are built, so the quest step after the portal cannot be done. Players leave with /c leave (or /c stuck)."
+    "Opening Doors includes the final Genesis Chamber visit and the return through the lab. The intervening retail encounters and the separate exterior exit teleporter are not implemented."
    ],
-   "spawns": [],
+   "spawns": [
+    {
+     "id": "genesis-chamber-drusera",
+     "creature_id": 48318,
+     "position": [
+      -0.270,
+      -766.907,
+      244.456
+     ],
+     "yaw": 0.0,
+     "role": "story",
+     "phase": 0,
+     "provenance": "derived",
+     "basis": "PublicEventObjective 1756 (TalkTo) names TargetGroup 6787, which includes the lab's Drusera Creature2 48318. QuestDirection 632 leads to WorldLocation2 39028 in the Genesis Chamber."
+    },
+    {
+     "id": "genesis-chamber-datacube",
+     "creature_id": 48447,
+     "position": [
+      0.354,
+      -768.200,
+      269.789
+     ],
+     "yaw": 0.0,
+     "entity_type": 10,
+     "role": "story",
+     "phase": 0,
+     "provenance": "derived",
+     "basis": "PublicEventObjective 1757 names TargetGroup 6791. Creature2 48447 holds Datacube 575 and its visibility prerequisite 29376 is the discovered variant. QuestDirection 633 leads to WorldLocation2 39027 in the Genesis Chamber."
+    },
+    {
+     "id": "genesis-chamber-datacube-undiscovered",
+     "creature_id": 48448,
+     "position": [
+      0.354,
+      -768.200,
+      269.789
+     ],
+     "yaw": 0.0,
+     "entity_type": 10,
+     "role": "story",
+     "phase": 0,
+     "provenance": "derived",
+     "basis": "Creature2 48448 is the undiscovered variant of TargetGroup 6791, with visibility prerequisite 26135 and the native activate spell 1817. It shares WorldLocation2 39027 with the real cube."
+    }
+   ],
    "encounters": []
   },
   {

@@ -6385,6 +6385,15 @@ from a trigger beside the pad); `docs/research/2026-10-14-exo-lab-teleporters.md
   "Return to Mimicry Junction" (32272), and arriving credits it: the generator's `next_enter_zone` reading, for a
   next step that is an EnterArea rather than an EnterZone. Provenance derived. Where: `objective_teleports.json`
   (hand-written entries). Status: designed.
+- **Opening Doors: Exo-Lab Prime ending** (2026-12-10). The Dominion quest's discover step (15939) waits for
+  escape, not the 300 m direction marker that already contains the instance entrance. Genesis Prime (PublicEvent
+  444) supplies the sequence from the chamber through escape (1755, 1756, 1757, 1759, 1770), the unit groups
+  and the objective markers. In the [retail Dominion run](https://www.youtube.com/watch?v=E7QR8vuJqHA&t=1190s),
+  the quest stays pending through the reveal, datacube and chamber return, and is ready to turn in after the rescue.
+  The playable ending starts at the walk-in Genesis Chamber pad and evacuates after the rescue line plays
+  (designed, four seconds for the line). The earlier lab encounters, burning-lab effects and rescue cinematic are
+  not reconstructed. The 3 m escape trigger uses WorldLocation2 38712, the client's direction marker, and opens only
+  after return from the chamber. The public-event tracker and progress are per player even in a shared map.
 - **Teleporter steps closed from client markers and portal units** (2026-12-04). Ten of the steps listed as open
   below have a mover now. None of them has been tried in a client, and none of the places they lead has a captured
   creature or object, so the quest's next step cannot be done there.

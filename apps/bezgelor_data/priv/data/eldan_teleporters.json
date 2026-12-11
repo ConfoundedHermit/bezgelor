@@ -3507,6 +3507,98 @@
    "to_marker": 17720
   },
   {
+   "basis": "The lab-side teleporter Creature2 48309 has no activate spell. The Genesis Chamber entry objective 1755 points to WorldLocation2 38959 (QuestDirection 629), beside pod prop 4304 of the lab layout. The far side is the Genesis Chamber exit marker 38984, beside pod prop 15 of the chamber layout. Walk in using the ordinary Eldan pad rule.",
+   "from": {
+    "position": [
+     0.033,
+     -148.593,
+     0.586
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world_id": 2173,
+    "zone_id": 2596
+   },
+   "from_marker": 38959,
+   "id": "exo-lab-prime-genesis-chamber:in",
+   "name": "Exo-Lab Prime: into the Genesis Chamber",
+   "provenance": "derived",
+   "quests": [
+    8870
+   ],
+   "reverse": "exo-lab-prime-genesis-chamber:out",
+   "rule": "designed",
+   "to": {
+    "arrival": [
+     -0.354,
+     -749.763,
+     -3.995
+    ],
+    "position": [
+     -0.102,
+     -753.001,
+     -3.447
+    ],
+    "rotation": [
+     -2.9947,
+     0.0,
+     0.0
+    ],
+    "world_id": 2173,
+    "zone_id": 2633
+   },
+   "to_marker": 38984
+  },
+  {
+   "basis": "The return teleporter Creature2 48310 has no activate spell. WorldZone 2633 exits at WorldLocation2 38984 on the chamber's pad, and the return objective 1759 points to WorldLocation2 38959 at the lab pad (QuestDirection 630). Both pads already exist in the map layouts.",
+   "from": {
+    "position": [
+     -0.102,
+     -753.001,
+     -3.447
+    ],
+    "rotation": [
+     -2.9947,
+     0.0,
+     0.0
+    ],
+    "world_id": 2173,
+    "zone_id": 2633
+   },
+   "from_marker": 38984,
+   "id": "exo-lab-prime-genesis-chamber:out",
+   "name": "Exo-Lab Prime: back from the Genesis Chamber",
+   "provenance": "derived",
+   "quests": [
+    8870
+   ],
+   "reverse": "exo-lab-prime-genesis-chamber:in",
+   "rule": "designed",
+   "to": {
+    "arrival": [
+     -0.039,
+     -143.932,
+     0.038
+    ],
+    "position": [
+     0.033,
+     -148.593,
+     0.586
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "world_id": 2173,
+    "zone_id": 2596
+   },
+   "to_marker": 38959
+  },
+  {
    "basis": "Retail captures: ServerChangeWorld 3460 -> 1387 lands on the Star-Comm Station pad at (-2690.8, -1027.7, -5877.9), beside its console; the Elder Vault pad below is the captured Creature2 26007 at (-2711.996, -1327.246, -5896.079). World 3460 may be the new player tutorial, so the capture shows where retail stood a player on that pad, not the trip up from the vault itself.",
    "from": {
     "arrival": [

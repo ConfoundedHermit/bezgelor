@@ -4497,8 +4497,8 @@
       "handled": 538,
       "no_event": 0,
       "rows": 2039,
-      "scripted": 0,
-      "unhandled": 1501
+      "scripted": 3,
+      "unhandled": 1498
     },
     "no_event_row": {
       "events": 16,
@@ -4754,7 +4754,7 @@
       ]
     },
     "17": {
-      "also_scripted": 2,
+      "also_scripted": 3,
       "errors": [],
       "handled": 157,
       "no_event": 2,
@@ -5072,7 +5072,7 @@
       ]
     },
     "3": {
-      "also_scripted": 1,
+      "also_scripted": 2,
       "errors": [],
       "handled": 235,
       "no_event": 3,
@@ -5236,8 +5236,8 @@
         "presence": 170
       },
       "rows": 245,
-      "scripted": 0,
-      "unhandled_count": 73,
+      "scripted": 3,
+      "unhandled_count": 70,
       "unhandled_sample": [
         267,
         1273,
@@ -5247,10 +5247,7 @@
         1615,
         1719,
         1723,
-        1755,
-        1759,
         1769,
-        1770,
         1860,
         2029,
         2030,
@@ -5263,7 +5260,10 @@
         2037,
         2038,
         2039,
-        2040
+        2040,
+        2041,
+        2042,
+        2043
       ]
     },
     "7": {
@@ -5562,12 +5562,12 @@
     },
     "2": {
       "errors": [],
-      "handled": 572,
+      "handled": 573,
       "routes": {
-        "event": 570,
+        "event": 571,
         "spell_effect": 2
       },
-      "rows": 598,
+      "rows": 599,
       "unhandled_count": 26,
       "unhandled_sample": [
         4772,
@@ -5678,13 +5678,15 @@
     },
     "25": {
       "errors": [],
-      "handled": 152,
+      "handled": 151,
       "routes": {
-        "public_event": 150,
+        "event": 1,
+        "public_event": 147,
+        "quest_script": 1,
         "spell_effect": 1,
         "undriven": 1
       },
-      "rows": 152,
+      "rows": 151,
       "unhandled_count": 0,
       "unhandled_sample": []
     },
@@ -6052,11 +6054,12 @@
       "routes": {
         "equip": 12,
         "escort": 9,
-        "event": 533,
+        "event": 532,
         "follows_previous": 6,
-        "location": 326,
+        "location": 325,
         "purchase": 1,
-        "quest_ability": 7,
+        "quest_ability": 8,
+        "quest_script": 1,
         "redeem": 1,
         "reputation": 3,
         "ride": 9,
@@ -6576,12 +6579,12 @@
     },
     "125": {
       "errors": [],
-      "handled": 221,
+      "handled": 325,
       "routes": {
-        "action": 221
+        "action": 325
       },
-      "rows": 221,
-      "static_handled": 221,
+      "rows": 325,
+      "static_handled": 325,
       "unhandled_count": 0,
       "unhandled_sample": []
     },
@@ -7549,12 +7552,12 @@
     },
     "36": {
       "errors": [],
-      "handled": 244,
+      "handled": 348,
       "routes": {
-        "action": 244
+        "action": 348
       },
-      "rows": 244,
-      "static_handled": 244,
+      "rows": 348,
+      "static_handled": 348,
       "unhandled_count": 0,
       "unhandled_sample": []
     },

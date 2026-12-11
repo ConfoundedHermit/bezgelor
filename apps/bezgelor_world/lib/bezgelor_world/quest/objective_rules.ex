@@ -1315,6 +1315,7 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
              Map.get(objective, :id) not in @event_success_keeps_marker) and
       not BezgelorWorld.Tutorial.unit_objective?(Map.get(objective, :id)) and
       is_nil(scripted_purchase(objective)) and
+      not BezgelorWorld.Scripts.OpeningDoors.scripted_objective?(Map.get(objective, :id)) and
       not MapSet.member?(anim_unit_steps(), Map.get(objective, :id)) and
       not BezgelorWorld.Quest.Abilities.spell_advanced?(Map.get(objective, :id)) and
       (objective.type == @enter_area or
