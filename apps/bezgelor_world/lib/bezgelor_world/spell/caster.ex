@@ -3058,20 +3058,57 @@ defmodule BezgelorWorld.Spell.Caster do
   # `config :bezgelor_world, :proxy_circle_at_target, false` leaves the old reading.
   defp circle_at_proxy_target(%{ground_position: {_, _, _}}, _unit, _world), do: nil
 
+  # A Soldier's SWAT tool (the Burrow Buster Grenade 28564 of "SWAT: Fire in the Hole", mission 1028,
+  # issue 992) is the player's own cast with the same shape: no telegraph, its damage aimed at the
+  # telegraph targets, a constraints circle (10 m, 10 targets). It is thrown at the unit the player
+  # has targeted, or lands at the Soldier's feet with none. `config :bezgelor_world,
+  # :swat_tool_circle, false` leaves the old reading (the tool hits nothing).
+  defp circle_at_proxy_target(%{user_initiated: true, spell4: %{id: spell4_id}} = cast, %{type: :player} = unit, world) do
+    with true <- Application.get_env(:bezgelor_world, :swat_tool_circle, true) == true,
+         true <- BezgelorData.Paths.swat_tool_spell?(spell4_id),
+         {_, _, _} = at <- swat_tool_point(cast, unit, world) do
+      circle_of_constraints(cast, at)
+    else
+      _ -> nil
+    end
+  end
+
   defp circle_at_proxy_target(%{user_initiated: false, target_id: id} = cast, %{type: :player, guid: guid}, world)
        when is_integer(id) and id != 0 and id != guid do
     with true <- Application.get_env(:bezgelor_world, :proxy_circle_at_target, true) == true,
-         %{maxRange: max, angle: angle} when is_number(max) and max > 0 and angle in [nil, 360, 360.0] <-
-           Store.spell4_aoe_target_constraints(cast.spell4.id),
          lookup when is_function(lookup, 1) <- Map.get(world, :unit),
          %{position: {_, _, _} = at} <- lookup.(id) do
-      Map.put(cast, :ground_position, at)
+      circle_of_constraints(cast, at)
     else
       _ -> nil
     end
   end
 
   defp circle_at_proxy_target(_cast, _unit, _world), do: nil
+
+  # The cast placed at `at` when its AoE target constraints are a circle (`maxRange` above 0, 360
+  # degrees or none), else nil.
+  defp circle_of_constraints(cast, at) do
+    case Store.spell4_aoe_target_constraints(cast.spell4.id) do
+      %{maxRange: max, angle: angle} when is_number(max) and max > 0 and angle in [nil, 360, 360.0] ->
+        Map.put(cast, :ground_position, at)
+
+      _ ->
+        nil
+    end
+  end
+
+  # Where a SWAT tool lands: at the unit the player targeted (not itself), or at the player.
+  defp swat_tool_point(cast, unit, world) do
+    with id when is_integer(id) and id != 0 <- Map.get(cast, :target_id),
+         false <- id == unit.guid,
+         lookup when is_function(lookup, 1) <- Map.get(world, :unit),
+         %{position: {_, _, _} = at} <- lookup.(id) do
+      at
+    else
+      _ -> Map.get(unit, :position)
+    end
+  end
 
   # A ChargeRelease stage's cast: its press had the global cooldown.
   defp ignores_global_cooldown?(request), do: Map.get(request, :ignore_global_cooldown, false)

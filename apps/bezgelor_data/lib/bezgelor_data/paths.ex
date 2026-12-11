@@ -392,6 +392,11 @@ defmodule BezgelorData.Paths do
   @spec soldier_mission(non_neg_integer()) :: map() | nil
   def soldier_mission(mission_id), do: Map.get(targets().soldier, mission_id)
 
+  @doc "Is this Spell4 the tool spell of a Soldier SWAT mission (the grenade, the launcher)?"
+  @spec swat_tool_spell?(non_neg_integer()) :: boolean()
+  def swat_tool_spell?(spell4_id),
+    do: Enum.any?(targets().soldier, fn {_id, m} -> m.type_name == "SWAT" and m.spell == spell4_id end)
+
   @doc "The non-holdout Soldier mission whose beacon is this creature, or nil."
   @spec soldier_mission_for_beacon(non_neg_integer()) :: non_neg_integer() | nil
   def soldier_mission_for_beacon(creature_id), do: Map.get(targets().soldier_beacons, creature_id)
