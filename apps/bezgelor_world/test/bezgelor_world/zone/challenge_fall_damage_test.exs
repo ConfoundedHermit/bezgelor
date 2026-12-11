@@ -35,12 +35,14 @@ defmodule BezgelorWorld.Zone.ChallengeFallDamageTest do
 
   test "other challenges are not affected by a fall" do
     now = 1_000_000
-    {s, _} = Challenge.activate(started(@careful_descent, now), @careful_descent, now, %{})
+    s = started(@careful_descent, now)
     {s, _} = Challenge.unlock(s, @arachnicide, now)
     {s, _} = Challenge.activate(s, @arachnicide, now, %{force: true})
+    assert Challenge.active?(s, @arachnicide)
 
     {s, _} = Challenge.fall_damage(s, now + 1)
     assert Challenge.active?(s, @arachnicide)
+    refute Challenge.active?(s, @careful_descent)
   end
 
   test "with the switch off a fall changes nothing" do
