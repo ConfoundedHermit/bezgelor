@@ -669,7 +669,12 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   #
   # It is kept out of `@designed_credit_units`: an objective listed there counts as completed by another rule
   # (`designed_credit_objective?/1`), which would switch the approach rule off for the step.
-  @extra_credit_units %{12_905 => [{[:activate], 33_624}]}
+  @tower_loftite_crystal 11_205
+  @extra_credit_units %{
+    12_905 => [{[:activate], 33_624}],
+    # Empowered Tower (4485) also says to jump into the crystals. Its target group names only the guardians.
+    4485 => [{[:activate], @tower_loftite_crystal}]
+  }
 
   @designed_credit_switches %{
     6_176 => :icemaw_yeti_kills,
@@ -1396,6 +1401,10 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
 
   def defeat_step?(_objective_id), do: false
 
+  @doc "Whether the creature is a Loftite Crystal outside Exo-Lab 729."
+  @spec tower_loftite_crystal?(non_neg_integer()) :: boolean()
+  def tower_loftite_crystal?(creature_id), do: creature_id == @tower_loftite_crystal
+
   # -- passing through ------------------------------------------------------------
 
   # An objective text that has the player move through its target: "Jump through stasis
@@ -1456,7 +1465,7 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
     case :persistent_term.get({__MODULE__, :pass_through_units}, nil) do
       nil ->
         objectives = Store.list(:quest_objectives)
-        units = build_pass_through_units(objectives)
+        units = objectives |> build_pass_through_units() |> MapSet.put(@tower_loftite_crystal)
         # Static data not loaded yet (a test without the Store): don't cache.
         if objectives != [], do: :persistent_term.put({__MODULE__, :pass_through_units}, units)
         units

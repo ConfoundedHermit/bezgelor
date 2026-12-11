@@ -265,6 +265,11 @@ defmodule BezgelorWorld.Zone.SpeedPads do
   @spec near_misses([pad()], tuple(), tuple()) :: [{pad(), float()}]
   def near_misses(pads, from, to), do: pads |> measure(from, to) |> nearly()
 
+  @doc "Did the movement cross the same trigger sphere used for a stationary speed pad?"
+  @spec crossed_sphere?(tuple(), tuple(), tuple(), float()) :: boolean()
+  def crossed_sphere?(from, to, position, radius),
+    do: segment_distance(from, to, position) <= radius
+
   # Each pad's distance from the segment, worked out once for both rules.
   defp measure(pads, from, to),
     do: Enum.map(pads, &{&1, segment_distance(from, to, &1.position)})

@@ -8125,16 +8125,18 @@ defmodule BezgelorWorld.Zone.Instance do
       else: inert_units_credit(state, guid, from, to)
   end
 
+  @algoroc_loftite_crystal 13_120
+
   defp inert_units_credit(state, guid, from, to) do
     # A unit hidden from the player is spent for them: nothing to credit (bez-g3x).
     hidden = get_in(state.player_info, [guid, :hidden_units]) || MapSet.new()
 
     state.inert_units
-    |> Enum.filter(fn {unit_position, {unit_id, creature_id, {radius, height}}} ->
+    |> Enum.filter(fn {unit_position, {unit_id, creature_id, trigger}} ->
       not MapSet.member?(hidden, unit_id) and
         touch_open?(creature_id) and
         stand_in_open?(state, guid, creature_id) and
-        PassThrough.crossed?(from, to, unit_position, radius, height)
+        crossed_inert_unit?(state, unit_id, unit_position, trigger, from, to)
     end)
     |> Enum.reduce(state, fn {unit_position, {unit_id, creature_id, _}}, state ->
       spent_before? = unit_done?(state, guid, unit_id, creature_id)
@@ -8161,17 +8163,35 @@ defmodule BezgelorWorld.Zone.Instance do
         )
         |> pass_through_activity(guid, unit_id)
 
-      if not spent_before? and unit_done?(state, guid, unit_id, creature_id) do
-        Logger.debug(
-          "[Quest] #{guid} passed through the inert unit #{unit_id} (creature #{creature_id}): spent"
-        )
+      cond do
+        # The crystal grants its boost before this step. Consume the spawn after quest and
+        # challenge credit so another movement packet cannot collect the same fragment.
+        creature_id == @algoroc_loftite_crystal ->
+          apply_state_action(state, guid, {:despawn_unit, unit_id, 0})
 
-        passed_unit_spent(state, guid, unit_position, unit_id, creature_id)
-      else
-        state
+        not spent_before? and unit_done?(state, guid, unit_id, creature_id) ->
+          Logger.debug(
+            "[Quest] #{guid} passed through the inert unit #{unit_id} (creature #{creature_id}): spent"
+          )
+
+          passed_unit_spent(state, guid, unit_position, unit_id, creature_id)
+
+        true ->
+          state
       end
     end)
   end
+
+  defp crossed_inert_unit?(state, unit_id, position, {:sphere, radius}, from, to) do
+    SpeedPads.crossed_sphere?(PassThrough.movement_start(from, to), to, position, radius) and
+      case Creatures.get(state.zone_creatures, unit_id, now()) do
+        %{ai: ai} = creature -> not Map.get(creature, :despawned, false) and not AI.dead?(ai)
+        nil -> false
+      end
+  end
+
+  defp crossed_inert_unit?(_state, _unit_id, position, {radius, height}, from, to),
+    do: PassThrough.crossed?(from, to, position, radius, height)
 
   # The player's running challenges and public events count a unit passed through as a use of it
   # (Loftite Collector 40: its crystals are collected by jumping through them; `activity_used/4`
@@ -8204,7 +8224,8 @@ defmodule BezgelorWorld.Zone.Instance do
   defp passed_unit_spent(state, guid, position, unit_id, creature_id) do
     cond do
       ObjectiveRules.scenery_object?(creature_id) or
-          ObjectiveRules.touch_collectable?(creature_id) ->
+        ObjectiveRules.touch_collectable?(creature_id) or
+          ObjectiveRules.tower_loftite_crystal?(creature_id) ->
         hide_spent_unit(state, guid, unit_id)
 
       (traps = trap_units(state, position, unit_id)) != [] ->
@@ -8580,15 +8601,19 @@ defmodule BezgelorWorld.Zone.Instance do
     inert =
       for {_guid, c} <- state.zone_creatures.creatures,
           %Entity{creature_id: creature_id, guid: unit_id, position: position} = c.entity,
-          column = inert_unit_column(creature_id),
-          column != nil,
+          trigger = inert_unit_trigger(creature_id),
+          trigger != nil,
           spawn_position = Map.get(c, :spawn_position) || position,
-          do: {spawn_position, {unit_id, creature_id, column}}
+          do: {spawn_position, {unit_id, creature_id, trigger}}
 
     Map.put(state, :inert_units, inert)
   end
 
-  defp inert_unit_column(creature_id) do
+  # Collect the Algoroc crystal at the same distance that grants its jump boost.
+  defp inert_unit_trigger(@algoroc_loftite_crystal),
+    do: {:sphere, SpeedPads.radius(@algoroc_loftite_crystal)}
+
+  defp inert_unit_trigger(creature_id) do
     cond do
       ObjectiveRules.pass_through_unit?(creature_id) or
         ObjectiveRules.stand_in_step(creature_id) != nil or

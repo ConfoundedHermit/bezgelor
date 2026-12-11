@@ -21,6 +21,7 @@ defmodule BezgelorWorld.Quest.ObjectiveTypesTest do
   # WorldLocation2 7807, the marker of "Follow the power cables" (radius 96).
   @power_cables {4109.4, -683.0, -5880.7}
   @guardian_pos {4098.1, -696.4, -5866.5}
+  @tower_crystal {4105.993, -695.3643, -5835.212}
   @icefury {4393.8, -719.1, -5282.5}
 
   setup context do
@@ -215,7 +216,7 @@ defmodule BezgelorWorld.Quest.ObjectiveTypesTest do
   end
 
   @tag :northern_wilds
-  test "Empowered Tower (3486): a map-marker objective, then VirtualCollect from kills", %{
+  test "Empowered Tower (3486): a map marker, then crystals from touch or guardian kills", %{
     zone: zone,
     world_id: w
   } do
@@ -241,7 +242,19 @@ defmodule BezgelorWorld.Quest.ObjectiveTypesTest do
     Instance.player_moved(zone, guid, @guardian_pos, nil)
     refute_receive {:sent, :server_quest_objective_update, _}, 300
 
-    for n <- 1..5 do
+    {x, y, z} = @tower_crystal
+    before_crystal = {x - 6.0, y, z}
+    after_crystal = {x + 6.0, y, z}
+    Instance.player_relocated(zone, guid, before_crystal, nil)
+    Instance.player_moved(zone, guid, after_crystal, nil)
+
+    assert %{quest_id: 3486, index: 1, completed: 1} =
+             receive_packet(:server_quest_objective_update)
+
+    Instance.player_moved(zone, guid, before_crystal, nil)
+    refute_receive {:sent, :server_quest_objective_update, _}, 300
+
+    for n <- 2..5 do
       guardian = spawn_creature(w, 11925, @guardian_pos, 10, %{faction1: 311, faction2: 311})
       {:ok, :killed, _} = Instance.damage_creature(w, guardian, guid, 10)
       assert %{quest_id: 3486, index: 1, completed: ^n} = receive_packet(:server_quest_objective_update)
