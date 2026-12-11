@@ -234,44 +234,43 @@ defmodule BezgelorWorld.E2E.BotExplorerPathSessionTest do
     bot_near_creature(port, start)
   end
 
-  test "Hunt: the bot starts the hunt, activates the clue units and digs at the last clue", ctx do
-    # Mission 816 (Galeras): start creature 21529; two ActivateCreature clues, then a Dig clue.
-    s = bot_near_start(ctx.port, 816)
-    refute Bot.sweep_path_completed?(s, 816)
+  test "Hunt: the bot starts the hunt, digs at the first clue and opens the clue object", ctx do
+    # Mission 311: start creature 19582; a Dig clue, then an ActivateCreature clue (37407, an object). The
+    # kill clues of 816 and 843 name level 19 creatures, out of a level 3 bot's reach.
+    s = bot_near_start(ctx.port, 311)
+    refute Bot.sweep_path_completed?(s, 311)
 
-    s = Bot.sweep_path_mission(s, 816, 600)
+    s = Bot.sweep_path_mission(s, 311, 600)
 
-    assert Bot.sweep_path_completed?(s, 816),
-           "flags #{Bot.sweep_path_flags(s, 816)} " <> Enum.join(Enum.take(s.report.notes, -25), "\n")
+    assert Bot.sweep_path_completed?(s, 311),
+           "flags #{Bot.sweep_path_flags(s, 311)} " <> Enum.join(Enum.take(s.report.notes, -25), "\n")
 
-    assert Bot.sweep_path_flags(s, 816) == 0b111
+    assert Bot.sweep_path_flags(s, 311) == 0b11
     assert s.report.counters.path_missions_unsupported == 0
     Bot.sweep_close(s)
   end
 
-  test "Hunt: two dig clues and a unit clue", ctx do
-    # Mission 843 (Galeras): dig, dig, activate.
-    s = bot_near_start(ctx.port, 843)
-    s = Bot.sweep_path_mission(s, 843, 600)
+  test "Hunt: two dig clues and an object clue", ctx do
+    # Mission 3165: dig, dig, activate (53158, an object).
+    s = bot_near_start(ctx.port, 3165)
+    s = Bot.sweep_path_mission(s, 3165, 600)
 
-    assert Bot.sweep_path_completed?(s, 843),
-           "flags #{Bot.sweep_path_flags(s, 843)} " <> Enum.join(Enum.take(s.report.notes, -25), "\n")
+    assert Bot.sweep_path_completed?(s, 3165),
+           "flags #{Bot.sweep_path_flags(s, 3165)} " <> Enum.join(Enum.take(s.report.notes, -25), "\n")
 
     Bot.sweep_close(s)
   end
 
-  test "Hunt: a kill clue that names only objects is reported as a server gap, not fought", ctx do
-    # Mission 879 (episode 120): clue 0 names 23135 (an Eldan Lockbox, entity type 10): an attack on it is
-    # refused (0x33), as the first version of this bot found by fighting it. Nothing is started.
+  test "Hunt: the lockbox clues are opened, not fought", ctx do
+    # Mission 879 (episode 120): clues 0 and 1 name 23135 and 23137 (Eldan Lockboxes, entity type 10), which
+    # are ActivateCreature clues; an attack on one is refused (0x33), as the first version of this bot found
+    # when it read them as kill clues. Opening them solves both.
     s = bot_near_start(ctx.port, 879)
     s = Bot.sweep_path_mission(s, 879, 900)
 
-    refute Bot.sweep_path_completed?(s, 879)
-    assert Bot.sweep_path_flags(s, 879) == 0
-    assert %{result: :unsupported} = s.report.paths.missions[879]
-    assert [%{kind: :path_mission_unsupported, detail: detail}] = s.report.blockers
-    assert detail =~ "server gap"
-    assert detail =~ "placed as objects"
+    assert Bitwise.band(Bot.sweep_path_flags(s, 879), 0b011) == 0b011,
+           "flags #{Bot.sweep_path_flags(s, 879)} " <> Enum.join(Enum.take(s.report.notes, -25), "\n")
+
     Bot.sweep_close(s)
   end
 
