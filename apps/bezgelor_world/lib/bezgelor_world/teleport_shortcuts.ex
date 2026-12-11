@@ -217,7 +217,7 @@ defmodule BezgelorWorld.TeleportShortcuts do
 
   defp npc(query, session, opts) do
     case pick(query, :npc, session, opts) do
-      {:ok, {:npc, ids, name}} -> go_npc(ids, name, session)
+      {:ok, {:npc, ids, name}} -> go_npc(ids, name, session, opts)
       :none -> search_npc(query, session, opts)
     end
   end
@@ -249,13 +249,13 @@ defmodule BezgelorWorld.TeleportShortcuts do
 
       [only] ->
         entry = hd(groups[only])
-        go_npc(Enum.map(groups[only], & &1.id), entry.name, session)
+        go_npc(Enum.map(groups[only], & &1.id), entry.name, session, opts)
 
       names ->
         exact = String.downcase(query)
 
         if exact in names do
-          go_npc(Enum.map(groups[exact], & &1.id), hd(groups[exact]).name, session)
+          go_npc(Enum.map(groups[exact], & &1.id), hd(groups[exact]).name, session, opts)
         else
           list_npcs(groups, me, session, opts)
         end
@@ -301,7 +301,7 @@ defmodule BezgelorWorld.TeleportShortcuts do
     {:say, [header | lines] ++ footer, offer(session, :npc, entries, opts)}
   end
 
-  defp go_npc(ids, name, session) do
+  defp go_npc(ids, name, session, opts) do
     case spawns_of(MapSet.new(ids)) do
       [] ->
         {:say, ["#{name} has no place I know of."], session}
@@ -309,8 +309,8 @@ defmodule BezgelorWorld.TeleportShortcuts do
       spawns ->
         {spawn, _distance} = nearest(spawns, me(session))
 
-        {:go, in_front(spawn), "To #{name} (#{place(spawn.world_id, spawn.area_id)})",
-         forget(session)}
+        {:go, spawn |> in_front() |> on_ground(opts),
+         "To #{name} (#{place(spawn.world_id, spawn.area_id)})", forget(session)}
     end
   end
 
@@ -703,6 +703,19 @@ defmodule BezgelorWorld.TeleportShortcuts do
       position: {x - :math.sin(yaw) * @front, y, z - :math.cos(yaw) * @front},
       rotation: {normalise(yaw + :math.pi()), 0.0, 0.0}
     }
+  end
+
+  # An object can sit slightly below the ground (Vitalium Crystal, 15888), and the landing spot
+  # keeps its height: the player would stand under the world. Never lower than the spawn
+  # (bridges, floors), but at least the terrain under the landing spot. `opts[:ground]` is
+  # `(world_id, x, z -> height | nil)`, the terrain by default.
+  defp on_ground(%{position: {x, y, z}, world_id: world_id} = location, opts) do
+    ground = Keyword.get(opts, :ground, &BezgelorData.Terrain.height_at/3)
+
+    case ground.(world_id, x, z) do
+      h when is_number(h) and h > y -> %{location | position: {x, h * 1.0, z}}
+      _ -> location
+    end
   end
 
   defp normalise(angle),
