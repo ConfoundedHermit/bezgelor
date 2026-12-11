@@ -273,6 +273,11 @@ config :bezgelor_world,
   # A Soldier's SWAT tool with no telegraph (the Burrow Buster Grenade, issue 992) hits round the unit it
   # is thrown at, by its AoE target constraints (docs/design/designed-values.md). false: it hits nothing.
   swat_tool_circle: true,
+  # The ModifySpellCooldown rows that last (AMPs such as Well Equipped, timed reductions) and only shorten
+  # (mode 0 up to x1, mode 2 below 0) stay on their holder and shorten cooldowns as they start, as the client's
+  # 0x14046a890 does (designed-values.md, ModifySpellCooldown). false: only running cooldowns change, as
+  # before. LASTING_COOLDOWN_MODS overrides it at the start (config/runtime.exs).
+  lasting_cooldown_mods: true,
   # A General challenge with a target and a reward pane also counts the uses of the pane's units
   # (Help Wanted 708: its wine glasses and bottles), unless its target is a cast spell (one use, one
   # count). Designed: a pane the target does not name is read as the objects the challenge is about,

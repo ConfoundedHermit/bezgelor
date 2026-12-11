@@ -318,13 +318,27 @@ Within each area the most gameplay-relevant entries come first.
   (selector, mode): 0/0 53, 0/2 37, 0/3 178, 1/0 11, 1/2 22, 1/3 47, 2/0 10,
   2/1 13, 2/2 76, 2/3 6, 3/0 26, 3/2 10, 3/3 32, and one malformed row (29191,
   mode 219). The new cooldowns are sent after ServerSpellGo, since the client
-  applies the effect itself when the Go lists it. Not yet modelled: a row with a
-  duration or Spell4Effects flags 0x2 (Well Equipped, Stalwart, Technician,
-  timed GCD reductions) also stays on the unit while it lasts and changes
-  cooldowns as they start (0x14046a890, also used by `Spell:GetCooldownTime`);
-  global cooldowns aren't matched by selector 3. Where:
-  `spell/cooldown_modifier.ex`, `spell/caster.ex` `modify_cooldowns/3`. Status:
-  from the client (modes, selectors 0-2), derived (selector 3's columns).
+  applies the effect itself when the Go lists it. A row with a duration or Spell4Effects flags 0x2 (Well Equipped,
+  Stalwart, Technician, timed GCD reductions) also stays on the unit while it
+  lasts and changes cooldowns as they start (0x14046a890, also used by
+  `Spell:GetCooldownTime`; the client folds the unit's modifiers in order over
+  the cooldown already scaled by property 136: mode 0 `min(base x v, base)` from
+  the original, 1 multiplies, 2 adds, 3 sets). **Designed scope: only the
+  such rows (of 79) of which each alone cannot lengthen the base are kept** (mode 0 with v from 0 to
+  1, mode 2 with a negative v: AMPs, the PvP and rune set bonuses, the
+  Warrior's Power Strike counters and the test spells' timed cuts); set-to rows
+  (mode 3: Rapid Fire's 0 s, Crisis Wave's 50 ms, the Technician's 1 s and 10 s
+  on groups 311 and 282) and any row that could lengthen the base are left out, as a
+  set could lengthen a short cooldown and no source says how the retail server
+  bounded it. Known limit: selector 3 matches a spell's spellCoolDownId00-02
+  only; whether the client's three compared ids include spellCoolDownIdGlobal
+  is not established (the rows naming a global-only id suggest so), so a timed
+  reduction of the global cooldown itself is not applied. Switch:
+  `:lasting_cooldown_mods` / `LASTING_COOLDOWN_MODS` (default on; off keeps
+  only the change of running cooldowns). Several kept rows fold in the order they landed, as in the client (a x0.5 row then a x0.8 row gives x0.8 of the base, the last mode 0 wins). Where:
+  `spell/cooldown_modifier.ex` `fold/3`, `spell/aura_effects.ex`, `spell/caster.ex` `modify_cooldowns/3`, `lasting_cooldown/3`. Status:
+  from the client (modes, selectors 0-2), derived (selector 3's columns); the
+  shortening-only scope of the lasting rows is designed.
 - **AMP property effects on other spells** (`docs/design/amp-spell-effects.md`).
   Four UnitProperty2 values that AMP augment spells modify are read by the spell
   system, each a multiplier that defaults to 1.0 (so no AMP, no change):

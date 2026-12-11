@@ -27,7 +27,11 @@ defmodule BezgelorWorld.Spell.CooldownModifier do
 
   A row with a duration (or Spell4Effects flags 0x2) is also kept on the unit
   while it lasts and applied to cooldowns as they start (0x14046a890, used by
-  `Spell:GetCooldownTime`); that part isn't modelled yet.
+  `Spell:GetCooldownTime`). `fold/3` is that function. Only the rows that
+  shorten (`Spell.AuraEffects.shortens_cooldown?/1`) are kept; the set-to rows
+  (mode 3) and the ones that could lengthen are not (designed-values.md). The
+  selector 3 ids are the spell's spellCoolDownId00-02, so a timed reduction that
+  names a global cooldown id is not applied to the global cooldown.
   """
 
   alias BezgelorData.Store
@@ -60,6 +64,23 @@ defmodule BezgelorWorld.Spell.CooldownModifier do
   def remaining(2, remaining, value), do: clamp(remaining + trunc(value))
   def remaining(3, _remaining, value), do: clamp(value)
   def remaining(_mode, remaining, _value), do: remaining
+
+  @doc """
+  A cooldown of `base` ms of `spell4_id` after the unit's lasting modifiers
+  (`mods`, `{:modify_cooldown, selector, id, mode, value}` in the order they landed), as the client
+  folds them (0x14046a890): mode 0 takes `base x value` when that is shorter than `base` (from the
+  original, so two do not compound), mode 1 multiplies the running value, 2 adds, 3 sets.
+  """
+  @spec fold(non_neg_integer(), non_neg_integer(), [modifier()]) :: non_neg_integer()
+  def fold(base, spell4_id, mods) do
+    Enum.reduce(mods, base, fn {:modify_cooldown, selector, id, mode, value}, acc ->
+      cond do
+        not matches?(selector, id, spell4_id) -> acc
+        mode == 0 -> min(clamp(base * value), base)
+        true -> remaining(mode, acc, value)
+      end
+    end)
+  end
 
   @max_ms 0x7FFF_FFFF
 
