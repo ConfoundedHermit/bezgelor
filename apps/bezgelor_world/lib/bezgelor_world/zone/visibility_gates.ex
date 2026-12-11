@@ -9,7 +9,7 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   more copies, `tools/designed_spawns/generate.py`), so the client does not hide such a
   unit by itself; the server does not send it to a player who does not meet the gate.
 
-  Only gates the server reads from the quest log alone are applied: every condition is
+  Ordinary gates are applied only when they can be read from the quest log alone: every condition is
   QuestState (6), QuestObjective (68), IsObjectiveActive (43), the objective progress
   types (22, 23, 33-36), or another prerequisite (11) made of those
   (`BezgelorWorld.Spell.Prerequisite`). A gate with any other condition (a level, a
@@ -76,6 +76,9 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
 
   @accepted 1
   @achieved 2
+  @completed 3
+  @canister_spray 22_259
+  @spray_visibility 24_400
   @quest_types [6, 68, 43, 22, 23, 33, 34, 35, 36]
   @nested 11
   @max_depth 4
@@ -130,7 +133,7 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @doc "The visibility prerequisite of Creature2 `creature_id` when the server applies it (see the moduledoc), else nil."
   @spec gate(non_neg_integer() | nil) ::
           non_neg_integer()
-          | {:objective_active, non_neg_integer(), non_neg_integer()}
+          | {:objective_active | :checklist_clear, non_neg_integer(), non_neg_integer()}
           | {:quest_held, non_neg_integer()}
           | {:from_step, non_neg_integer(), non_neg_integer()}
           | {:not, non_neg_integer()}
@@ -146,9 +149,15 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
 
   def gate(creature_id) when is_integer(creature_id) do
     with {:ok, row} <- Store.get_creature_full(creature_id),
-         id when is_integer(id) and id > 0 <- Map.get(row, :prerequisiteIdVisibility),
-         true <- quest_only?(id, @max_depth) do
-      id
+         id when is_integer(id) and id > 0 <- Map.get(row, :prerequisiteIdVisibility) do
+      cond do
+        # Chemical Warfare: 24400 requires objective 2's bit clear and the quest not
+        # achieved or completed. Each spray shares the captured bit of its canister.
+        # Keep this per-spawn rule scoped to the spray, not every type-94 gate.
+        creature_id == @canister_spray and id == @spray_visibility -> {:checklist_clear, 4745, 2}
+        quest_only?(id, @max_depth) -> id
+        true -> nil
+      end
     else
       _ -> nil
     end
@@ -169,7 +178,7 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @doc "Does a player with quest log `log` see units of a creature whose gate is `prerequisite`?"
   @spec shown?(
           non_neg_integer()
-          | {:objective_active, non_neg_integer(), non_neg_integer()}
+          | {:objective_active | :checklist_clear, non_neg_integer(), non_neg_integer()}
           | {:quest_held, non_neg_integer()}
           | {:from_step, non_neg_integer(), non_neg_integer()}
           | {:not, non_neg_integer()},
@@ -194,6 +203,10 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
       match?(%QuestLog{}, log) and
         QuestLog.quest_state(log, quest_id) in [@accepted, @achieved]
 
+  # Without a spawn index only the quest-wide part of this gate can be evaluated.
+  def shown?({:checklist_clear, quest_id, _index}, %QuestLog{} = log),
+    do: QuestLog.quest_state(log, quest_id) not in [@achieved, @completed]
+
   def shown?(prerequisite, log), do: Prerequisite.met?(prerequisite, %{quests: log})
 
   @doc """
@@ -203,6 +216,27 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   """
   @spec hidden(map(), map(), struct()) :: MapSet.t()
   def hidden(_zone_creatures, gates, _log) when map_size(gates) == 0, do: MapSet.new()
+
+  def hidden(
+        %{creatures: creatures} = zone,
+        %{@canister_spray => {:checklist_clear, quest_id, index} = gate} = gates,
+        %QuestLog{} = log
+      ) do
+    hidden = hidden(zone, Map.delete(gates, @canister_spray), log)
+    quest = log.quests[quest_id]
+    objective = checklist_objective(quest, quest_id, index)
+    show_unchecked? = shown?(gate, log)
+
+    if show_unchecked? and is_nil(objective) do
+      hidden
+    else
+      for {unit_id, %{entity: %{creature_id: @canister_spray}} = creature} <- creatures,
+          bit = get_in(creature, [:spawn_def, :quest_checklist_idx]),
+          not show_unchecked? or QuestLog.checklist_bit?(quest, objective, index, bit),
+          into: hidden,
+          do: unit_id
+    end
+  end
 
   def hidden(%{creatures: creatures}, gates, log) do
     gated_out =
@@ -272,6 +306,15 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
 
     MapSet.new(receivers ++ targets)
   end
+
+  defp checklist_objective(%{state: @accepted}, quest_id, index) do
+    case Info.get(quest_id) do
+      {:ok, info} -> Enum.at(info.objectives, index)
+      :error -> nil
+    end
+  end
+
+  defp checklist_objective(_quest, _quest_id, _index), do: nil
 
   defp names?(objective, creature_id) do
     groups = Relations.target_groups(creature_id)
