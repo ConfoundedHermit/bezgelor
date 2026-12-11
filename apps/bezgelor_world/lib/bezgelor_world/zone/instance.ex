@@ -8977,9 +8977,9 @@ defmodule BezgelorWorld.Zone.Instance do
           VisibilityGates.faction_hidden(Map.get(state, :faction_limited, %{}), faction)
         )
 
+      state = put_in(state.player_info[guid], Map.put(info, :gated_units, new))
       if old != nil and new != old, do: show_gate_changes(state, info, connection, old, new)
-
-      %{state | player_info: Map.put(state.player_info, guid, Map.put(info, :gated_units, new))}
+      state
     else
       _ -> state
     end
@@ -9004,8 +9004,13 @@ defmodule BezgelorWorld.Zone.Instance do
 
     for unit_id <- back,
         not MapSet.member?(spent, unit_id),
-        not script_hidden?(info, unit_id),
-        do: send(connection, {:unhide_creature, unit_id})
+        not script_hidden?(info, unit_id) do
+      send(connection, {:unhide_creature, unit_id})
+
+      # Lighting a hut shows its fire even if the player doesn't move afterward.
+      if match?(%{entity: %{creature_id: 16_726}}, state.zone_creatures.creatures[unit_id]),
+        do: introduce_creature(state, unit_id)
+    end
 
     if MapSet.size(gone) + MapSet.size(back) > 0 do
       Logger.debug(
