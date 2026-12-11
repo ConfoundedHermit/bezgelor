@@ -399,9 +399,10 @@ defmodule BezgelorWorld.Mail do
     if Rules.unpaid_cod?(mail) do
       {cash, false}
     else
-      Enum.reduce_while(mail.attachments, {cash, false}, fn att, {acc, _} ->
-        packets =
-          take_attachment(ctx, %{mail_id: mail.id, index: att.index, mailbox_unit_id: unit})
+      # A take moves the later attachments up one index (as the client's list does), so the next
+      # one to take is always at the first place.
+      Enum.reduce_while(mail.attachments, {cash, false}, fn _att, {acc, _} ->
+        packets = take_attachment(ctx, %{mail_id: mail.id, index: 0, mailbox_unit_id: unit})
 
         case List.last(packets) do
           %ServerMailTakeAttachment{result: :item_inventory_full} ->

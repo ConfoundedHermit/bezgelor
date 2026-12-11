@@ -237,7 +237,7 @@ defmodule BezgelorDb.MailTest do
       {:ok, mail} = Mail.insert_mail(attrs(b, a), items(3))
 
       assert {:ok, %{item_id: 1001}} = Mail.claim_attachment(mail.id, 0)
-      assert :none = Mail.claim_attachment(mail.id, 0)
+      assert :none = Mail.claim_attachment(mail.id, 2)
 
       remaining = Mail.get_mail(mail.id)
       assert Enum.map(remaining.attachments, &{&1.index, &1.item_id}) == [{0, 1002}, {1, 1003}]
@@ -250,12 +250,10 @@ defmodule BezgelorDb.MailTest do
       assert length(Mail.get_mail(mail.id).attachments) == 1
     end
 
-    test "a fresh login renumbers the gaps away", %{alice: a, bob: b} do
+    test "takes leave no gaps, so a fresh login has nothing to renumber", %{alice: a, bob: b} do
       {:ok, mail} = Mail.insert_mail(attrs(b, a), items(4))
       {:ok, _} = Mail.claim_attachment(mail.id, 0)
-      {:ok, _} = Mail.claim_attachment(mail.id, 2)
-
-      assert Mail.compact_attachment_indexes(b.id) == 2
+      {:ok, _} = Mail.claim_attachment(mail.id, 1)
 
       assert Enum.map(Mail.get_mail(mail.id).attachments, &{&1.index, &1.item_id}) == [
                {0, 1002},
