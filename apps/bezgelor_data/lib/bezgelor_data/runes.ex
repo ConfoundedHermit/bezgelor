@@ -238,7 +238,7 @@ defmodule BezgelorData.Runes do
           # instance of two untyped sockets), else the quality's `defaultRunes` (as `base_slots/1`).
           count =
             case rune_instance(id) do
-              %{definedSocketCount: n} when is_integer(n) and n > 0 -> n
+              %{definedSocketCount: n} when is_integer(n) -> n
               _ -> Map.get(Store.get(:item_qualities, item.quality_id) |> ok_or(%{}), :defaultRunes, 0)
             end
 
