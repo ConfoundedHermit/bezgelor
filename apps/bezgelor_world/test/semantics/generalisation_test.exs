@@ -239,7 +239,8 @@ defmodule BezgelorWorld.Semantics.GeneralisationTest do
   defp gated?(effect) do
     Map.get(effect, :prerequisiteIdCasterApply, 0) != 0 or Map.get(effect, :prerequisiteIdTargetApply, 0) != 0 or
       (Map.get(effect, :effectType) == 0x1A and Map.get(effect, :dataBits06, 0) != 0) or
-      (Map.get(effect, :prerequisiteIdCasterPersistence, 0) != 0 and AuraEffects.handles?(effect))
+      (Map.get(effect, :effectType) == 0x49 and Map.get(effect, :prerequisiteIdCasterPersistence, 0) != 0 and
+         AuraEffects.handles?(effect))
   end
 
   defp spell_effect_coverage do
