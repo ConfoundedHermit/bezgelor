@@ -231,7 +231,10 @@ defmodule BezgelorWorld.E2E.ElderVaultTeleporterSessionTest do
     MemoryStore.reset(character.id)
     on_exit(fn -> MemoryStore.reset(character.id) end)
 
-    for id <- [5856, 5857, 5867, 5868, 6789] do
+    # The quests before "Seizing Control" are done, "Lighting the Way" (6780) of Levian Bay among them:
+    # its call 7903 (WorldZone 1304) would ring on entering the Elder Vault, and the 10 s between calls
+    # would hold 2596 back.
+    for id <- [5856, 5857, 5867, 5868, 6789, 6780] do
       :ok =
         MemoryStore.save_quest(character.id, %{
           id: id,
