@@ -6390,8 +6390,11 @@ defmodule BezgelorWorld.Zone.Instance do
   # player's health update's UpdateHealthMask.
   # A fall (Zone.FallDamage, the cause :falling): the same pipeline as any hit, with the
   # health update's FallDamage flag.
-  defp fall_hit(state, guid, amount),
-    do: damage_player(state, guid, amount, :falling, BezgelorWorld.Zone.FallDamage.health_mask())
+  defp fall_hit(state, guid, amount) do
+    state
+    |> damage_player(guid, amount, :falling, BezgelorWorld.Zone.FallDamage.health_mask())
+    |> ActivityHooks.fell(guid, &script_effect/2)
+  end
 
   defp damage_player(state, guid, amount, attacker, mask \\ 0) do
     case Map.get(state.entities, guid) do

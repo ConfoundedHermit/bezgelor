@@ -98,6 +98,9 @@ defmodule BezgelorWorld.Zone.ActivityHooks do
   @doc "A player's spell executed."
   def cast(state, guid, spell4_id, effect), do: PlayerChallenges.cast(state, guid, spell4_id, effect)
 
+  @doc "A player took damage from a fall."
+  def fell(state, guid, effect), do: PlayerChallenges.fall_damaged(state, guid, effect)
+
   @doc "A client message: `{:vote, msg}`, `{:scoreboard, msg}`, `{:challenge, msg}`."
   def request(state, guid, {:vote, msg}, effect), do: PublicEvents.vote(state, guid, msg, effect)
   def request(state, guid, {:scoreboard, msg}, _effect), do: PublicEvents.scoreboard(state, guid, msg)
