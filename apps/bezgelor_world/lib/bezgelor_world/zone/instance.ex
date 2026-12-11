@@ -7295,11 +7295,15 @@ defmodule BezgelorWorld.Zone.Instance do
   def spell_world(state) do
     now = now()
 
-    players_near = fn position, radius ->
+    nearby_players = fn position, radius ->
       for {guid, info} <- state.player_info,
           %Entity{} = entity <- [Map.get(state.entities, guid)],
           distance(entity.position, position) <= radius,
-          do: player_unit(entity, info)
+          do: {entity, info}
+    end
+
+    players_near = fn position, radius ->
+      for {entity, info} <- nearby_players.(position, radius), do: player_unit(entity, info)
     end
 
     %{
@@ -7313,10 +7317,11 @@ defmodule BezgelorWorld.Zone.Instance do
 
         creatures ++ players_near.(position, radius)
       end,
-      # `units_near` filtered by `keep?`, which a creature answers from its guid, position, hit
-      # radius and field-unit flag (`Unit.light_from_creature/2`): only the creatures it keeps are
-      # built in full (`Unit.from_creature/1` works out every property, 0.1 to 0.5 ms a creature, and
-      # a telegraph keeps few of the creatures near it). The same units in the same order.
+      # `units_near` filtered by `keep?`, which a unit answers from its guid, position, hit radius and
+      # field-unit flag (`Unit.light_from_creature/2`, `Unit.light_from_player/1`): only the units it
+      # keeps are built in full (`Unit.from_creature/1` works out every property, 0.1 to 0.5 ms a
+      # creature; `player_unit/2` applies every aura's property modifiers; a telegraph keeps few of
+      # the units near it). The same units in the same order.
       units_near_where: fn position, radius, keep? ->
         {creatures, _radii} =
           state.zone_creatures
@@ -7330,7 +7335,12 @@ defmodule BezgelorWorld.Zone.Instance do
               else: {[], radii}
           end)
 
-        creatures ++ Enum.filter(players_near.(position, radius), keep?)
+        players =
+          for {entity, info} <- nearby_players.(position, radius),
+              keep?.(Unit.light_from_player(entity)),
+              do: player_unit(entity, info)
+
+        creatures ++ players
       end,
       # The nearest of `units_near` that `accept?` takes, or nil: the creatures are tried from the nearest,
       # so only the units up to the one found are built (the zero-target debug note, Spell.Caster).
