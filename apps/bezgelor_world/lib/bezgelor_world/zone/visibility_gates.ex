@@ -16,9 +16,25 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   faction, a public event) is not applied and the unit stays in view, as before. Derived
   (docs/design/designed-values.md, Quests: "Quest-state copies of an NPC").
 
+  A gate may also read the unit's own checklist bit (QuestChecklistBit, 94: the unit's
+  QuestChecklistIdx in the progress of a quest's objective, `BezgelorWorld.Spell.Prerequisite`).
+  Such a gate is per unit, not per creature, and it is applied (`checklist_gate/1`) when every
+  bit it reads must be clear for the unit to show (NotEqual) and belongs to a checklist objective
+  that counts the creature itself, its other conditions being quest conditions as above: a unit
+  the player has done goes from their view. The Trapped Scanbot (25036) of "When the Gooing Gets
+  Tough" (5697) has gate 9918: its bit in objective 0 clear and 5697 neither achieved nor
+  completed, so a freed scanbot goes for the player who freed it (#1324) and comes back if they
+  abandon the quest. The unit's own use sets its own bit (`Quest.QuestLog`), so the numbering of
+  `Quest.ChecklistIndex` keeps the gate and the credit on the same bit: 20 creatures of the spawn
+  data have such a gate. Left out: a gate on the bit of an objective that counts other units (26
+  creatures, whose index must match the unit they stand for), a gate with a condition the server
+  does not read, and a gate that shows a unit only once its bit is set (the Power Conduits of
+  8785, which the step itself uses).
+
   The zone indexes its creatures' gates when it loads (`index/1`, the creature ids that
-  have one) and works out, for a player's quest log, which of its units that player does
-  not see (`hidden/3`). A gated unit the player needs now, whose copy for the player's step
+  have one; `checklist_index/1`, those with a gate on their own bit) and works out, for a
+  player's quest log, which of its units that player does not see (`hidden/3`,
+  `checklist_hidden/3`). A gated unit the player needs now, whose copy for the player's step
   the zone does not have, stays in view (`stand_ins/3`).
 
   A few units have no visibility prerequisite in their Creature2 row but are shown only past a
@@ -77,6 +93,8 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @accepted 1
   @achieved 2
   @quest_types [6, 68, 43, 22, 23, 33, 34, 35, 36]
+  @checklist_bit 94
+  @not_equal 2
   @nested 11
   @max_depth 4
   @designed %{
@@ -157,6 +175,95 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   end
 
   def gate(_creature_id), do: nil
+
+  @doc """
+  The visibility prerequisite of Creature2 `creature_id` when it reads the unit's own checklist bit
+  and the server applies it per unit (see the moduledoc), else nil.
+  """
+  @spec checklist_gate(non_neg_integer() | nil) :: non_neg_integer() | nil
+  def checklist_gate(creature_id) when is_integer(creature_id) do
+    with {:ok, row} <- Store.get_creature_full(creature_id),
+         id when is_integer(id) and id > 0 <- Map.get(row, :prerequisiteIdVisibility),
+         {:ok, entry} <- Store.get_prerequisite(id),
+         conditions = conditions(entry),
+         true <- Enum.any?(conditions, &match?({@checklist_bit, _, _, _}, &1)),
+         true <- Enum.all?(conditions, &own_bit_or_quest?(&1, creature_id)) do
+      id
+    else
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  def checklist_gate(_creature_id), do: nil
+
+  defp conditions(entry) do
+    for i <- 0..2,
+        type = Map.get(entry, :"prerequisiteTypeId#{i}", 0),
+        type != 0,
+        do:
+          {type, Map.get(entry, :"prerequisiteComparisonId#{i}", 0),
+           Map.get(entry, :"objectId#{i}", 0), Map.get(entry, :"value#{i}", 0)}
+  end
+
+  # A bit that must be clear, of a checklist objective that counts the creature; or a quest condition.
+  defp own_bit_or_quest?({@checklist_bit, @not_equal, quest_id, index}, creature_id) do
+    with {:ok, info} <- Info.get(quest_id),
+         %{} = objective <- Enum.at(info.objectives, index) do
+      Info.checklist?(objective) and names?(objective, creature_id)
+    else
+      _ -> false
+    end
+  end
+
+  defp own_bit_or_quest?({@checklist_bit, _comparison, _quest_id, _index}, _creature_id),
+    do: false
+
+  defp own_bit_or_quest?({type, _comparison, _object, _value}, _id) when type in @quest_types,
+    do: true
+
+  defp own_bit_or_quest?({@nested, _comparison, nested, _value}, _id),
+    do: quest_only?(nested, @max_depth - 1)
+
+  defp own_bit_or_quest?(_condition, _creature_id), do: false
+
+  @doc "The checklist gate (`checklist_gate/1`) of each creature id of `zone_creatures` that has one."
+  @spec checklist_index(map()) :: %{non_neg_integer() => non_neg_integer()}
+  def checklist_index(%{creatures: creatures}) do
+    for id <- creatures |> Map.values() |> Enum.map(&creature_id/1) |> Enum.uniq(),
+        gate = checklist_gate(id),
+        gate != nil,
+        into: %{},
+        do: {id, gate}
+  end
+
+  def checklist_index(_zone_creatures), do: %{}
+
+  @doc """
+  The units of `zone_creatures` a player with quest log `log` does not see by their checklist gate
+  (`checklist_index/1`): the gate read with the unit's own index, as ServerEntityCreate sends it
+  (its spawn's, 0 when it has none; none from 32 up).
+  """
+  @spec checklist_hidden(map(), map(), struct()) :: MapSet.t()
+  def checklist_hidden(%{creatures: creatures}, gates, %QuestLog{} = log)
+      when map_size(gates) > 0 do
+    for {unit_id, creature} <- creatures,
+        gate = Map.get(gates, creature_id(creature)),
+        gate != nil,
+        not Prerequisite.met?(gate, %{quests: log, checklist_idx: checklist_idx(creature)}),
+        into: MapSet.new(),
+        do: unit_id
+  end
+
+  def checklist_hidden(_zone_creatures, _gates, _log), do: MapSet.new()
+
+  defp checklist_idx(creature) do
+    case Map.get(Map.get(creature, :spawn_def) || %{}, :quest_checklist_idx) || 0 do
+      idx when is_integer(idx) and idx >= 0 and idx < 32 -> idx
+      _ -> nil
+    end
+  end
 
   @doc """
   Can the server read prerequisite `id` from a quest log alone (the condition types above,

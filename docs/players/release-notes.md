@@ -5,6 +5,13 @@
 What changed in Bezgelor and in the Field Kit add-on, release by release, newest first. The Field
 Kit's News tab and the `/c news` command in the game show the latest of these.
 
+## 2026-12-11: Trapped Scanbots and quest objects you have finished with
+
+### ⬆️ Improvements
+
+- Spells that rename a creature now show its new name: a Trapped Scanbot you free becomes Scanbot.
+- A Trapped Scanbot you free stands up before it leaves your view, and more quest objects leave your view once you have finished with them. (Reported by players)
+
 ## 2026-12-10: 1.2.1: Protogames Academy rebuilt: Super-Invulnotron and Seek-N-Slaughter reworked, Everstar Grove brought to life, a Discovery Stash, and 110 fixes
 
 ### ✨ New Features

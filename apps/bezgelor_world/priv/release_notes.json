@@ -1,5 +1,16 @@
 [
   {
+    "date": "2026-12-11",
+    "title": "Trapped Scanbots and quest objects you have finished with",
+    "improved": [
+      "Spells that rename a creature now show its new name: a Trapped Scanbot you free becomes Scanbot.",
+      {
+        "text": "A Trapped Scanbot you free stands up before it leaves your view, and more quest objects leave your view once you have finished with them.",
+        "credit": "Reported by players"
+      }
+    ]
+  },
+  {
     "version": "1.2.1",
     "date": "2026-12-10",
     "title": "Protogames Academy rebuilt: Super-Invulnotron and Seek-N-Slaughter reworked, Everstar Grove brought to life, a Discovery Stash, and 110 fixes",
