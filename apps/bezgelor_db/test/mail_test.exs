@@ -206,6 +206,33 @@ defmodule BezgelorDb.MailTest do
   end
 
   describe "taking an attachment" do
+    test "the client numbers attachments by place in its list, so a take closes the gap (#1738)", %{
+      alice: a,
+      bob: b
+    } do
+      {:ok, mail} = Mail.insert_mail(attrs(b, a), items(3))
+
+      # The client lists the items by position and moves the rest up after a take: its second click
+      # on the first slot sends index 0 again and must get the item that moved up.
+      assert {:ok, %{item_id: 1001}} = Mail.claim_attachment(mail.id, 0)
+      assert {:ok, %{item_id: 1002}} = Mail.claim_attachment(mail.id, 0)
+      assert {:ok, %{item_id: 1003}} = Mail.claim_attachment(mail.id, 0)
+      assert :none = Mail.claim_attachment(mail.id, 0)
+    end
+
+    test "taking the last slot first leaves the earlier ones where they are (#1738)", %{
+      alice: a,
+      bob: b
+    } do
+      {:ok, mail} = Mail.insert_mail(attrs(b, a), items(3))
+      assert {:ok, %{item_id: 1003}} = Mail.claim_attachment(mail.id, 2)
+
+      assert Enum.map(Mail.get_mail(mail.id).attachments, &{&1.index, &1.item_id}) == [
+               {0, 1001},
+               {1, 1002}
+             ]
+    end
+
     test "removes that row and keeps the other indexes", %{alice: a, bob: b} do
       {:ok, mail} = Mail.insert_mail(attrs(b, a), items(3))
 
