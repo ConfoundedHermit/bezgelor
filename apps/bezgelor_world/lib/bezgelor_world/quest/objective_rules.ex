@@ -972,7 +972,9 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
 
     case {kind, objective.type} do
       {:kill, t} when t in [@kill_creature, @kill_creature2] ->
-        data == creature_id
+        # Academy Award's reward-pane group names both normal and veteran Wrathbone.
+        data == creature_id or
+          (Map.get(objective, :id) == 18_742 and tg == 12_310 and in_group?.(tg))
 
       # data can also be a FactionIdGroup (6577 "Unfortunate Force": 3513 = faction 1018).
       {:kill, t} when t in [@kill_target_group, @kill_target_groups] ->

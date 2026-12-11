@@ -9,7 +9,7 @@ defmodule BezgelorWorld.Quest.ImbuementTest do
   alias BezgelorDb.{Accounts, Characters, Inventory, Realms, Repo}
   alias BezgelorDb.Schema.InventoryItem
   alias BezgelorWorld.{ItemProperties, Imbuements}
-  alias BezgelorWorld.Quest.{MemoryStore, QuestLog}
+  alias BezgelorWorld.Quest.{Info, MemoryStore, QuestLog}
   alias BezgelorWorld.Zone.PlayerQuests
 
   @item 12654
@@ -42,11 +42,11 @@ defmodule BezgelorWorld.Quest.ImbuementTest do
     {:ok, character: character, info: %{character: character, quests: QuestLog.new()}}
   end
 
-  defp wear(character, slot \\ 16) do
+  defp wear(character, slot \\ 16, item_id \\ @item) do
     item =
       Repo.insert!(%InventoryItem{
         character_id: character.id,
-        item_id: @item,
+        item_id: item_id,
         container_type: :equipped,
         slot: slot
       })
@@ -115,6 +115,38 @@ defmodule BezgelorWorld.Quest.ImbuementTest do
     {_info, _} = PlayerQuests.creature_killed(info, @ultrabot)
     assert progress(first) == 1
     assert progress(second) == 1
+  end
+
+  describe "Academy Award" do
+    @academy_award 9_777
+    @training_paddles 50_599
+
+    for {difficulty, level, wrathbone} <- [{:normal, 16, 67_944}, {:veteran, 50, 71_226}] do
+      test "#{difficulty} Wrathbone's kill completes the equipped Medic weapon's imbuement",
+           ctx do
+        assert {:ok, %{objectives: [%{id: 18_742, type: 2, data: 67_944, target_group: 12_310}]}} =
+                 Info.get(@academy_award)
+
+        item = wear(ctx.character, 16, @training_paddles)
+        info = %{ctx.info | character: %{ctx.character | class: 4, level: unquote(level)}}
+
+        {info, _} = PlayerQuests.imbuements_changed(info)
+
+        assert QuestLog.quest_state(PlayerQuests.quest_log(info), @academy_award) ==
+                 QuestLog.state(:accepted)
+
+        # A different Academy boss does not fulfill the imbuement.
+        {info, _} = PlayerQuests.creature_killed(info, 67_475)
+        assert progress(item) == 0
+
+        {info, _} = PlayerQuests.creature_killed(info, unquote(wrathbone))
+
+        assert QuestLog.quest_state(PlayerQuests.quest_log(info), @academy_award) ==
+                 QuestLog.state(:completed)
+
+        assert progress(item) == 1
+      end
+    end
   end
 
   test "a done item asks for nothing more", ctx do
