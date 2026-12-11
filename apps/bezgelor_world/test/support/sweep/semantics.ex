@@ -147,7 +147,8 @@ defmodule BezgelorWorld.Sweep.Semantics do
       ([o.data] ++
          Map.get(ctx.members, o.data, []) ++
          Map.get(ctx.members, Map.get(o, :target_group, 0), []) ++
-         ObjectiveRules.virtual_collect_text_units(o) ++ faction_members)
+         ObjectiveRules.virtual_collect_text_units(o) ++
+         faction_members ++ ObjectiveRules.event_use_units(o))
       |> Enum.reject(&(&1 == 0))
       |> Enum.uniq()
 

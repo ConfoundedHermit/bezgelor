@@ -4023,6 +4023,13 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   406, 731, 1842 (5343). Status: designed reading; client check: after the
   generator a Lowborn Citizen offers "Initiating Scan" and the scan counts;
   after a suit stand the player wears the suit and the station is offered.
+- **Dropped and Gone requires using the Stolen Data prop** (quest 6776, report 1686). Both required objectives
+  share WorldLocation2 24174, but its marker now credits only locating the XAS leader. The data-recovery objective
+  (10588) names event 304, which has no row in the client event table. The captured Stolen Data prop (Creature2
+  32206) stands at the marker, names quest 6776 and objective index 1, and has activate spell 1817. Its successful
+  activation credits recovery instead of walking to the marker. This is a stand-in for the missing event, not a
+  reconstruction of the original encounter.
+
 - **A successful public event credits CompleteEvent (25) objectives** (data =
   the event id) of every participant who gets the reward (NF has no event
   system feeding quests). Where: `zone/public_events.ex` (the `:reward` item).
