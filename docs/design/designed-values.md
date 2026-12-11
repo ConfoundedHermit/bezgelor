@@ -4001,6 +4001,12 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   `absent_event_place?/2`; switch `config :bezgelor_world,
   event_direction_places: false`. Status: designed stand-in; client check: in
   Exo-Lab 14, after each console, the step completes beside it.
+- **Hostile Negotiations (5511)** requires clearing two waves after sounding the horn at Bloodtalon Perch.
+  Basis: QuestObjective 8175's full text (202014) calls for defeating waves of Falkrin, and TargetGroup 7900 lists
+  the combatants. Event 153 has no client event or objective rows. Where: `Scripts.HostileNegotiations` starts the
+  fight within 35 m of the captured holdout circle (Creature2 23989) after horn credit. Two waves of two (50877 and
+  50878, then 50880 and 50881), their placements, the area check every 2 s, and clearing the encounter when no
+  eligible player is nearby are designed. Nearby eligible players share quest credit. Status: designed reconstruction.
 - **A quest step's unit gives the spell the next step's units ask for.** Two
   quests ask, on a step's units, for UnderSpell(S) with a condition on the
   quest, while the step before has only the generic activate spell 1817:

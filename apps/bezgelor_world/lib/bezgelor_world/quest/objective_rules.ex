@@ -1540,6 +1540,7 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   """
   def event_stand_in?(objective) do
     objective.type == @complete_event and Map.get(objective, :locations, []) != [] and
+      not BezgelorWorld.Scripts.HostileNegotiations.handles?(Map.get(objective, :id)) and
       (not event_defined?(objective.data) or unserved?(objective))
   end
 

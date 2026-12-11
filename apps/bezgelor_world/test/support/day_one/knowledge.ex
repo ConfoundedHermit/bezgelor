@@ -688,6 +688,9 @@ defmodule BezgelorWorld.DayOne.Knowledge do
         {:unsupported,
          "CollectItem #{data} without a TargetGroup (gathering, salvage or crafting)"}
 
+      type == 25 and BezgelorWorld.Scripts.HostileNegotiations.handles?(o.id) ->
+        {:kill, BezgelorWorld.Scripts.HostileNegotiations.attackers()}
+
       # CompleteEvent: an event the server doesn't run is stood in for by its map marker.
       type == 25 and o[:locations] not in [nil, []] and
           BezgelorWorld.Quest.ObjectiveRules.event_stand_in?(o) ->
