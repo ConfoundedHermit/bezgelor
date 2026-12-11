@@ -16,6 +16,8 @@ defmodule BezgelorWorld.Zone.WeddingCaravanTest do
   @caravan {3793.674, -955.021, -719.848}
   # Where player report 469 was filed, at the caravan.
   @report_spot {3794.5, -955.1, -720.2}
+  # Where player report 2261 was filed with both visible objectives at zero.
+  @groomsman_report_spot {3796.9, -957.0, -717.2}
   # 15 m short of the caravan, on the way from the groomsmen.
   @way_in {3781.0, -955.0, -712.0}
   @groomsmen [
@@ -26,30 +28,45 @@ defmodule BezgelorWorld.Zone.WeddingCaravanTest do
   ]
 
   setup tags do
-    # The step is for level 30 holders, above the band the approach rule was read for: an open question
-    # for the owner, so it is off unless switched on. A zone reads the switch when it starts.
-    if tags[:switch_on] do
-      Application.put_env(:bezgelor_world, :designed_approach_steps, true)
-      on_exit(fn -> Application.delete_env(:bezgelor_world, :designed_approach_steps) end)
+    # A zone reads the switch when it starts.
+    if tags[:switch_off] do
+      previous = Application.fetch_env(:bezgelor_world, :designed_approach_steps)
+      Application.put_env(:bezgelor_world, :designed_approach_steps, false)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:bezgelor_world, :designed_approach_steps, value)
+          :error -> Application.delete_env(:bezgelor_world, :designed_approach_steps)
+        end
+      end)
     end
 
     id = 70_000 + System.unique_integer([:positive])
     MemoryStore.reset(id)
     on_exit(fn -> MemoryStore.reset(id) end)
 
-    # The state four holders are in: the hidden talks done, 8204 and 8307 at 0.
+    # The earlier reports include holders who did the hidden talks before finding the caravan.
+    objectives = if tags[:fresh_quest], do: [0, 0, 0, 0, 0, 0], else: [0, 0, 1, 1, 1, 1]
+
     MemoryStore.save_quest(id, %{
       id: 5539,
       state: 1,
       flags: 2,
-      objectives: [0, 0, 1, 1, 1, 1],
+      objectives: objectives,
       reset: nil
     })
 
     zone = start_zone(world_id: 51, instance_id: 800_000 + System.unique_integer([:positive]))
 
+    level = if tags[:fresh_quest], do: 28, else: 30
+
     guid =
-      enter(zone, connection(), id: id, position: @way_in, character: [level: 30], health: 5_000)
+      enter(zone, connection(),
+        id: id,
+        position: @way_in,
+        character: [level: level, faction_id: 166],
+        health: 5_000
+      )
 
     collect_packets(200)
     {:ok, id: id, zone: zone, guid: guid}
@@ -81,16 +98,17 @@ defmodule BezgelorWorld.Zone.WeddingCaravanTest do
     end
   end
 
-  test "with nothing set, arriving at the caravan counts nothing", ctx do
-    %{id: id, zone: zone, guid: guid} = ctx
-    assert Application.get_env(:bezgelor_world, :designed_approach_steps, false) == false
+  @tag :fresh_quest
+  test "approaching the caravan advances only its discovery objective without combat or interaction",
+       %{id: id, zone: zone, guid: guid} do
+    [_] = creatures_of(zone, 24_218, @caravan, 2.0)
+    assert quest(id).objectives == [0, 0, 0, 0, 0, 0]
 
-    walk(zone, guid, @way_in, @report_spot)
-    assert quest(id).objectives == [0, 0, 1, 1, 1, 1]
+    walk(zone, guid, @way_in, @groomsman_report_spot)
+    assert quest(id).objectives == [1, 0, 0, 0, 0, 0]
   end
 
-  @tag :switch_on
-  test "switched on, arriving at the caravan finds it, then the groomsmen can be found", ctx do
+  test "by default, arriving at the caravan finds it, then the groomsmen can be found", ctx do
     %{id: id, zone: zone, guid: guid} = ctx
     [_] = creatures_of(zone, 24_218, @caravan, 2.0)
 
@@ -102,22 +120,13 @@ defmodule BezgelorWorld.Zone.WeddingCaravanTest do
     assert %{objectives: [1, 4, 1, 1, 1, 1], state: 2} = quest(id)
   end
 
-  @tag :switch_on
   test "coming no nearer than 8 m finds nothing", %{id: id, zone: zone, guid: guid} do
     walk(zone, guid, @way_in, {3786.0, -955.0, -716.0})
     assert quest(id).objectives == [0, 0, 1, 1, 1, 1]
   end
 
-  test "switched off, the step is as before", %{id: id} do
-    Application.put_env(:bezgelor_world, :designed_approach_steps, false)
-    on_exit(fn -> Application.delete_env(:bezgelor_world, :designed_approach_steps) end)
-
-    zone = start_zone(world_id: 51, instance_id: 800_000 + System.unique_integer([:positive]))
-
-    guid =
-      enter(zone, connection(), id: id, position: @way_in, character: [level: 30], health: 5_000)
-
-    collect_packets(200)
+  @tag :switch_off
+  test "an explicit opt-out disables proximity credit", %{id: id, zone: zone, guid: guid} do
     walk(zone, guid, @way_in, @report_spot)
     assert quest(id).objectives == [0, 0, 1, 1, 1, 1]
   end

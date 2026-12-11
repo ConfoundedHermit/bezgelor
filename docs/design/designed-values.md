@@ -4375,14 +4375,13 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   already stuck talk to Ram once more. Of the 14 hidden VirtualCollects with a TargetGroup, only 8340 follows a TalkTo.
   Status: designed, not checked in a client.
 - **Where Have All the Groomsmen Gone? (5539): the caravan is found by coming up to it** (2026-12-08, reports 462,
-  469). Objective 8204 "Find the wedding party caravan" is an ActivateEntity over TargetGroup 7645, Lopp Groomsman
+  469 and 2261). Objective 8204 "Find the wedding party caravan" is an ActivateEntity over TargetGroup 7645, Lopp Groomsman
   24218 alone, on the step's marker WorldLocation2 17755. He has no activate spell and no gossip, and nothing in the
   client data says how retail ended the step. Our choice: coming within his hit radius + 4 m counts (the approach
   column of the Vigilance entry). Only 8204; attacking him still counts as before. The next step, "Find the
   groomsmen" (8307), still waits for it, so players who talked to the groomsmen early talk to them again. Code:
-  `quest/objective_rules.ex` `@designed_approach_units`. **Off by default**: the quest is above level 15, and whether
-  coming up to a unit counts there is an open question. Switch: `config :bezgelor_world,
-  designed_approach_steps: true` turns it on. Status: designed, off, not checked in a client.
+  `quest/objective_rules.ex` `@designed_approach_units`. On by default for this objective only. Switch:
+  `config :bezgelor_world, designed_approach_steps: false`. Status: designed, not checked in a client.
 - **Toxin Feeders (5347) and Neurotoxin Samples (5348): the Toxic Fraz and Frizlets count** (2026-12-10, reports 2184,
   2185, 2190, 2191). Objectives 7898 (KillTargetGroups) and 7911 (VirtualCollect) name the Blackfrost group in their
   rows (TargetGroup 2351 and 6209 = Blackfrost Security 22680, Blackfrost Analyst 22681); the texts name the Toxic Fraz
