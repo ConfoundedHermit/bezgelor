@@ -100,6 +100,19 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
   @yetis [11945, 11948, 51126]
 
   test "fight a yeti, get hit, die, see the ghost and resurrect, all over the wire", ctx do
+    # Wake Here costs copper (Death.wake_here_cost/1) and is refused without it.
+    # (The test environment keeps money in memory: `:ability_store` is `:memory` in test_helper.exs.)
+    BezgelorWorld.Ability.Wallet.set_memory(ctx.character.id, 1_000)
+    # Wake Here is also refused during the death countdown (5 s by default): shorten it, then wait it out below.
+    previous_overrides = Application.get_env(:bezgelor_world, :death_overrides)
+    Application.put_env(:bezgelor_world, :death_overrides, %{countdown_ms: 500})
+
+    on_exit(fn ->
+      if previous_overrides,
+        do: Application.put_env(:bezgelor_world, :death_overrides, previous_overrides),
+        else: Application.delete_env(:bezgelor_world, :death_overrides)
+    end)
+
     client = ctx |> log_in() |> enter_world(ctx.character)
     {client, _} = TestClient.collect(client, 500)
     client = TestClient.clear(client)
@@ -125,7 +138,9 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
     client = TestClient.send_packet(client, :client_entity_select, <<guid::little-32>>)
     client = TestClient.send_packet(client, :client_cast_default_attack, <<1>>)
 
-    {client, _} = TestClient.expect(client, :server_combat_log)
+    # The punch's hit: the client logs a direct hit from the result in the cast's ServerSpellGo, so the server sends
+    # no ServerCombatLog for it (Spell.Caster `@client_hit_results`, 1.2.1: a hit is logged once).
+    {client, _} = TestClient.expect(client, :server_spell_go)
     # The yeti fights back: it enters combat, targets us and hits us.
     {client, _} = TestClient.expect(client, :server_entity_aggro_switch, 30_000)
     {client, _} = TestClient.expect(client, :server_player_health_update, 30_000)
@@ -137,7 +152,16 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
     {client, _} = TestClient.expect(client, :server_resurrection_show)
 
     # Wake Here (ClientResurrectAccept, ResurrectionType 1).
-    client = TestClient.send_packet(client, :client_resurrect_accept, <<player::little-32, 1::little-32>>)
+    Process.sleep(600)
+    # The client's pack: unit 32 bits, type 7 bits, data 32 bits (ClientResurrectAccept); a shorter payload fails to parse.
+    accept =
+      PacketWriter.new()
+      |> PacketWriter.write_uint32(player)
+      |> PacketWriter.write_bits(1, 7)
+      |> PacketWriter.write_bits(0, 32)
+      |> PacketWriter.to_binary()
+
+    client = TestClient.send_packet(client, :client_resurrect_accept, accept)
     {client, alive} = TestClient.expect(client, :server_entity_death_state, 30_000)
     assert <<^player::little-32, _::binary>> = alive
     {:ok, entity} = BezgelorWorld.Zone.Instance.get_entity(zone, player)
