@@ -192,8 +192,11 @@ defmodule BezgelorWorld.Zone.Creatures do
           # Captured units moved where a player can reach them (bez-in1x).
           |> BezgelorWorld.DesignedSpawns.apply_moves(world_id)
 
+        occupants = BezgelorWorld.Quest.Decontamination.spawn_defs(world_id, defs)
+
         # Captured units on a world prop the capture didn't bind them to (BezgelorWorld.PropBindings).
-        {:ok, BezgelorWorld.PropBindings.apply(defs, world_id), designed}
+        {:ok, BezgelorWorld.PropBindings.apply(defs ++ occupants, world_id),
+         designed ++ occupants}
 
       :error ->
         :error
