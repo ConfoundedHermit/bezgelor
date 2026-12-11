@@ -101,6 +101,26 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
     Caster.execute(state, cast_id, caster, 1_000, world([caster | units]))
   end
 
+  # Cast `spell4_id` and run every execution it schedules (a channel's pulses), up to 5: all their actions.
+  defp channel(spell4_id, caster, units, target) do
+    request = %{spell4_id: spell4_id, client_cast_id: 7, target_id: target}
+    {state, actions} = Caster.cast(Caster.new(), request, caster, 1_000)
+    follow(state, actions, caster, units, 1_000, 5)
+  end
+
+  defp follow(_state, actions, _caster, _units, _now, 0), do: actions
+
+  defp follow(state, actions, caster, units, now, n) do
+    case for({:schedule, ms, id} <- actions, do: {ms, id}) do
+      [] ->
+        actions
+
+      [{ms, id} | _] ->
+        {state, more} = Caster.execute(state, id, caster, now + ms, world([caster | units]))
+        actions ++ follow(state, more, caster, units, now + ms, n - 1)
+    end
+  end
+
   # The units that auras of `aura_spell4_id` land on when the casts the execution of `spell4_id`
   # proxied run (Mending Probes: its HoT, cast at the medic and at each unit it took).
   defp auras_of_proxied(spell4_id, aura_spell4_id, caster, units) do
@@ -240,6 +260,24 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
 
     # Each once: the primary target is not hit a second time as one of the circle's units.
     assert Enum.sort(damaged) == Enum.sort([primary.guid, near_a.guid, near_b.guid])
+  end
+
+  # SWAT: Fire in the Hole (path mission 1028, issue 992): the Soldier's Burrow Buster Grenade (28564)
+  # has no Spell4Telegraph row and its damage (effect 50106) aims at telegraph targets only (0x4), with
+  # AoE constraints of 10 targets within 10 m. The player throws it at a burrow it has targeted: with no
+  # shape and no point it hit nothing, so no burrow closed (12 characters started it, none finished).
+  test "the Burrow Buster Grenade (28564) hits the burrow it is thrown at and those near it" do
+    soldier = player(0x2000_0001, 1, @pos)
+    burrow = creature(0x4000_0021, at(8.0, 0.0), @hostile)
+    near = creature(0x4000_0022, at(10.0, 15.0), @hostile)
+    far = creature(0x4000_0023, at(40.0, 0.0), @hostile)
+
+    # The grenade is a missile: the units it takes are hit on impact (`{:impact, ms, guid, landed, blocked}`).
+    hit =
+      for {:impact, _ms, guid, _landed, _blocked} <- channel(28_564, soldier, [burrow, near, far], burrow.guid),
+          do: guid
+
+    assert Enum.sort(hit) == Enum.sort([burrow.guid, near.guid])
   end
 
   test "a spell without constraints (Nullifier 70757) still takes every unit in its shape" do
