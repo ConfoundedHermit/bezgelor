@@ -2381,6 +2381,16 @@ defmodule BezgelorWorld.Zone.Instance do
         Logger.debug("[Discovery] #{guid} pressed uncovered indicator #{unit_id}")
         {:noreply, state}
 
+      big_bang_panel_spent?(state, guid, unit_id) ->
+        refuse_cast(
+          state,
+          guid,
+          %{spell4_id: 38_392, client_cast_id: client_cast_id},
+          @cast_result_spell_prerequisites
+        )
+
+        {:noreply, state}
+
       true ->
         activate_unit_cast(state, guid, unit_id, client_cast_id)
     end
@@ -7795,6 +7805,23 @@ defmodule BezgelorWorld.Zone.Instance do
         if cast_unit == unit_id and now() - started <= @harvest_cast_wait_ms,
           do: Harvest.used(state, guid, cast_unit, &unit_activated/3),
           else: state
+    end
+  end
+
+  # Fuel Control Panel 19232's AnimState prerequisite 6683 disables its press for
+  # The Big Bang once objective 6691 has this panel's bit set. Enforce the same
+  # per-player check before starting 38392, which can otherwise proxy the blast
+  # again even though the checklist already prevents another objective credit.
+  defp big_bang_panel_spent?(state, guid, unit_id) do
+    with %{entity: %{creature_id: 19_232}} <- Creatures.get(state.zone_creatures, unit_id, now()),
+         %QuestLog{quests: %{4812 => %{state: quest_state} = quest}} <-
+           get_in(state.player_info, [guid, :quests]),
+         true <- quest_state in [QuestLog.state(:accepted), QuestLog.state(:achieved)],
+         {:ok, %{objectives: [%{id: 6691} = objective | _]}} <-
+           BezgelorWorld.Quest.Info.get(4812) do
+      QuestLog.checklist_bit?(quest, objective, 0, checklist_bit(state, unit_id))
+    else
+      _ -> false
     end
   end
 
