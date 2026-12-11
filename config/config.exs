@@ -270,6 +270,9 @@ config :bezgelor_world,
   # such a cast hit only its primary target. PROXY_CIRCLE_AT_TARGET overrides it at the start
   # (config/runtime.exs).
   proxy_circle_at_target: true,
+  # A Soldier's SWAT tool with no telegraph (the Burrow Buster Grenade, issue 992) hits round the unit it
+  # is thrown at, by its AoE target constraints (docs/design/designed-values.md). false: it hits nothing.
+  swat_tool_circle: true,
   # A General challenge with a target and a reward pane also counts the uses of the pane's units
   # (Help Wanted 708: its wine glasses and bottles), unless its target is a cast spell (one use, one
   # count). Designed: a pane the target does not name is read as the objects the challenge is about,
