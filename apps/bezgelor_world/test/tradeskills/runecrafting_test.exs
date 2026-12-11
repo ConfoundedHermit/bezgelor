@@ -114,6 +114,19 @@ defmodule BezgelorWorld.RunecraftingTest do
       assert Runes.default_slots(%{row | quality_id: 2}, 77) == []
       assert Runes.default_slots(Map.put(row, :id, @fixed), 77) == [6, 5, 7]
     end
+
+    # Items 90178-90183 have a rune instance with two untyped sockets: the client starts them with two slots
+    # (its definedSocketCount), and the server gave them the quality's four random ones.
+    test "an item whose rune instance has only untyped sockets starts with as many slots as the instance defines" do
+      for id <- 90_178..90_183 do
+        {:ok, r} = BezgelorData.Store.get(:items, id)
+        row = Map.put(r, :id, id)
+        assert %{definedSocketCount: 2} = BezgelorData.Store.get(:item_rune_links, id) |> elem(1) |> then(&BezgelorData.Store.get(:item_rune_instances, &1.itemRuneInstanceId)) |> elem(1)
+        slots = Runes.default_slots(row, 77)
+        assert length(slots) == 2, "item #{id}: #{inspect(slots)}"
+        assert length(slots) == Runes.base_slots(row), "item #{id}"
+      end
+    end
   end
 
   describe "the install plan (pure)" do
