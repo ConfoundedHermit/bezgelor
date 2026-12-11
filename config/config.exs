@@ -263,6 +263,13 @@ config :bezgelor_world,
   # the old behaviour (no movement, cooldown spent). POUNCE_WITHOUT_FOE overrides it at the start
   # (config/runtime.exs).
   pounce_without_foe: true,
+  # A player's ability that proxies its hit at the unit it took (Esper Crush: the closest foe of the cone,
+  # then "the 4 closest foes within 4 m" of it) casts a spell whose AoE target constraints are a circle
+  # and that has no telegraph: the circle is round the unit it was cast at (BezgelorWorld.Spell.Caster).
+  # Derived from the client's rows; on by default (reports #1007). false restores the old reading, where
+  # such a cast hit only its primary target. PROXY_CIRCLE_AT_TARGET overrides it at the start
+  # (config/runtime.exs).
+  proxy_circle_at_target: true,
   # A General challenge with a target and a reward pane also counts the uses of the pane's units
   # (Help Wanted 708: its wine glasses and bottles), unless its target is a cast spell (one use, one
   # count). Designed: a pane the target does not name is read as the objects the challenge is about,

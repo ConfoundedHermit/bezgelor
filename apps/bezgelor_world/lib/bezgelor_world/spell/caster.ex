@@ -2599,6 +2599,8 @@ defmodule BezgelorWorld.Spell.Caster do
       field_unit: field,
       owns_field_unit: own_field?,
       root_spell4_id: Map.get(request, :root_spell4_id, 0),
+      # false: set off by the server (a proxy, a periodic, a script), not pressed by the player.
+      user_initiated: user_initiated?(request),
       # The spell the press named when this cast is its class-mechanic alternate (`with_pressed/3`).
       pressed_spell4_id: Map.get(request, :pressed_spell4_id),
       # SpellParameters.TaxiNode (Rapid Transport), for the RapidTransport effect.
@@ -3048,6 +3050,29 @@ defmodule BezgelorWorld.Spell.Caster do
 
   defp round_caster(cast, _unit), do: cast
 
+  # A player's ability that proxies its hit at the unit it took (Esper Crush 32812: the cone's closest foe,
+  # then Proxy 42297, "the 4 closest foes within 4 m" of it; Engineer's Unstable Anomaly 34669 the same, 5 m)
+  # casts a spell with no telegraph of its own and a Spell4AoeTargetConstraints circle (`maxRange`, 360
+  # degrees): the circle is round that unit. Without the point such a cast hit only its primary target
+  # (reports #1007). Returns the cast placed at the unit, or nil when this is not such a cast.
+  # `config :bezgelor_world, :proxy_circle_at_target, false` leaves the old reading.
+  defp circle_at_proxy_target(%{ground_position: {_, _, _}}, _unit, _world), do: nil
+
+  defp circle_at_proxy_target(%{user_initiated: false, target_id: id} = cast, %{type: :player, guid: guid}, world)
+       when is_integer(id) and id != 0 and id != guid do
+    with true <- Application.get_env(:bezgelor_world, :proxy_circle_at_target, true) == true,
+         %{maxRange: max, angle: angle} when is_number(max) and max > 0 and angle in [nil, 0, 0.0, 360, 360.0] <-
+           Store.spell4_aoe_target_constraints(cast.spell4.id),
+         lookup when is_function(lookup, 1) <- Map.get(world, :unit),
+         %{position: {_, _, _} = at} <- lookup.(id) do
+      Map.put(cast, :ground_position, at)
+    else
+      _ -> nil
+    end
+  end
+
+  defp circle_at_proxy_target(_cast, _unit, _world), do: nil
+
   # A ChargeRelease stage's cast: its press had the global cooldown.
   defp ignores_global_cooldown?(request), do: Map.get(request, :ignore_global_cooldown, false)
 
@@ -3128,14 +3153,26 @@ defmodule BezgelorWorld.Spell.Caster do
 
     # A cast placed at a point with no telegraph takes its "telegraph" targets by the spell's AoE
     # target constraints round the point (Spell.AoeTargets).
+    circle = if telegraphs == [], do: circle_at_proxy_target(cast, unit, world)
+
     telegraphed =
-      if telegraphs == [],
-        do:
+      cond do
+        telegraphs != [] ->
+          telegraphed
+
+        # A player's proxied cast with no telegraph takes the units round the unit it was cast at, the
+        # unit itself being its primary target (below).
+        circle != nil ->
+          for u <- AoeTargets.select(circle, unit, world, &can_damage?/2),
+              u.guid != cast.target_id,
+              do: target(@target_telegraph, u)
+
+        true ->
           Enum.map(
             AoeTargets.select(round_caster(cast, unit), unit, world, &can_damage?/2),
             &target(@target_telegraph, &1)
-          ),
-        else: telegraphed
+          )
+      end
 
     # A creature's spell with no telegraph at all whose effects aim at
     # "telegraph" targets (the Bruiser Bot's Crush: a channel proxying its hit,
@@ -3145,6 +3182,12 @@ defmodule BezgelorWorld.Spell.Caster do
     primary =
       if telegraphs == [] and Map.get(unit, :type) == :creature,
         do: Enum.map(primary, &%{&1 | flags: Bitwise.bor(@target_primary, @target_telegraph)}),
+        else: primary
+
+    # The unit that circle is round is inside it: it is hit by the rows aimed at the telegraph too.
+    primary =
+      if circle != nil,
+        do: Enum.map(primary, &%{&1 | flags: Bitwise.bor(&1.flags, @target_telegraph)}),
         else: primary
 
     # Spells for "yourself or an ally" (Spell4TargetMechanic 4: Mind Over Body,

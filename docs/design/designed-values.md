@@ -1286,6 +1286,21 @@ Within each area the most gameplay-relevant entries come first.
   hit"). The reports and issue 1001 (expected: a leap with no enemy target) settle that the
   player expects the leap, so it is on by default. Where: `spell/designed_links.ex`
   `unaimed/2`, `config :bezgelor_world, :pounce_without_foe`. Status: designed.
+- **A player's proxied area cast takes the circle round the unit it was cast at, behind a switch (on)**
+  (2026-12-11, reports 96, 354, 1069 on Esper Crush, issue 1007). Esper Crush (Spell4Base 19022, tiers 32812
+  and 52050-52057) takes the closest foe of its cone (constraints: 1 target) and its Proxy row (targetFlags
+  0x4) casts 42297 (and tiers) at that foe. The proxied spell has no Spell4Telegraph row; its
+  Spell4AoeTarget is constraints 704 (360 degrees, 4 targets, 0 to 4 m, Closest) and its effects aim at the
+  primary target and the telegraph (targetFlags 0x6). Without a point the cast took no telegraph target, so
+  only the primary foe was hit. With `:proxy_circle_at_target` (on by default; `PROXY_CIRCLE_AT_TARGET=off`
+  turns it off) such a cast takes the units of its constraints round the unit it was cast at, the unit
+  itself counted among them and hit once (its entry gets the telegraph flag as well). Applies to a player's
+  proxied cast (`user_initiated: false`) at a unit other than the caster, with a constraints circle
+  (`angle` 0 or 360, `maxRange` above 0) and no telegraph: also Engineer's Unstable Anomaly, Bio Shell and
+  the Bruiser Bot's player cast, which have the same shape. Evidence: client data (the rows above); the
+  tooltips say the same ("closest enemy and the enemies near it"), and three reports. Where:
+  `spell/caster.ex` `circle_at_proxy_target/3`, `config :bezgelor_world, :proxy_circle_at_target`.
+  Status: derived, on.
 - **Effect base value: the client's formula, truncated.** The formula itself
   is the client's (`EffectValue` 0x140565600, checked by the client
   differential: stat part rounded half away from zero, level budget for
