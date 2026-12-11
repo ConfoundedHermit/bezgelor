@@ -234,8 +234,13 @@ defmodule BezgelorData.Runes do
 
       _ ->
         if gear?(item) do
+          # The client's own count: the item's rune instance's `definedSocketCount` (items 90178-90183 have an
+          # instance of two untyped sockets), else the quality's `defaultRunes` (as `base_slots/1`).
           count =
-            Map.get(Store.get(:item_qualities, item.quality_id) |> ok_or(%{}), :defaultRunes, 0)
+            case rune_instance(id) do
+              %{definedSocketCount: n} when is_integer(n) -> n
+              _ -> Map.get(Store.get(:item_qualities, item.quality_id) |> ok_or(%{}), :defaultRunes, 0)
+            end
 
           s = :rand.seed_s(:exsss, {seed, id, 17})
 
