@@ -174,9 +174,11 @@ defmodule BezgelorWorld.Spell.FieldUnitTest do
       # The zone's world has the field unit at the point, beside two Moodies, of their spawns'
       # faction (1017): the Fetish takes foes, and 171 is friendly to the Exile caster
       # (Spell.AoeTargets).
+      # Their guids lie above the field unit's, which comes from the global creature counter
+      # (`WorldManager.generate_guid/1`): fixed guids collided with it when this ran early in a VM.
       moodies =
-        for {guid, position} <- [{0x4000_0001, {110.0, 0.0, 100.0}}, {0x4000_0002, {114.0, 0.0, 101.0}}],
-            do: creature(guid, 30_233, position) |> Map.put(:faction, 1017)
+        for {offset, position} <- [{0x1000, {110.0, 0.0, 100.0}}, {0x1001, {114.0, 0.0, 101.0}}],
+            do: creature(field.guid + offset, 30_233, position) |> Map.put(:faction, 1017)
 
       units = [FieldUnit.unit(field) | moodies]
 
