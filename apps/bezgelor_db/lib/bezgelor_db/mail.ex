@@ -256,39 +256,45 @@ defmodule BezgelorDb.Mail do
   """
   @spec claim_attachment(integer(), integer()) :: {:ok, MailAttachment.t()} | :none
   def claim_attachment(mail_id, index) do
-    {n, rows} =
-      from(a in MailAttachment, where: a.mail_id == ^mail_id and a.index == ^index, select: a)
-      |> Repo.delete_all()
-
-    case {n, rows} do
-      {1, [attachment]} ->
-        # (mail_id, index) is unique and not deferrable: park the later rows at -index, then
-        # put them one place below their old index, so no statement meets a row in its way.
-        Repo.transaction(fn ->
+    {:ok, result} =
+      Repo.transaction(fn ->
+        {n, rows} =
           from(a in MailAttachment,
-            where: a.mail_id == ^mail_id and a.index > ^index,
-            update: [set: [index: fragment("-?", a.index)]]
+            where: a.mail_id == ^mail_id and a.index == ^index,
+            select: a
           )
-          |> Repo.update_all([])
+          |> Repo.delete_all()
 
-          from(a in MailAttachment,
-            where: a.mail_id == ^mail_id and a.index < 0,
-            update: [set: [index: fragment("-? - 1", a.index)]]
-          )
-          |> Repo.update_all([])
-        end)
+        case {n, rows} do
+          {1, [attachment]} ->
+            # (mail_id, index) is unique and not deferrable: park the later rows at -index, then
+            # put them one place below their old index, so no statement meets a row in its way.
+            from(a in MailAttachment,
+              where: a.mail_id == ^mail_id and a.index > ^index,
+              update: [set: [index: fragment("-?", a.index)]]
+            )
+            |> Repo.update_all([])
 
-        from(m in Mail,
-          where: m.id == ^mail_id,
-          update: [set: [flags: fragment("? | ?", m.flags, ^@flag_not_returnable)]]
-        )
-        |> Repo.update_all([])
+            from(a in MailAttachment,
+              where: a.mail_id == ^mail_id and a.index < 0,
+              update: [set: [index: fragment("-? - 1", a.index)]]
+            )
+            |> Repo.update_all([])
 
-        {:ok, attachment}
+            from(m in Mail,
+              where: m.id == ^mail_id,
+              update: [set: [flags: fragment("? | ?", m.flags, ^@flag_not_returnable)]]
+            )
+            |> Repo.update_all([])
 
-      _ ->
-        :none
-    end
+            {:ok, attachment}
+
+          _ ->
+            :none
+        end
+      end)
+
+    result
   end
 
   @doc """
