@@ -281,15 +281,16 @@ defmodule BezgelorWorld.E2E.MailSessionTest do
     assert {id, 0, 0} = taken(took)
     assert id == mail.id
 
-    b = mail_op(b, :client_mail_take_attachment, mail.id, unit, 1)
+    # the client's list closes the gap, so the second item is at place 0 now (#1738)
+    b = mail_op(b, :client_mail_take_attachment, mail.id, unit, 0)
     {b, _add} = TestClient.expect(b, :server_item_add)
     {b, took} = TestClient.expect(b, :server_mail_take_attachment)
-    assert {_, 0, 1} = taken(took)
+    assert {_, 0, 0} = taken(took)
 
-    # the same attachment again: nothing to take
-    b = mail_op(b, :client_mail_take_attachment, mail.id, unit, 1)
+    # nothing is left to take
+    b = mail_op(b, :client_mail_take_attachment, mail.id, unit, 0)
     {b, again} = TestClient.expect(b, :server_mail_take_attachment)
-    assert {_, 0x42, 1} = taken(again)
+    assert {_, 0x42, 0} = taken(again)
 
     assert [%{item_id: @stackable, quantity: 4}, %{item_id: @sword}] =
              DbInventory.get_items(beta.character.id, :bag) |> Enum.sort_by(& &1.slot)
