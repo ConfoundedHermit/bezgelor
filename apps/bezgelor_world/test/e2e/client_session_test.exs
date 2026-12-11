@@ -804,26 +804,24 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
   end
 
   test "a server-started communicator call rings once per stay, not at every zone change", ctx do
-    client = ctx |> log_in() |> enter_world(ctx.character)
-    {client, _} = TestClient.collect(client, 1_000)
-
     zone_change = fn from, to ->
       PacketWriter.new() |> PacketWriter.write_bits(from, 15) |> PacketWriter.write_bits(to, 15) |> PacketWriter.to_binary()
     end
 
     calls = fn packets -> for {:server_communicator_message, data} <- packets, do: data end
 
-    # 596 is 647's parent zone (one the player really is in, so the server takes the
-    # report where it works zones out from the map, BezgelorProtocol.WorldZone).
-    client = TestClient.clear(client)
-    client = TestClient.send_packet(client, :client_zone_change, zone_change.(647, 596))
+    # The world entry enters the player's zone (647, BezgelorProtocol.WorldZone.entry_complete/1), and
+    # its calls ring then. One call at a time: calls sent together hide each other in the Datachron.
+    client = ctx |> log_in() |> enter_world(ctx.character)
     {client, packets} = TestClient.collect(client, 1_500)
-    # One call at a time: calls sent together hide each other in the Datachron.
     assert [_] = calls.(packets)
 
-    # The client did not engage on the call (no ClientCommunicatorAction): the
-    # next zone changes in Northern Wilds don't ring it again, nor another call while it plays.
+    # The client did not engage on the call (no ClientCommunicatorAction): the next zone changes in
+    # Northern Wilds don't ring it again, nor another call while it plays. 596 is 647's parent zone
+    # (one the player really is in, so the server takes the report where it works zones out from the
+    # map, BezgelorProtocol.WorldZone).
     client = TestClient.clear(client)
+    client = TestClient.send_packet(client, :client_zone_change, zone_change.(647, 596))
     client = TestClient.send_packet(client, :client_zone_change, zone_change.(596, 647))
     client = TestClient.send_packet(client, :client_zone_change, zone_change.(647, 596))
     {client, packets} = TestClient.collect(client, 1_500)
