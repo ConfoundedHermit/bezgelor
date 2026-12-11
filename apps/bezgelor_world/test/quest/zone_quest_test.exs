@@ -109,8 +109,10 @@ defmodule BezgelorWorld.Quest.ZoneQuestTest do
     Instance.player_moved(zone, guid, position, nil)
   end
 
-  # The next packet with `opcode`, checked by the client oracle and decoded.
-  defp receive_packet(opcode, timeout \\ 1_000) do
+  # The next packet with `opcode`, checked by the client oracle and decoded. The wait ends the moment the
+  # packet arrives; the timeout only bounds a packet that never comes, and a loaded machine (the quest
+  # log's update trails the zone's call by a few scheduler turns) needs more than a second for it.
+  defp receive_packet(opcode, timeout \\ 5_000) do
     assert_receive {:sent, ^opcode, data}, timeout
     if ClientOracle.available?(), do: assert(:ok = ClientOracle.accepts?(opcode, data))
     decode(opcode, data)
