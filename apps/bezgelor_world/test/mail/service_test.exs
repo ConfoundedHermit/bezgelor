@@ -109,11 +109,11 @@ defmodule BezgelorWorld.Mail.ServiceTest do
       Service.login(r.character.id, self())
       assert [_] = inbox_packets()
       assert Enum.map(Db.get_mail(mail.id).attachments, & &1.index) == [0, 1]
-      # the old numbering is kept while a connection is up: a later take by position 1 is stable
+      # a take closes the gap at once, as the client's list does
       {:ok, _} = Db.claim_attachment(mail.id, 0)
       Service.login(r.character.id, self())
       assert [{false, 1, _}] = inbox_packets()
-      assert Enum.map(Db.get_mail(mail.id).attachments, & &1.index) == [1]
+      assert Enum.map(Db.get_mail(mail.id).attachments, & &1.index) == [0]
     end
 
     test "mail that is not delivered yet or has expired is not sent", %{receiver: r, sender: s} do
