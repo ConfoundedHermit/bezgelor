@@ -10,8 +10,13 @@ under the first gap the plan meets (start creature, then clues in order), so its
 
 ## Scavenger hunts (13): 12 of 56 can be played
 
-The server starts a hunt on activating its start creature and solves a clue on an activation (ActivateCreature, type 0),
-a kill (CreatureDrop, type 1) or a search within the clue's radius (Dig, type 2) (`Zone.PathHooks.hunt_unit/7`, `search/4`).
+The server starts a hunt on activating its start creature and solves a clue on a kill (CreatureDrop, type 0), an
+activation (ActivateCreature, type 1) or a search within the clue's radius (Dig, type 2) (`Zone.PathHooks.hunt_unit/7`,
+`search/4`). Until 2026-12-11 the server read types 0 and 1 the other way round, from the order of the Lua enum's names:
+type 0 clues name creatures that carry the piece ("last seen in the possession of a Deadstar Marauder"; none of their
+91 creatures has an activate spell) and type 1 clues objects to open (48 of their 49 creatures have one). The counts
+below were made with that reading and need to be made again; the "kill clues that name objects" below are the
+activate clues.
 Activate and dig clues work over the wire (816, 843). The rest:
 
 * **Kill clues that name objects (20 hunts).** The creatures of a CreatureDrop clue are nearly all crates, lockboxes, mounds
