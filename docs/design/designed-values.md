@@ -1308,8 +1308,9 @@ Within each area the most gameplay-relevant entries come first.
   constraints are 10 targets within 10 m. With no shape and no point it hit nothing: 12 characters started the
   mission on production and none finished it. With `:swat_tool_circle` (on by default) a player's cast of a SWAT
   tool spell (`path_mission_targets.json`, type SWAT) with no telegraph takes its constraints circle round the unit
-  the player targeted, that unit counted in it, or round the Soldier with no target. SWAT missions 1148, 2336 and
-  1889 have tools of the same shape in the client data (not tested separately). Basis: client data (the rows
+  the player targeted, that unit counted in it, or round the Soldier with no target. SWAT missions 1148 and
+  1889 have tools of the same shape in the client data (not tested separately); 2336's tool is a 30 degree cone and
+  is not changed. Basis: client data (the rows
   above) and the mission's text; where the client throws the grenade without a target is ours. Where:
   `spell/caster.ex` `circle_at_proxy_target/3`, `BezgelorData.Paths.swat_tool_spell?/1`. Status: derived, on.
 - **Effect base value: the client's formula, truncated.** The formula itself

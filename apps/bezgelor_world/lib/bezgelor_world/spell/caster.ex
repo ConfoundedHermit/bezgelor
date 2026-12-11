@@ -3063,7 +3063,11 @@ defmodule BezgelorWorld.Spell.Caster do
   # telegraph targets, a constraints circle (10 m, 10 targets). It is thrown at the unit the player
   # has targeted, or lands at the Soldier's feet with none. `config :bezgelor_world,
   # :swat_tool_circle, false` leaves the old reading (the tool hits nothing).
-  defp circle_at_proxy_target(%{user_initiated: true, spell4: %{id: spell4_id}} = cast, %{type: :player} = unit, world) do
+  defp circle_at_proxy_target(
+         %{user_initiated: true, spell4: %{id: spell4_id}} = cast,
+         %{type: :player} = unit,
+         world
+       ) do
     with true <- Application.get_env(:bezgelor_world, :swat_tool_circle, true) == true,
          true <- BezgelorData.Paths.swat_tool_spell?(spell4_id),
          {_, _, _} = at <- swat_tool_point(cast, unit, world) do
