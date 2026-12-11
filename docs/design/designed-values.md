@@ -4258,6 +4258,12 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   16630, Mauler 16631 or Frostclaw 16632 (TargetGroup 1894) counts too; what counted before still counts. Code:
   `quest/objective_rules.ex` `@designed_credit_units`. Switch: `config :bezgelor_world, icemaw_yeti_kills: false`.
   Status: designed, not checked in a client.
+- **Hunter and Gatherer (5067): a successful Frozen Plant pull counts as one Tundra Tuber.** Objective 7250
+  asks for tubers from Frozen Plants, but its TargetGroup 7549 holds only Tundra Tuber 20192. Frozen Plant
+  20191 is tied to the same quest and objective index in Creature2 and its Pull Plant spell (28672) runs a
+  hold interaction with only an Activate effect. The tables do not show how retail delivered the tuber.
+  Our stand-in counts the successful pull directly. Collecting a Tundra Tuber still counts as before.
+  Where: `quest/objective_rules.ex` (`@designed_credit_units`). Status: designed.
 - **The Genetic Analysis Probe counts for 7753 and 8075** (2026-12-08, reports 670, 1996). Objectives 14398 and 14588
   "Activate the Genetic Analysis Probe" are CompleteEvent rows naming event 419, the Hycrest Insurrection adventure
   in another world, so nothing at the probe did them. Our choice: using the probe (Creature2 39208, whose anim state

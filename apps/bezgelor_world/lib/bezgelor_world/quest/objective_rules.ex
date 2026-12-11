@@ -599,6 +599,9 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   # Units that count for an objective though nothing in the client data ties them to it: our choice, not
   # retail evidence (docs/design/designed-values.md, Quests). Objective id => [{event kinds, creature id}].
   @designed_credit_units %{
+    # Hunter and Gatherer (5067): 7250 names only Tundra Tuber 20192 in its reward pane,
+    # but asks for tubers from Frozen Plants. A successful Pull Plant on 20191 counts too.
+    7_250 => [{[:activate], 20_191}],
     # "Rescue Webwood Captives from Webwood Cocoons" (Out For Lunch 6887): `data` and TargetGroup 4306 name
     # the cocoon 32512, which has nothing to press (no activate spell, prompt or datacube) and which both
     # factions can fight; a kill of it counts. The shape (an ActivateEntity whose `data` is an inert unit of
