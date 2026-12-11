@@ -102,6 +102,16 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
   test "fight a yeti, get hit, die, see the ghost and resurrect, all over the wire", ctx do
     # Wake Here costs copper (Death.wake_here_cost/1) and is refused without it.
     {:ok, _} = BezgelorDb.Inventory.modify_currency(ctx.character.id, :gold, 1_000)
+    # Wake Here is also refused during the death countdown (5 s by default): shorten it, then wait it out below.
+    previous_overrides = Application.get_env(:bezgelor_world, :death_overrides)
+    Application.put_env(:bezgelor_world, :death_overrides, %{countdown_ms: 500})
+
+    on_exit(fn ->
+      if previous_overrides,
+        do: Application.put_env(:bezgelor_world, :death_overrides, previous_overrides),
+        else: Application.delete_env(:bezgelor_world, :death_overrides)
+    end)
+
     client = ctx |> log_in() |> enter_world(ctx.character)
     {client, _} = TestClient.collect(client, 500)
     client = TestClient.clear(client)
@@ -141,6 +151,7 @@ defmodule BezgelorWorld.E2E.ClientSessionTest do
     {client, _} = TestClient.expect(client, :server_resurrection_show)
 
     # Wake Here (ClientResurrectAccept, ResurrectionType 1).
+    Process.sleep(600)
     client = TestClient.send_packet(client, :client_resurrect_accept, <<player::little-32, 1::little-32>>)
     {client, alive} = TestClient.expect(client, :server_entity_death_state, 30_000)
     assert <<^player::little-32, _::binary>> = alive
