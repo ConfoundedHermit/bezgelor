@@ -6415,9 +6415,14 @@ defmodule BezgelorWorld.Zone.Instance do
             state = ServiceHooks.took_hit(state, guid)
 
             state =
-              if health < entity.health,
-                do: state |> CommandHooks.damaged(guid) |> cancel_unstuck(guid),
-                else: state
+              if health < entity.health do
+                state
+                |> CommandHooks.damaged(guid)
+                |> cancel_unstuck(guid)
+                |> ActivityHooks.player_damaged(guid, attacker, &script_effect/2)
+              else
+                state
+              end
 
             BezgelorWorld.Zone.EventHooks.player_damaged(
               state,
