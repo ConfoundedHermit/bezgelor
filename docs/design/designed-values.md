@@ -1302,6 +1302,17 @@ Within each area the most gameplay-relevant entries come first.
   tooltips say the same ("closest enemy and the enemies near it"), and three reports. Where:
   `spell/caster.ex` `circle_at_proxy_target/3`, `config :bezgelor_world, :proxy_circle_at_target`.
   Status: derived, on.
+- **A Soldier's SWAT tool hits round the unit it is thrown at** (2026-12-11, issue 992, reports 270, 1381, 1884,
+  1907, 1960). The Burrow Buster Grenade (28564, "SWAT: Fire in the Hole", path mission 1028) has no
+  Spell4Telegraph row; its damage (effect 50106) aims at telegraph targets only (0x4) and its Spell4AoeTarget
+  constraints are 10 targets within 10 m. With no shape and no point it hit nothing: 12 characters started the
+  mission on production and none finished it. With `:swat_tool_circle` (on by default) a player's cast of a SWAT
+  tool spell (`path_mission_targets.json`, type SWAT) with no telegraph takes its constraints circle round the unit
+  the player targeted, that unit counted in it, or round the Soldier with no target. SWAT missions 1148 and
+  1889 have tools of the same shape in the client data (not tested separately); 2336's tool is a 30 degree cone and
+  is not changed. Basis: client data (the rows
+  above) and the mission's text; where the client throws the grenade without a target is ours. Where:
+  `spell/caster.ex` `circle_at_proxy_target/3`, `BezgelorData.Paths.swat_tool_spell?/1`. Status: derived, on.
 - **Effect base value: the client's formula, truncated.** The formula itself
   is the client's (`EffectValue` 0x140565600, checked by the client
   differential: stat part rounded half away from zero, level budget for
