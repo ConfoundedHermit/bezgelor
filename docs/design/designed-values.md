@@ -3928,6 +3928,13 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   `quest/zone_abilities.ex`); a cast within 10 m (our reach, the spell's is 35 m) counts the nearest citizen, who
   then goes from that player's view. Burning buildings are not modelled. Switch: `config :bezgelor_world,
   fire_extinguisher: false`. Status: designed, client check pending.
+- **Designed link: You Can Run... (5257), Gambler's Glue.** Ric Longchanks (Creature2 21646)
+  has no activate spell or prompt for the glue step (QuestObjective 7722). Spell4 29062
+  is named Gambler's Glue, has a player tooltip and 32 m targetMaxRange, and no table
+  grants it. The objective's TargetGroup 7595 and the spell's cast group 12687 both name Ric.
+  After the talk step (7721), the tracker offers 29062. One cast in reach counts the glue step
+  without hiding Ric. This is a progression rule, not a recreation of the retail chase.
+  Code: `quest/zone_abilities.ex` `@designed`. Status: designed, client check pending.
 - **A Sticky Situation (5101): the tank is also located from the honey** (2026-12-08, reports 705, 1975). 7536 is
   done also inside WorldLocation2 15700 (radius 50), the quest's own marker for the clear and escort steps, not only
   at its 1 m marker 37 m away. `designed_quest_areas.json`. Status: derived, not checked in a client.
