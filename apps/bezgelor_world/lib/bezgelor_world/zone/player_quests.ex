@@ -632,7 +632,29 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
     # Loftite Crystals of "By Leaps and Bounds" (faction 219, not attackable)
     # are collected "by jumping through" them, never killed.
     {info, drops} = give_drops(info, creature_id)
-    {info, out ++ drops}
+    {info, defence} = credit_exo_lab_defence(info, creature_id)
+    {info, out ++ drops ++ defence}
+  end
+
+  # Last One In, Shut the Door (4853) uses a location stand-in for each defence. A player
+  # can finish using either console without moving, so its successful activation also
+  # counts at that console when the quest's location fallback includes the room.
+  defp credit_exo_lab_defence(info, creature_id) do
+    consoles = %{18_341 => {6_751, 13_337}, 18_342 => {6_852, 13_338}}
+
+    with {objective_id, location_id} <- consoles[creature_id],
+         match? = fn
+           4_853, %{id: ^objective_id, locations: locations} = objective ->
+             location_id in locations and ObjectiveRules.event_stand_in?(objective)
+
+           _, _ ->
+             false
+         end,
+         {:ok, _, [_ | _]} = result <- QuestLog.objective_update_matching(log(info), match?, 1) do
+      run(info, :activate, creature_id, result)
+    else
+      _ -> {info, []}
+    end
   end
 
   @doc """
