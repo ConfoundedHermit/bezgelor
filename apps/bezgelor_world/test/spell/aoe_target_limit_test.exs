@@ -274,10 +274,25 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
 
     # The grenade is a missile: the units it takes are hit on impact (`{:impact, ms, guid, landed, blocked}`).
     hit =
-      for {:impact, _ms, guid, _landed, _blocked} <- channel(28_564, soldier, [burrow, near, far], burrow.guid),
+      for {:impact, _ms, guid, _landed, _blocked} <-
+            channel(28_564, soldier, [burrow, near, far], burrow.guid),
           do: guid
 
     assert Enum.sort(hit) == Enum.sort([burrow.guid, near.guid])
+  end
+
+  # The real burrow (creature 20627, faction 219, a quest objective unit), not a hostile stand-in.
+  test "the Burrow Buster Grenade (28564) hits a real Canimid Burrow (20627)" do
+    soldier = player(0x2000_0001, 1, @pos)
+    base = creature(0x4000_0021, at(8.0, 0.0), 219)
+    burrow = %{base | creature_id: 20_627}
+
+    hit =
+      for {:impact, _ms, guid, _landed, _blocked} <-
+            channel(28_564, soldier, [burrow], burrow.guid),
+          do: guid
+
+    assert hit == [burrow.guid]
   end
 
   test "a spell without constraints (Nullifier 70757) still takes every unit in its shape" do

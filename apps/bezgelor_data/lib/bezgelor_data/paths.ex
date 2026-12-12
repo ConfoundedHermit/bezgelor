@@ -332,10 +332,30 @@ defmodule BezgelorData.Paths do
         do: creature
   end
 
+  @doc """
+  Every creature a Soldier Assassinate or SWAT mission asks the player to kill (the target row's
+  `creature2Id` and the creatures of its target group): the Canimid Burrows of "SWAT: Fire in the
+  Hole" are one, though their faction is Friendly To All.
+  """
+  @spec soldier_kill_targets() :: MapSet.t(non_neg_integer())
+  def soldier_kill_targets do
+    for table <- [:path_soldier_swats, :path_soldier_assassinates],
+        row <- Store.list(table),
+        creature <- [
+          Map.get(row, :creature2Id, 0) | target_group_creatures(Map.get(row, :targetGroupId, 0))
+        ],
+        creature > 0,
+        into: MapSet.new(),
+        do: creature
+  end
+
   @doc "Every creature a Soldier holdout spawns for the player to protect."
   @spec holdout_defenders() :: MapSet.t(non_neg_integer())
   def holdout_defenders do
-    for {_mission, h} <- targets().holdouts, creature <- h.defend || [], into: MapSet.new(), do: creature
+    for {_mission, h} <- targets().holdouts,
+        creature <- h.defend || [],
+        into: MapSet.new(),
+        do: creature
   end
 
   @doc """
@@ -395,7 +415,10 @@ defmodule BezgelorData.Paths do
   @doc "Is this Spell4 the tool spell of a Soldier SWAT mission (the grenade, the launcher)?"
   @spec swat_tool_spell?(non_neg_integer()) :: boolean()
   def swat_tool_spell?(spell4_id),
-    do: Enum.any?(targets().soldier, fn {_id, m} -> m.type_name == "SWAT" and m.spell == spell4_id end)
+    do:
+      Enum.any?(targets().soldier, fn {_id, m} ->
+        m.type_name == "SWAT" and m.spell == spell4_id
+      end)
 
   @doc "The non-holdout Soldier mission whose beacon is this creature, or nil."
   @spec soldier_mission_for_beacon(non_neg_integer()) :: non_neg_integer() | nil
