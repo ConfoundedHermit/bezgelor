@@ -49,6 +49,10 @@ defmodule BezgelorWorld.Quest.Abilities do
   quest's hidden objectives that want it: the three hidden digs of Sylvan Test of Spirit (7023,
   Spell4 38040 "Q7023 Dig"). Designed, docs/design/designed-values.md, "Quest abilities".
 
+  Supported quest items also get a shortcut while their objectives are open.
+  The shortcut uses an eligible item from the player's bags, rather than casting
+  its spell directly, so it keeps inventory checks and activation credit.
+
   Pure: `wanted/1` is the set of `{spell4_id, objective_id}` a quest log
   calls for; `packets/2` turns a change of that set into packets.
   """
@@ -60,6 +64,20 @@ defmodule BezgelorWorld.Quest.Abilities do
   @spell_success_types [11, 13, 35, 36]
 
   @proxy_effect 0x1A
+
+  # Visible use-item objectives with verified bag casts. The spell comes from
+  # ItemSpecial. The two Loftite Railgun variants share a shortcut.
+  @item_objectives %{
+    4849 => [6938, 12_639],
+    5205 => [7142],
+    6434 => [12_397],
+    6553 => [12_444],
+    6589 => [12_448],
+    6603 => [12_452],
+    6606 => [12_464],
+    7038 => [12_573],
+    7091 => [12_689]
+  }
 
   # Quest2's objective columns.
   @quest_objective_keys [
@@ -78,8 +96,8 @@ defmodule BezgelorWorld.Quest.Abilities do
 
   @doc """
   The shortcuts `log` calls for: unfinished SpellSuccess objectives of Accepted quests, and
-  unfinished objectives with a zone ability (`BezgelorWorld.Quest.ZoneAbilities`: "Call a
-  Greenbough Guardian", Spell4 34493 on QuestObjective 10392).
+  unfinished objectives with a zone ability (`BezgelorWorld.Quest.ZoneAbilities`) or
+  a supported quest item shortcut.
   """
   @spec wanted(QuestLog.t()) :: MapSet.t(shortcut())
   def wanted(log) do
@@ -88,17 +106,15 @@ defmodule BezgelorWorld.Quest.Abilities do
     for quest <- QuestLog.active(log),
         quest.state == accepted,
         {:ok, info} <- [Info.get(quest.id)],
-        {spell, o, index} <- objective_spells(quest.id, info),
+        {cast, o, index} <- objective_casts(quest.id, info),
         Enum.at(quest.objectives, index, 0) < Info.max_progress(o),
         QuestLog.can_update?(quest, info, o, index),
         into: MapSet.new(),
-        do: {tracked_spell(spell), o.id}
+        do: {shortcut_spell(cast), o.id}
   end
 
-  # `{spell, objective, index}` for each objective of a quest that has a quest ability: its
-  # SpellSuccess or zone ability spell (`objective_spell/1`), or a self-advancing quest spell
-  # that advances it (`self_advancing/2`).
-  defp objective_spells(quest_id, info) do
+  # `{cast, objective, index}` for each objective with a shortcut.
+  defp objective_casts(quest_id, info) do
     indexed = Enum.with_index(info.objectives)
 
     own =
@@ -111,7 +127,24 @@ defmodule BezgelorWorld.Quest.Abilities do
           index in indexes,
           do: {spell, target, index}
 
-    Enum.uniq(own ++ advancing)
+    item_casts =
+      for {o, index} <- indexed,
+          {spell, _} <- objective_items(o.id),
+          do: {{:item, spell}, o, index}
+
+    Enum.uniq(own ++ advancing ++ item_casts)
+  end
+
+  defp shortcut_spell({:item, spell}), do: spell
+  defp shortcut_spell(spell), do: tracked_spell(spell)
+
+  # These clickies have no ItemSpecial prerequisite. Leave gated items to the
+  # inventory handler, which also handles once-per-character completion gates.
+  defp objective_items(objective_id) do
+    for item_id <- Map.get(@item_objectives, objective_id, []),
+        %{spell4IdOnActivate: spell, prerequisiteIdGeneric00: 0}
+        when is_integer(spell) and spell > 0 <- [Store.get_item_special(item_id)],
+        do: {spell, item_id}
   end
 
   # ActivateEntity (5) objective whose `data` is a Spell4 that advances the objective's own quest
@@ -278,6 +311,22 @@ defmodule BezgelorWorld.Quest.Abilities do
   @spec allowed?(QuestLog.t(), non_neg_integer()) :: boolean()
   def allowed?(log, spell4_id),
     do: Enum.any?(wanted(log), fn {spell, _} -> spell == spell4_id end)
+
+  @doc "Whether an open shortcut is a spell cast or uses one of the given item IDs."
+  @spec cast_source(QuestLog.t(), non_neg_integer()) ::
+          :spell | {:item, nonempty_list(pos_integer())} | nil
+  def cast_source(log, spell4_id) do
+    Enum.reduce_while(wanted(log), nil, fn
+      {^spell4_id, objective_id}, _ ->
+        case for({^spell4_id, item_id} <- objective_items(objective_id), do: item_id) do
+          [] -> {:cont, :spell}
+          ids -> {:halt, {:item, ids}}
+        end
+
+      _, result ->
+        {:cont, result}
+    end)
+  end
 
   @doc """
   ServerQuestSpellShortcut packets (`{:player, opcode, binary}`, as
