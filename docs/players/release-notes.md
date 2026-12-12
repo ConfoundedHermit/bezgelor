@@ -5,14 +5,6 @@
 What changed in Bezgelor and in the Field Kit add-on, release by release, newest first. The Field
 Kit's News tab and the `/c news` command in the game show the latest of these.
 
-## 2026-12-12: Abilities respond faster in crowds
-
-### ⬆️ Improvements
-
-**World**
-
-- Abilities used near lots of players respond faster: the server now checks who an ability's area actually covers before working out each player's full details. (Community contribution)
-
 ## 2026-12-10: 1.2.1: Protogames Academy rebuilt: Super-Invulnotron and Seek-N-Slaughter reworked, Everstar Grove brought to life, a Discovery Stash, and 110 fixes
 
 ### ✨ New Features
