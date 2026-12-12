@@ -10,6 +10,7 @@ defmodule BezgelorWorld.Zone.FreedScanbotTest do
   """
   use BezgelorWorld.ScriptCase, async: false
 
+  alias BezgelorWorld.Test.SpellPacketDecode
   alias BezgelorWorld.Zone.Instance
 
   @scanbot 25_036
@@ -59,5 +60,71 @@ defmodule BezgelorWorld.Zone.FreedScanbotTest do
     assert record.objectives == [1]
     assert [{8495, {@scanbot, _key}, _at}] = record.used_units
     assert hidden, "the freed scanbot is still in view"
+  end
+
+  # Its visibility prerequisite (9918: its own bit in 8495 clear) takes it out for the player at once
+  # (`Zone.VisibilityGates.checklist_hidden/3`); the client is told 2 s later, once it has stood up
+  # (Default_Stand under 22665, its bit set) and the freeing spell (31094) has renamed it "Scanbot":
+  # its ChangeDisplayName row 57386 is listed for the scanbot in ServerSpellGo.
+  test "the freed scanbot stands up as Scanbot, then goes by its own gate", %{zone: zone} do
+    id = 72_900 + System.unique_integer([:positive])
+    conn = connection()
+    guid = enter(zone, conn, id: id, position: @spot, character: [level: 10, faction_id: 166])
+    unit = scanbot(zone)
+
+    {:ok, _} = Instance.quest_command(zone, guid, {:add, @quest_scanbots})
+    :ok = Instance.activate_unit(zone, guid, unit)
+
+    assert eventually(
+             fn -> quest_record(zone, guid, @quest_scanbots).objectives == [1] end,
+             5_000
+           )
+
+    {w, i} = zone
+    gated = :sys.get_state(Instance.via_tuple(w, i)).player_info[guid].gated_units
+    assert MapSet.member?(gated, unit), "the scanbot's own gate does not take it out"
+
+    # The client is told 2 s after the use (the used unit's record, system time).
+    [{8495, _key, used_at}] = quest_record(zone, guid, @quest_scanbots).used_units
+    assert_receive {:connection_message, {:hide_creature, ^unit}}, 4_000
+
+    assert System.system_time(:millisecond) - used_at >= 1_900,
+           "the scanbot went before its look played"
+
+    go =
+      for {:server_spell_go, data} <- collect_packets(100),
+          target <- SpellPacketDecode.go(data).targets,
+          target.unit_id == unit,
+          effect <- target.effects,
+          do: effect.spell4_effect_id
+
+    assert 57_386 in go, "the freeing spell's ChangeDisplayName row is not listed for the scanbot"
+  end
+
+  # Abandoned within those 2 s, the quest takes the bit and the used record with it: the delayed hide
+  # finds the scanbot neither gated nor spent, and it stays.
+  test "a scanbot freed just before the quest is abandoned stays in view", %{zone: zone} do
+    id = 72_900 + System.unique_integer([:positive])
+    conn = connection()
+    guid = enter(zone, conn, id: id, position: @spot, character: [level: 10, faction_id: 166])
+    unit = scanbot(zone)
+
+    {:ok, _} = Instance.quest_command(zone, guid, {:add, @quest_scanbots})
+    :ok = Instance.activate_unit(zone, guid, unit)
+
+    assert eventually(
+             fn -> quest_record(zone, guid, @quest_scanbots).objectives == [1] end,
+             5_000
+           )
+
+    Instance.quest_abandon(zone, guid, @quest_scanbots)
+    refute_receive {:connection_message, {:hide_creature, ^unit}}, 3_000
+
+    {w, i} = zone
+
+    refute MapSet.member?(
+             :sys.get_state(Instance.via_tuple(w, i)).player_info[guid].gated_units,
+             unit
+           )
   end
 end

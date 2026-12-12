@@ -1531,6 +1531,9 @@ defmodule BezgelorWorld.Zone.Instance do
     state = Map.put(state, :visibility_gates, VisibilityGates.index(zone_creatures))
     captives = TremorRidgeCages.index(state.zone_id, zone_creatures)
     state = Map.put(state, :tremor_ridge_captives, captives)
+
+    # And units a player no longer sees once their own checklist bit is set (a freed scanbot).
+    state = Map.put(state, :checklist_gates, VisibilityGates.checklist_index(zone_creatures))
     # Units only one faction sees: the derived returns of the one-way ships.
     state = Map.put(state, :faction_limited, VisibilityGates.faction_limited(zone_creatures))
 
@@ -3185,6 +3188,12 @@ defmodule BezgelorWorld.Zone.Instance do
 
     {:noreply, state}
   end
+
+  # A done unit's look has played (`hide_spent_unit/4`, `show_gate_changes/5`): it goes if it is
+  # still spent, or still out by its gate.
+  def handle_info({:done_look_over, guid, unit_id}, state),
+    do:
+      {:noreply, state |> hide_spent_unit(guid, unit_id, true) |> hide_gated_unit(guid, unit_id)}
 
   def handle_info({:spell_queued, guid, channel}, state) do
     now = System.monotonic_time(:millisecond)
@@ -8374,7 +8383,8 @@ defmodule BezgelorWorld.Zone.Instance do
   # The captive goes from the player's view when it is spent (`hide_spent_unit/3`), and
   # its trap with it: the trap stays hidden as long as the captive does (`refresh_hidden/2`).
   defp captive_freed(state, guid, captive_id, traps) do
-    state = hide_spent_unit(state, guid, captive_id)
+    # (The cheer was the wait: no second one for a look of its own.)
+    state = hide_spent_unit(state, guid, captive_id, true)
 
     with %{connection: connection, hidden_units: hidden} = info <-
            Map.get(state.player_info, guid),
@@ -9021,14 +9031,22 @@ defmodule BezgelorWorld.Zone.Instance do
   # an NPC credited by talking to it stays. `refresh_hidden/2` shows it again when
   # something can use it once more (a quest taken again, a path mission, a quest it
   # gives) or when its next life begins (`unit_key/3`).
-  defp hide_spent_unit(state, guid, unit_id) do
+  #
+  # A unit the client gives a look of its own for done (`PlayerQuests.done_look?/1`: the freed
+  # Trapped Scanbot stands up and the freeing spell renames it) goes @done_look_ms later, so the
+  # player sees it (`now?` false; `{:done_look_over, ...}` checks it again and hides it). Designed
+  # (docs/design/designed-values.md, "A spent unit stays hidden for that player").
+  @done_look_ms 2_000
+
+  defp hide_spent_unit(state, guid, unit_id, now? \\ false) do
     with %{connection: connection} = info <- Map.get(state.player_info, guid),
          # A vehicle the player sits in stays until they get off (`leave_vehicle/2`).
          false <- match?(%{guid: ^unit_id}, Map.get(info, :vehicle)),
          %Entity{} = entity <- Map.get(state.entities, guid),
          creature_id when is_integer(creature_id) <- visible_creature_id(state, entity, unit_id),
          true <- unit_done?(state, guid, unit_id, creature_id),
-         false <- unit_casting?(state, unit_id) do
+         false <- unit_casting?(state, unit_id),
+         :now <- if(now? or not PlayerQuests.done_look?(creature_id), do: :now, else: :later) do
       if connection in BezgelorWorld.CreatureViewers.viewers(unit_id) do
         {:ok, writer} =
           ServerEntityDestroy.write(%ServerEntityDestroy{guid: unit_id}, PacketWriter.new())
@@ -9061,7 +9079,12 @@ defmodule BezgelorWorld.Zone.Instance do
         | player_info: Map.put(state.player_info, guid, Map.put(info, :hidden_units, hidden))
       }
     else
-      _ -> state
+      :later ->
+        Process.send_after(self(), {:done_look_over, guid, unit_id}, @done_look_ms)
+        state
+
+      _ ->
+        state
     end
   end
 
@@ -9329,11 +9352,20 @@ defmodule BezgelorWorld.Zone.Instance do
 
       faction = Map.get(Map.get(info, :character) || %{}, :faction_id)
 
+      log = Map.get(info, :quests) || QuestLog.new()
+
       new =
         VisibilityGates.hidden(
           state.zone_creatures,
           Map.get(state, :visibility_gates, %{}),
-          Map.get(info, :quests) || QuestLog.new()
+          log
+        )
+        |> MapSet.union(
+          VisibilityGates.checklist_hidden(
+            state.zone_creatures,
+            Map.get(state, :checklist_gates, %{}),
+            log
+          )
         )
         |> MapSet.union(
           VisibilityGates.faction_hidden(Map.get(state, :faction_limited, %{}), faction)
@@ -9359,16 +9391,12 @@ defmodule BezgelorWorld.Zone.Instance do
     back = MapSet.difference(old, new)
     spent = Map.get(info, :hidden_units, MapSet.new())
 
+    # A unit out by its own checklist bit with a look of its own for done (the freed scanbot) goes
+    # once that look has played, as a spent one does (`hide_spent_unit/4`).
     for unit_id <- gone do
-      if connection in BezgelorWorld.CreatureViewers.viewers(unit_id) do
-        {:ok, writer} =
-          ServerEntityDestroy.write(%ServerEntityDestroy{guid: unit_id}, PacketWriter.new())
-
-        Connection.send_packet(connection, :server_entity_destroy, PacketWriter.to_binary(writer))
-        BezgelorWorld.CreatureViewers.remove(unit_id, connection)
-      end
-
-      send(connection, {:hide_creature, unit_id})
+      if done_look_gate?(state, unit_id),
+        do: Process.send_after(self(), {:done_look_over, info.guid, unit_id}, @done_look_ms),
+        else: hide_from_view(connection, unit_id)
     end
 
     for unit_id <- back,
@@ -9386,6 +9414,39 @@ defmodule BezgelorWorld.Zone.Instance do
         "[Quest] #{info.guid} visibility gates: #{MapSet.size(gone)} units hidden, #{MapSet.size(back)} shown (zone #{state.zone_id})"
       )
     end
+  end
+
+  defp hide_from_view(connection, unit_id) do
+    if connection in BezgelorWorld.CreatureViewers.viewers(unit_id) do
+      {:ok, writer} =
+        ServerEntityDestroy.write(%ServerEntityDestroy{guid: unit_id}, PacketWriter.new())
+
+      Connection.send_packet(connection, :server_entity_destroy, PacketWriter.to_binary(writer))
+      BezgelorWorld.CreatureViewers.remove(unit_id, connection)
+    end
+
+    send(connection, {:hide_creature, unit_id})
+  end
+
+  defp done_look_gate?(state, unit_id) do
+    case Creatures.get(state.zone_creatures, unit_id, now()) do
+      %{entity: %Entity{creature_id: creature_id}} when is_integer(creature_id) ->
+        Map.has_key?(Map.get(state, :checklist_gates, %{}), creature_id) and
+          PlayerQuests.done_look?(creature_id)
+
+      _ ->
+        false
+    end
+  end
+
+  # The delayed hide of a unit out by its gate (`show_gate_changes/5`), if it still is.
+  defp hide_gated_unit(state, guid, unit_id) do
+    with %{connection: connection} = info <- Map.get(state.player_info, guid),
+         true <- gated?(info, unit_id) do
+      hide_from_view(connection, unit_id)
+    end
+
+    state
   end
 
   defp gated?(info, unit_id),

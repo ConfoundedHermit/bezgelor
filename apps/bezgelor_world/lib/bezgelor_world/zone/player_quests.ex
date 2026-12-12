@@ -2347,6 +2347,28 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
     end
   end
 
+  @doc """
+  Does the client give the unit of `creature_id` a look of its own once its checklist bit is set:
+  one of its Creature2 animation priorities (`prerequisiteIdPriority00` to `04`) reads the bit?
+  The Trapped Scanbot (25036) stands up: Default_Stand (ModelSequence 150) under 22665, the bit
+  set, in place of its base pose (210, Default_BasePose).
+  """
+  @spec done_look?(non_neg_integer()) :: boolean()
+  def done_look?(creature_id) do
+    case BezgelorData.Store.get_creature_full(creature_id) do
+      {:ok, creature} ->
+        Enum.any?(0..4, fn i ->
+          case Map.get(creature, :"prerequisiteIdPriority0#{i}") do
+            id when is_integer(id) and id > 0 -> prerequisite_reads_bit?(id, 4)
+            _ -> false
+          end
+        end)
+
+      _ ->
+        false
+    end
+  end
+
   defp prerequisite_reads_bit?(_id, 0), do: false
 
   defp prerequisite_reads_bit?(id, depth) do
