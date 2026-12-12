@@ -4531,6 +4531,13 @@ Incorruptible 657, whose Bio-Phage Illusions come with the Bio-Phage effect.
   receiver has no location in Quest2, so it stands beside the giver 48664, the generator's existing 'guess' rule (the
   same creature is the receiver of a level 22 Illium quest, which this also places). Status: designed (positions),
   derived (markers), guess (the receiver).
+- **Dominion Special Delivery supplies are picked up by walking up to them** (2026-12-10, report 2227).
+  All three supply templates in TargetGroup 6286 have Creature2 `questAnimStateId` 5837 and the UI flag that
+  suppresses their activate spell if that quest is inactive. A Dominion player holding 9105 does not meet
+  the client-side check. While objective 16448 is open, walking within 1 m of a supply's hit radius and
+  1.5 m of its ground height counts one pickup. It disappears for that player just as after a click. The
+  Exile quest 5837 still uses the normal click on the same supplies. Status: derived (client gate), designed
+  (movement pickup).
 - **"Rock 'Em Shock 'Em" (9645) has its Game Facilitator** (2026-12-06, player reports 1181, 1272 and 1402). A
   Shade's Eve quest of level 10 in Thayd (Exile) that repeats (`questRepeatPeriodEnum` 1) and whose Quest2 zone (WorldZone 1)
   is no levelling zone, so no rule placed it: it joins `PLACED_REPEATABLES` and `EXTRA_QUESTS` (world 51). Its giver

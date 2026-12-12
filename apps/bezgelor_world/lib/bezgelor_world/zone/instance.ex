@@ -8350,7 +8350,8 @@ defmodule BezgelorWorld.Zone.Instance do
     cond do
       ObjectiveRules.scenery_object?(creature_id) or
         ObjectiveRules.touch_collectable?(creature_id) or
-          ObjectiveRules.tower_loftite_crystal?(creature_id) ->
+          ObjectiveRules.tower_loftite_crystal?(creature_id) or
+          ObjectiveRules.stand_in_pickup?(creature_id) ->
         hide_spent_unit(state, guid, unit_id)
 
       (traps = trap_units(state, position, unit_id)) != [] ->
@@ -8945,6 +8946,10 @@ defmodule BezgelorWorld.Zone.Instance do
 
   defp inert_unit_trigger(creature_id) do
     cond do
+      ObjectiveRules.stand_in_pickup?(creature_id) ->
+        # The supply rows' 1 m activation reach past the unit and a ground-level height.
+        {PassThrough.hit_radius(creature_id) + 1.0, 1.5}
+
       ObjectiveRules.pass_through_unit?(creature_id) or
         ObjectiveRules.stand_in_step(creature_id) != nil or
           MapSet.member?(ObjectiveRules.touch_collectables(), creature_id) ->
