@@ -71,7 +71,7 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   """
 
   alias BezgelorData.Store
-  alias BezgelorWorld.Quest.{Info, ObjectiveRules, QuestLog, Relations}
+  alias BezgelorWorld.Quest.{Decontamination, Info, ObjectiveRules, QuestLog, Relations}
   alias BezgelorWorld.Spell.Prerequisite
 
   @accepted 1
@@ -112,20 +112,29 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @spec shut_prop?(non_neg_integer() | nil) :: boolean()
   def shut_prop?(creature_id), do: creature_id in @shut_props
 
-  @doc "The gate of each creature id of `zone_creatures` that has one the server applies: `%{creature_id => prerequisite_id}`."
-  @spec index(map()) :: %{non_neg_integer() => non_neg_integer() | tuple()}
-  def index(%{creatures: creatures}) do
-    creatures
-    |> Map.values()
-    |> Enum.map(&creature_id/1)
-    |> Enum.uniq()
-    |> Enum.flat_map(fn id ->
-      case gate(id) do
-        nil -> []
-        prerequisite -> [{id, prerequisite}]
-      end
-    end)
-    |> Map.new()
+  @doc "Index the quest gates by creature id and Decontamination's caged scene props by unit id."
+  @spec index(map()) :: %{
+          optional(non_neg_integer()) => non_neg_integer() | tuple(),
+          optional(:decontamination_occupants) => map()
+        }
+  def index(%{creatures: creatures} = zone_creatures) do
+    gates =
+      creatures
+      |> Map.values()
+      |> Enum.map(&creature_id/1)
+      |> Enum.uniq()
+      |> Enum.flat_map(fn id ->
+        case gate(id) do
+          nil -> []
+          prerequisite -> [{id, prerequisite}]
+        end
+      end)
+      |> Map.new()
+
+    case Decontamination.index(zone_creatures) do
+      occupants when map_size(occupants) == 0 -> gates
+      occupants -> Map.put(gates, :decontamination_occupants, occupants)
+    end
   end
 
   def index(_zone_creatures), do: %{}
@@ -215,6 +224,13 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   stands in for a copy the zone does not have (`stand_ins/3`).
   """
   @spec hidden(map(), map(), struct()) :: MapSet.t()
+  def hidden(zone_creatures, %{decontamination_occupants: occupants} = gates, log) do
+    # The prisoners are scenery, not objective targets or stand-ins for other NPCs.
+    zone_creatures
+    |> hidden(Map.delete(gates, :decontamination_occupants), log)
+    |> MapSet.union(Decontamination.hidden(occupants, log))
+  end
+
   def hidden(_zone_creatures, gates, _log) when map_size(gates) == 0, do: MapSet.new()
 
   def hidden(
