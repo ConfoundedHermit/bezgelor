@@ -8,7 +8,7 @@ defmodule BezgelorWorld.DesignedSpawnsTest do
 
   alias BezgelorData.Store
   alias BezgelorWorld.DesignedSpawns
-  alias BezgelorWorld.Quest.{Info, Relations}
+  alias BezgelorWorld.Quest.{ClientActivation, Info, Relations}
   alias BezgelorWorld.Sweep.Scope
   alias BezgelorWorld.Zone.Creatures
 
@@ -571,6 +571,68 @@ defmodule BezgelorWorld.DesignedSpawnsTest do
       # the ring the tool places top-ups on is at most 12 m from the marker's centre
       assert nearest <= 12.5,
              "marker #{id}: the nearest Loose Rock is #{Float.round(nearest, 1)} m from its centre"
+    end
+  end
+
+  test "the Celestion daily Weed Zapper (8772) has its giver in Woodhaven" do
+    assert ClientActivation.dialog(31_494, %{}) == [{:new, 8772}]
+    assert {:ok, info} = Info.get(8772)
+    assert Info.communicator_received?(info)
+
+    assert {:ok, defs, _designed} = Creatures.world_spawn_defs(51)
+    assert [serge] = Enum.filter(defs, &(&1.creature_id == 31_494))
+    assert %{designed: true, quest_id: 8772, area_id: 1570} = serge
+    assert serge.position == [946.0, -954.5, -2284.0]
+  end
+
+  test "the Ellevar daily De-Probing Time (8968) has its giver at the De-Probing Center" do
+    assert ClientActivation.dialog(51_166, %{}) == [{:new, 8968}]
+    assert 51_166 in Relations.receivers(8968)
+
+    assert {:ok, defs, _designed} = Creatures.world_spawn_defs(22)
+    assert [lutton] = Enum.filter(defs, &(&1.creature_id == 51_166))
+    assert %{designed: true, quest_id: 8968, area_id: 1959} = lutton
+    assert lutton.position == [-1621.0, -731.5, -3800.0]
+  end
+
+  test "the Ellevar daily The Hottest Fashions (9427) has its giver in Larallen Lowlands" do
+    assert ClientActivation.dialog(58_644, %{}) == [{:new, 9427}]
+    assert Relations.receivers(9427) == [58_645]
+
+    assert {:ok, defs, _designed} = Creatures.world_spawn_defs(22)
+
+    assert [alexxa] = Enum.filter(defs, &(&1.creature_id == 58_644))
+    assert %{designed: true, quest_id: 9427, area_id: 410} = alexxa
+    assert alexxa.position == [-2956.0, -754.75, -2714.0]
+
+    assert Enum.any?(defs, &(&1.creature_id == 58_645 and &1.area_id == 410))
+  end
+
+  test "Ellevar's daily quest givers return after an Exile kills them" do
+    {_count, cs} = Creatures.load_spawns(Creatures.new(22), [])
+    exile = %{type: :player, faction: 167}
+    now = System.monotonic_time(:millisecond)
+
+    for id <- [51_166, 58_644] do
+      assert [{guid, %{entity: entity}}] =
+               Enum.filter(cs.creatures, fn {_guid, c} -> c.entity.creature_id == id end)
+
+      assert BezgelorWorld.Faction.units_hostile?(exile, entity)
+
+      assert {{:ok, :killed, _}, dead} =
+               Creatures.damage(cs, guid, 0x2000_0001, entity.health, now)
+
+      assert %{respawn_timer: timer} = dead.creatures[guid]
+      assert is_reference(timer), "creature #{id} must schedule a respawn"
+      assert is_integer(Process.cancel_timer(timer))
+
+      despawned = Creatures.despawn_corpse(dead, guid)
+      assert %{despawned: true} = despawned.creatures[guid]
+
+      alive = Creatures.respawn(despawned, guid)
+      assert Creatures.targetable?(alive, guid)
+      assert alive.creatures[guid].entity.position == entity.position
+      assert alive.creatures[guid].entity.health == entity.health
     end
   end
 
