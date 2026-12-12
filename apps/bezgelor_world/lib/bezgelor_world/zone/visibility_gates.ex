@@ -179,8 +179,7 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @doc "The visibility prerequisite of Creature2 `creature_id` when the server applies it (see the moduledoc), else nil."
   @spec gate(non_neg_integer() | nil) ::
           non_neg_integer()
-          | {:objective_active | :checklist_clear | :checklist_set, non_neg_integer(),
-             non_neg_integer()}
+          | {:objective_active | :checklist_clear | :checklist_set, non_neg_integer(), non_neg_integer()}
           | {:quest_held, non_neg_integer()}
           | {:from_step, non_neg_integer(), non_neg_integer()}
           | {:not, non_neg_integer()}
@@ -430,8 +429,7 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @doc "Does a player with quest log `log` see units of a creature whose gate is `prerequisite`?"
   @spec shown?(
           non_neg_integer()
-          | {:objective_active | :checklist_clear | :checklist_set, non_neg_integer(),
-             non_neg_integer()}
+          | {:objective_active | :checklist_clear | :checklist_set, non_neg_integer(), non_neg_integer()}
           | {:quest_held, non_neg_integer()}
           | {:from_step, non_neg_integer(), non_neg_integer()}
           | {:not, non_neg_integer()},
