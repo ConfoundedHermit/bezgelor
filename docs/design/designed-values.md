@@ -2689,6 +2689,12 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
 
 ## Quests
 
+- **Exile Status Report in Greyshore** (2026-12-11). Creature2 51022 says "Read" and its activate spell is gated
+  on completing "Girrok Ate My Status Report" (8964, Prerequisite 20950). The cast now shows the authored Greyshore
+  report (LocalizedText 464282) to the reader only. A default story panel tagged Paper for 10 seconds is our choice, based
+  on the most common duration for that style and window in StoryPanel.tbl. There is no evidence the document is
+  consumed or gives a reward, so it can be read again. Status: inferred text association, designed presentation.
+
 - **A walking player's used-up units are looked at again at most once a second** (2026-12-08). A unit hidden from a
   player because they used it comes back when it is of use again; some reasons no quest update announces (a record
   running out, the unit's next life, a public event objective starting). Movement is what notices these, at most once
