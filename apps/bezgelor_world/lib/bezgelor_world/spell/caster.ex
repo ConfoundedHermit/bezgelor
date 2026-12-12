@@ -3113,7 +3113,7 @@ defmodule BezgelorWorld.Spell.Caster do
   # degrees or none), else nil.
   defp circle_of_constraints(cast, at) do
     case Store.spell4_aoe_target_constraints(cast.spell4.id) do
-      %{maxRange: max, angle: angle} when is_number(max) and max > 0 and (angle || 360) == 360 ->
+      %{maxRange: max, angle: angle} when is_number(max) and max > 0 and (is_nil(angle) or angle == 360) ->
         Map.put(cast, :ground_position, at)
 
       _ ->
