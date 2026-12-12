@@ -339,19 +339,11 @@ defmodule BezgelorWorld.Vendor do
     match?({:ok, _}, Store.get_vendor_by_creature(creature_id)) and
       not (service_npc?(creature_id) and nothing_to_sell?(creature_id)) and
       not (window_npc?(creature_id) and not known_stock?(creature_id)) and
-      not (stylists_enabled?() and stylist?(creature_id) and not known_stock?(creature_id))
+      not (stylist?(creature_id) and not known_stock?(creature_id))
   rescue
     # (the tables not loaded)
     ArgumentError -> false
   end
-
-  @doc """
-  Whether the stylists' appearance window is on. It ships off (the owner's call, 2026-12-09: Stylists wait
-  behind a switch): `config :bezgelor_world, stylists_enabled: true` turns it on. Off, a stylist is a vendor
-  as before and a saved look is dropped.
-  """
-  @spec stylists_enabled?() :: boolean()
-  def stylists_enabled?, do: Application.get_env(:bezgelor_world, :stylists_enabled, false) == true
 
   # Creature2 activationFlags 0x1000: the appearance change (stylist) activation.
   @stylist_activation 0x1000

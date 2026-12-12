@@ -66,9 +66,6 @@ config :bezgelor_world, start_server: false
 # Designed quest links that ship off (the tests of Outing the Mole need its scan).
 config :bezgelor_world, mole_reading: true
 
-# Stylists ship off (the tests of the appearance window need them on; one test checks the switch itself).
-config :bezgelor_world, stylists_enabled: true
-
 # The realm monitor polls the database from its own process; tests own their connections.
 config :bezgelor_world, start_realm_monitor: false
 
