@@ -63,4 +63,17 @@ defmodule BezgelorProtocol.TransmatCoordinatesTest do
     refute item(character, 47769, 504) in packets
     refute item(character, 47768, 504) in packets
   end
+
+  test "a cast from slot 504 is the Illium teleport once it is learned, and nothing before (issue 916)", %{
+    character: character
+  } do
+    session = %{character_id: character.id}
+
+    assert BezgelorProtocol.Handler.CastSpellHandler.ability_at(session, 504) == nil
+
+    {:ok, _} = Collections.learn_character_spell(character.id, @illium, "spell")
+
+    assert BezgelorProtocol.Handler.CastSpellHandler.ability_at(session, 504) == 47769
+    assert BezgelorProtocol.Handler.CastSpellHandler.ability_at(session, 503) == nil
+  end
 end

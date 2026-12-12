@@ -191,7 +191,7 @@ defmodule BezgelorProtocol.Handler.CastSpellHandler do
 
       ZoneInstance.cast_spell({world_id, session[:instance_id] || 1}, guid, request)
     else
-      _ -> Logger.debug("[Cast] Ignoring cast for unknown ability slot #{cast.bag_index}")
+      _ -> Logger.warning("[Cast] Ignoring cast for unknown ability slot #{cast.bag_index}")
     end
 
     {:ok, state}
@@ -240,13 +240,20 @@ defmodule BezgelorProtocol.Handler.CastSpellHandler do
 
   # Class abilities fill the Ability slots from 0, mount spells from
   # AbilityPackets.mount_slot_base(), the recall spells (the Recall button, Recall: House,
-  # the housing bar's Escape) from AbilityPackets.system_slot_base().
+  # the housing bar's Escape) from AbilityPackets.system_slot_base(), and the teleports a
+  # Transmat Coordinates item taught at their fixed slots (503 Thayd, 504 Illium), for a
+  # character that has learned them (issue 916).
   @doc false
   def ability_at(session, bag_index) do
     mount_base = AbilityPackets.mount_slot_base()
     system_base = AbilityPackets.system_slot_base()
+    transmat = AbilityPackets.transmat_base_at(bag_index)
 
     cond do
+      transmat != nil ->
+        if transmat in AbilityPackets.transmat_abilities(%{id: session[:character_id]}),
+          do: transmat
+
       bag_index >= system_base ->
         Enum.at(AbilityPackets.system_abilities(), bag_index - system_base)
 
