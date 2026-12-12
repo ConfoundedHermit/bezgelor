@@ -90,6 +90,7 @@ defmodule BezgelorWorld.Zone.Instance do
   alias BezgelorWorld.Zone.SpeedPads
   alias BezgelorWorld.Zone.Summons
   alias BezgelorWorld.Zone.Traps
+  alias BezgelorWorld.Zone.TremorRidgeCages
   alias BezgelorWorld.Zone.VisibilityGates
   alias BezgelorWorld.Quest.ObjectiveRules
   alias BezgelorWorld.Zone.Arrival
@@ -1523,6 +1524,8 @@ defmodule BezgelorWorld.Zone.Instance do
     state = index_inert_units(%{state | zone_creatures: zone_creatures})
     # Creatures that only some quest states show (Zone.VisibilityGates).
     state = Map.put(state, :visibility_gates, VisibilityGates.index(zone_creatures))
+    captives = TremorRidgeCages.index(state.zone_id, zone_creatures)
+    state = Map.put(state, :tremor_ridge_captives, captives)
     # Units only one faction sees: the derived returns of the one-way ships.
     state = Map.put(state, :faction_limited, VisibilityGates.faction_limited(zone_creatures))
 
@@ -3169,6 +3172,18 @@ defmodule BezgelorWorld.Zone.Instance do
   # A freed captive's cheer is over (`passed_unit_spent/5`).
   def handle_info({:captive_freed, guid, captive_id, traps}, state),
     do: {:noreply, captive_freed(state, guid, captive_id, traps)}
+
+  def handle_info({:tremor_ridge_escape, guid, captive, escape}, state) do
+    state =
+      if get_in(state.player_info, [guid, :tremor_ridge_escapes, captive]) == escape do
+        update_in(state.player_info[guid].tremor_ridge_escapes, &Map.delete(&1, captive))
+        |> refresh_gates(guid)
+      else
+        state
+      end
+
+    {:noreply, state}
+  end
 
   def handle_info({:spell_queued, guid, channel}, state) do
     now = System.monotonic_time(:millisecond)
@@ -7549,8 +7564,9 @@ defmodule BezgelorWorld.Zone.Instance do
   end
 
   # Run a PlayerQuests function for a player and send what it produced. Its
-  # level (which experience can raise) is kept on the entity too.
-  defp update_quests(state, guid, fun) do
+  # level (which experience can raise) is kept on the entity too. An activation can
+  # start a visual after its progress packet but before quest visibility changes.
+  defp update_quests(state, guid, fun, after_credit \\ nil) do
     with %{} = info <- Map.get(state.player_info, guid),
          %Entity{} = entity <- Map.get(state.entities, guid) do
       {info, outbound} =
@@ -7589,6 +7605,7 @@ defmodule BezgelorWorld.Zone.Instance do
         {:all, opcode, data} -> send_to_players(state, opcode, data, nil)
       end)
 
+      state = if after_credit, do: after_credit.(state, old_quests, info[:quests]), else: state
       state = ScriptHooks.quests_changed(state, guid, old_quests, info[:quests], &script_effect/2)
       state = objective_teleports(state, guid, old_quests, info[:quests])
       state = PathHooks.quests_changed(state, guid, old_quests, info[:quests], &script_effect/2)
@@ -7932,7 +7949,16 @@ defmodule BezgelorWorld.Zone.Instance do
     state
     |> update_quests(
       guid,
-      activated.(&PlayerQuests.activated(&1, &2, unit_key(state, unit_id, &2), bit))
+      activated.(fn info, creature_id ->
+        # An open Marauder Cage stays visible even after its usual used-unit timer expires.
+        if TremorRidgeCages.cage?(state.zone_id, creature_id) and
+             TremorRidgeCages.checked?(info.quests, creature_id, bit) do
+          {info, []}
+        else
+          PlayerQuests.activated(info, creature_id, unit_key(state, unit_id, creature_id), bit)
+        end
+      end),
+      &release_tremor_ridge_captive(&1, guid, unit_id, bit, &2, &3)
     )
     # Paths: Demolition / Rescue / ActivateChecklist missions. This is the credit for
     # units with an activate spell; spell-less units get it in plain_activation_credit.
@@ -7953,6 +7979,31 @@ defmodule BezgelorWorld.Zone.Instance do
     |> discovery_uncovered(guid, unit_id)
     |> tag_auras(guid, unit_id, quests)
     |> discovery_stash_opened(guid, unit_id)
+  end
+
+  # The quest update opens this client's cage. Play the co-located captive's escape before its
+  # new quest visibility gate takes effect. Neither the move nor the gate changes the shared NPC.
+  defp release_tremor_ridge_captive(state, guid, cage, bit, old_log, new_log) do
+    with %{entity: %{creature_id: creature_id, rotation: rotation}} <-
+           state.zone_creatures.creatures[cage],
+         true <- TremorRidgeCages.cage?(state.zone_id, creature_id),
+         false <- TremorRidgeCages.checked?(old_log, creature_id, bit),
+         true <- TremorRidgeCages.checked?(new_log, creature_id, bit),
+         captive when is_integer(captive) <-
+           TremorRidgeCages.captive(state.tremor_ridge_captives, creature_id, bit),
+         %{entity: %{position: position}} <- state.zone_creatures.creatures[captive] do
+      {packet, duration} = TremorRidgeCages.escape(captive, position, rotation)
+      escape = make_ref()
+      info = state.player_info[guid]
+      escapes = Map.put(Map.get(info, :tremor_ridge_escapes, %{}), captive, escape)
+
+      Connection.send_packet(info.connection, :server_entity_command, packet)
+      Process.send_after(self(), {:tremor_ridge_escape, guid, captive, escape}, duration)
+
+      put_in(state.player_info[guid], Map.put(info, :tremor_ridge_escapes, escapes))
+    else
+      _ -> state
+    end
   end
 
   # A quest unit that hands the player the tag its quest's other units ask for (Quest.TagAuras: the AI
@@ -8921,6 +8972,7 @@ defmodule BezgelorWorld.Zone.Instance do
   # (`event_unit_objectives/3`), and a running event objective it has not counted for keeps
   # it, as a quest objective does: a Cargo Crate of They Came from Fragment Zero!, counted
   # for "Collect Cargo Crates" (4431), goes.
+  # Marauder Cages stay in view because the client animates them from the quest checklist.
   # A discovery indicator the player uncovered is spent for them for its hour (Zone.Discoveries),
   # whatever its quests.
   defp unit_done?(state, guid, unit_id, creature_id),
@@ -8938,6 +8990,7 @@ defmodule BezgelorWorld.Zone.Instance do
           ActivityHooks.crediting(state, guid, :activate, creature_id) -- counted != []
 
       used? and not usable? and
+        not TremorRidgeCages.cage?(state.zone_id, creature_id) and
         not PlayerPaths.uses_unit?(info, creature_id) and
         not gives_quest?(info, creature_id) and
         not (PlayerQuests.checklist_shown?(info, creature_id, checklist_bit(state, unit_id)) and
@@ -9041,6 +9094,13 @@ defmodule BezgelorWorld.Zone.Instance do
         )
         |> MapSet.union(
           VisibilityGates.faction_hidden(Map.get(state, :faction_limited, %{}), faction)
+        )
+        |> MapSet.union(
+          TremorRidgeCages.hidden(
+            Map.get(state, :tremor_ridge_captives, %{}),
+            info[:quests],
+            Map.get(info, :tremor_ridge_escapes, %{})
+          )
         )
 
       if old != nil and new != old, do: show_gate_changes(state, info, connection, old, new)
