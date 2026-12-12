@@ -2574,6 +2574,7 @@ table or NF data has drop rates) and **to tune**.
   `BezgelorWorld.Spell.EsperProcs`. Switch: `config :bezgelor_world, :mental_overflow_use, false`. Status: designed
   (trigger reading and moment), client (stacks, points).
 - **Tactician: moving takes the buff, standing still 0.5 s re-arms it** (2026-12-11, report 2302, issue 1700). The
+  A change of position under 0.05 m between two reports counts as the client's jitter at rest, not as a step (designed).
   AMP (57745) has Proc rows on triggers 11 and 214, whose meaning no source gives. We read 11 as "the holder moved"
   (it casts 77179, which force-removes the buff 57746, "while standing still", text 500957; the "Remove if moving"
   rows, 31317, carry trigger 11 too) and 214 as "the holder stood still again" (it casts 77183, the 1 s Proxy that

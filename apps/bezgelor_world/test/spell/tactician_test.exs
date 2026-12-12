@@ -65,4 +65,27 @@ defmodule BezgelorWorld.Spell.TacticianTest do
     walk(ctx, 10)
     refute buffed?(ctx)
   end
+
+  test "the buff is back about 1.5 s after the Esper stops", ctx do
+    take_amp(ctx)
+    walk(ctx, 3)
+    refute buffed?(ctx)
+    t0 = System.monotonic_time(:millisecond)
+    eventually(fn -> buffed?(ctx) end, 5_000, "no Tactician buff after stopping")
+    ms = System.monotonic_time(:millisecond) - t0
+    IO.puts("TACTICIAN_BACK_MS=#{ms}")
+    assert ms in 1_000..2_300
+  end
+
+  test "position jitter at rest does not take the buff away", ctx do
+    take_amp(ctx)
+    {x, y, z} = @pos
+
+    for n <- 1..8 do
+      move(ctx.zone, ctx.player, {x + rem(n, 2) * 0.001, y, z})
+      Process.sleep(250)
+    end
+
+    assert buffed?(ctx)
+  end
 end

@@ -55,6 +55,22 @@ defmodule BezgelorWorld.Spell.EsperProcs do
   @spec still_ms() :: pos_integer()
   def still_ms, do: Application.get_env(:bezgelor_world, :tactician_still_ms, 500)
 
+  @min_step 0.05
+
+  @doc """
+  Is the change from `from` to `to` a real step (more than 0.05 m; designed)? A client that stands
+  still can still report positions that differ in the last digits, which must not count as moving.
+  """
+  @spec stepped?(tuple(), tuple()) :: boolean()
+  def stepped?({x1, y1, z1}, {x2, y2, z2}) do
+    dx = x2 - x1
+    dy = y2 - y1
+    dz = z2 - z1
+    dx * dx + dy * dy + dz * dz > @min_step * @min_step
+  end
+
+  def stepped?(_, _), do: true
+
   @doc "Did a spell raise Resource1 (the vitals before and after), with the AMP procs on?"
   @spec resource_gained?(map(), map()) :: boolean()
   def resource_gained?(before, after_) do
