@@ -610,6 +610,10 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
     # Dropped and Gone (6776), "Recover the Stolen Data": the captured prop's Creature2 row
     # ties its activation spell to this quest and objective index 1. Event 304 has no client row.
     @recover_meadow_point_data => [{[:activate], 32_206}],
+
+    # Hunter and Gatherer (5067): 7250 names only Tundra Tuber 20192 in its reward pane,
+    # but asks for tubers from Frozen Plants. A successful Pull Plant on 20191 counts too.
+    7_250 => [{[:activate], 20_191}],
     # "Rescue Webwood Captives from Webwood Cocoons" (Out For Lunch 6887): `data` and TargetGroup 4306 name
     # the cocoon 32512, which has nothing to press (no activate spell, prompt or datacube) and which both
     # factions can fight; a kill of it counts. The shape (an ActivateEntity whose `data` is an inert unit of
