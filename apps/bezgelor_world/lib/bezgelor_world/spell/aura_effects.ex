@@ -117,6 +117,7 @@ defmodule BezgelorWorld.Spell.AuraEffects do
   @effect_faction_set 0x09
   @effect_reputation_modify 0x25
   @effect_personal_dmg_heal_mod 0x97
+  @effect_modify_spell_cooldown 0x49
 
   @flag_until_removed 0x2
   # Spell4.spellDuration 0xFFFFFFFF: no end (31165, a settler aura).
@@ -142,7 +143,8 @@ defmodule BezgelorWorld.Spell.AuraEffects do
     @effect_reward_property_modifier,
     @effect_faction_set,
     @effect_action_bar_set,
-    @effect_personal_dmg_heal_mod
+    @effect_personal_dmg_heal_mod,
+    @effect_modify_spell_cooldown
   ]
 
   @instant [
@@ -181,9 +183,26 @@ defmodule BezgelorWorld.Spell.AuraEffects do
       type in [@effect_heal, @effect_proxy, @effect_vital_modifier, @effect_heal_shields] -> periodic?(effect)
       type == @effect_cc_state_set -> true
       type in [@effect_disguise, @effect_full_screen_effect] -> true
+      type == @effect_modify_spell_cooldown -> lasting?(effect) and shortens_cooldown?(effect)
       type in @lasting -> lasting?(effect)
       type in @instant -> true
       true -> false
+    end
+  end
+
+  @doc """
+  Does a ModifySpellCooldown (73) row only ever shorten the cooldowns it meets: mode 0 with a
+  multiplier of 1 or less, or mode 2 with a negative delta? Only those are kept on the unit while
+  they last (`Spell.CooldownModifier.fold/3`; `docs/design/designed-values.md`, ModifySpellCooldown).
+  """
+  @spec shortens_cooldown?(map()) :: boolean()
+  def shortens_cooldown?(effect) do
+    value = SupportEffects.bits_to_float(Map.get(effect, :dataBits03) || 0)
+
+    case Map.get(effect, :dataBits02) || 0 do
+      0 -> value >= 0 and value <= 1
+      2 -> value < 0
+      _ -> false
     end
   end
 
@@ -226,6 +245,30 @@ defmodule BezgelorWorld.Spell.AuraEffects do
          not BezgelorWorld.Zone.Duels.interferes?(t.unit, caster_unit),
        do: run(type, effect, effect_id, t, index, spell4, caster_unit, acc),
        else: acc
+  end
+
+  @doc """
+  A lasting ModifySpellCooldown (73) row that only shortens (an AMP's, a timed global cooldown
+  reduction) is also kept on its holder as an aura that cooldown start consults
+  (`Auras.cooldown_mods/1`). `Spell.Caster` runs its instant part (`SupportEffects`) as for any
+  row; the gates of an aura (target prerequisite, caster persistence, a duel) hold back only this
+  aura. Returns `acc` with the `{:apply_aura, guid, aura}` action added.
+  """
+  def keep_cooldown_mod(acc, effect, effect_id, t, spell4, caster) do
+    effect = bounded(effect, spell4)
+
+    if handles?(effect) and Map.get(effect, :effectType) == @effect_modify_spell_cooldown and
+         Prerequisite.met?(Map.get(effect, :prerequisiteIdTargetApply, 0), t.unit, caster) and
+         caster_persistence_holds?(effect, caster) and
+         not BezgelorWorld.Zone.Duels.interferes?(t.unit, caster) do
+      mod =
+        {:modify_cooldown, Map.get(effect, :dataBits00) || 0, Map.get(effect, :dataBits01) || 0,
+         Map.get(effect, :dataBits02) || 0, SupportEffects.bits_to_float(Map.get(effect, :dataBits03) || 0)}
+
+      add_action(acc, {:apply_aura, t.unit.guid, aura(effect, effect_id, spell4, caster, %{cooldown_mod: mod})})
+    else
+      acc
+    end
   end
 
   @doc """

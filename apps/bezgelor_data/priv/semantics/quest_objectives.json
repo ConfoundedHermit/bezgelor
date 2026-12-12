@@ -741,6 +741,19 @@
     },
     {
      "where": "apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex",
+     "match": "@stand_in_pickups",
+     "ids": [
+      26429,
+      26667,
+      26668,
+      9105,
+      16448
+     ],
+     "issue": "#1581",
+     "reason": "Designed, not retail evidence (docs/design/designed-values.md, Quests): walking up to supplies 26429, 26667 and 26668 counts for Dominion Special Delivery 9105 (objective 16448) because the client gates their activate spell on Exile quest 5837. Switch stand_in_steps."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex",
      "match": "@stand_in_switches",
      "ids": [
       22274
@@ -778,6 +791,15 @@
      ],
      "issue": "bez-ftow",
      "reason": "Kept walk-past, a decision of review 8 and not retail evidence: objective 19346 of Infestation's expedition quest (10127) is done by event 95's success and also, as before, at its marker WorldLocation2 16586, because event 95 has never succeeded in production (6 runs, all reset, 2026-12-08) and the walk-past is the only route that ever completed the quest. Comes out once a run succeeds."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex",
+     "match": "@scripted_purchases",
+     "ids": [
+      18069
+     ],
+     "issue": "#1532",
+     "reason": "Quest 9448 objective 18069 names item 54409 from creature 47172 in its client text. Its location marker points to the shop; only a successful purchase there advances it."
     },
     {
      "where": "apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex",
@@ -856,6 +878,42 @@
      ],
      "issue": "#826",
      "reason": "Designed (docs/design/designed-values.md, the effigy quests' torch): step 0 of the Shade's Eve quests 9588 and 9589 is advanced by the torch spell 72901's own QuestAdvanceObjective rows and also by its unit, so the unit's count is the one that stands (switch effigy_torch, off)."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/quest/abilities.ex",
+     "match": "@item_objectives",
+     "issue": "#1684",
+     "reason": "Designed: quest items whose use credits a named objective when the client data has no spell link (restored item shortcuts, deduplicated against the unit credit)."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/quest/abilities.ex",
+     "match": "%{id: 8388}",
+     "issue": "#1779",
+     "reason": "Designed: Small Modifications (objective 8388) is advanced by the enhancement ability on the replaced Pumera."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex",
+     "match": "@mapjabbit_steps",
+     "issue": "#1707",
+     "reason": "Designed: Indigenous Mapping steps that need Release Mapjabbit first."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/zone/player_quests.ex",
+     "match": "18_341 =>",
+     "issue": "#1775",
+     "reason": "Workaround: the Exo-Lab defense stalled after console use; the step is advanced from the console."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/zone/player_quests.ex",
+     "match": "quest_id == 5925",
+     "issue": "#1778",
+     "reason": "Workaround: the Bonebound Totem stall in A Meeting in Darkness."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/zone/player_quests.ex",
+     "match": "id == 12_905",
+     "issue": "#1778",
+     "reason": "Workaround: the Bonebound Totem stall in A Meeting in Darkness."
     }
    ],
    "next_experiment": "Client test Q1 (does 'Investigate ship wreckage' complete where the client shows it?) and find the client's activation trigger for data-0 rows.",

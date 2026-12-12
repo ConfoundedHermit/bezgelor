@@ -30,6 +30,7 @@ defmodule BezgelorWorld.E2E.SlaughterdomeSessionTest do
 
   alias BezgelorDb.{Accounts, Characters, Realms}
   alias BezgelorProtocol.{PacketWriter, TcpListener}
+  alias BezgelorWorld.DayOne.Wire
   alias BezgelorWorld.{Instances, TestClient}
   alias BezgelorWorld.Matching.{Core, Manager}
   alias BezgelorWorld.Zone.Instance
@@ -282,7 +283,7 @@ defmodule BezgelorWorld.E2E.SlaughterdomeSessionTest do
     :sys.replace_state(Instance.via_tuple(elem(key, 0), elem(key, 1)), fn s -> put_in(s.pvp.respawn_ms, 60_000) end)
     a = kill_beta(a, key, guid_a, guid_b, cid_b)
     assert eventually(fn -> Instance.pvp_info(key).dead == [cid_b] end, 5_000)
-    b = TestClient.send_packet(b, :client_resurrect_accept, <<guid_b::little-32, 1::little-32>>)
+    b = TestClient.send_packet(b, :client_resurrect_accept, Wire.resurrect_accept(guid_b, 1))
     {b, @slaughterdome} = change_world(b)
     b = loaded(b)
     assert eventually(fn -> match?({:ok, %{health: h}} when h > 3, Instance.get_entity(key, guid_b)) end, 15_000)

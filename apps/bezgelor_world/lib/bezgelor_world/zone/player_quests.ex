@@ -196,6 +196,14 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
   def abandon(info, quest_id),
     do: run(info, :abandon, quest_id, QuestLog.abandon(log(info), quest_id))
 
+  @doc "ClientQuestRetry. Like NexusForever QuestRetry, only a Botched quest can be accepted again."
+  @spec retry(map(), non_neg_integer(), map()) :: {map(), outbound()}
+  def retry(info, quest_id, ctx) do
+    if QuestLog.quest_state(log(info), quest_id) == QuestLog.state(:botched),
+      do: accept(info, quest_id, @no_item, ctx),
+      else: {info, []}
+  end
+
   @doc "ClientQuestComplete (`ctx` as for `accept/4`)."
   @spec complete(map(), non_neg_integer(), non_neg_integer(), boolean(), map()) ::
           {map(), outbound()}
@@ -624,7 +632,29 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
     # Loftite Crystals of "By Leaps and Bounds" (faction 219, not attackable)
     # are collected "by jumping through" them, never killed.
     {info, drops} = give_drops(info, creature_id)
-    {info, out ++ drops}
+    {info, defence} = credit_exo_lab_defence(info, creature_id)
+    {info, out ++ drops ++ defence}
+  end
+
+  # Last One In, Shut the Door (4853) uses a location stand-in for each defence. A player
+  # can finish using either console without moving, so its successful activation also
+  # counts at that console when the quest's location fallback includes the room.
+  defp credit_exo_lab_defence(info, creature_id) do
+    consoles = %{18_341 => {6_751, 13_337}, 18_342 => {6_852, 13_338}}
+
+    with {objective_id, location_id} <- consoles[creature_id],
+         match? = fn
+           4_853, %{id: ^objective_id, locations: locations} = objective ->
+             location_id in locations and ObjectiveRules.event_stand_in?(objective)
+
+           _, _ ->
+             false
+         end,
+         {:ok, _, [_ | _]} = result <- QuestLog.objective_update_matching(log(info), match?, 1) do
+      run(info, :activate, creature_id, result)
+    else
+      _ -> {info, []}
+    end
   end
 
   @doc """
@@ -669,13 +699,17 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
 
   @doc """
   The player bought Item2 `item_id` from vendor creature `vendor_creature_id`: VirtualCollect
-  objectives whose TargetGroup holds the vendor and whose virtual item is the item's twin
-  (`BezgelorWorld.Quest.ObjectiveRules.purchase_matches?/3`).
+  objectives whose TargetGroup holds the vendor and whose virtual item is the item's twin,
+  or scripted objectives that name the exact vendor and item
+  (`BezgelorWorld.Quest.ObjectiveRules.purchase_matches?/4`).
   """
   @spec purchased(map(), non_neg_integer(), non_neg_integer()) :: {map(), outbound()}
   def purchased(info, vendor_creature_id, item_id) do
     groups = MapSet.new(Relations.target_groups(vendor_creature_id))
-    match? = fn _quest_id, o -> ObjectiveRules.purchase_matches?(o, item_id, groups) end
+
+    match? = fn _quest_id, o ->
+      ObjectiveRules.purchase_matches?(o, item_id, groups, vendor_creature_id)
+    end
 
     run(
       info,
@@ -747,11 +781,27 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
   # keeps the every-activation-counts behaviour, and so do kills.
   defp creature_event(info, {kind, creature_id} = event, unit_key, checklist_bit \\ nil) do
     groups = MapSet.new(Relations.target_groups(creature_id))
+
     match? = fn quest_id, o ->
       ObjectiveRules.matches?(o, event, groups) and imbuement_worn?(info, quest_id)
     end
 
-    credit_unit(info, kind, creature_id, match?, unit_key, checklist_bit)
+    {info, out} = credit_unit(info, kind, creature_id, match?, unit_key, checklist_bit)
+
+    # In A Meeting in Darkness, the successful totem activation opens the demonstration.
+    # Give it the existing totem credit even if the player stands still after the cast.
+    if event == {:activate, 33_624} and out != [] do
+      demonstration? = fn quest_id, objective ->
+        quest_id == 5925 and objective.id == 12_905 and match?.(quest_id, objective)
+      end
+
+      {info, follow_up} =
+        credit_unit(info, kind, creature_id, demonstration?, unit_key, checklist_bit)
+
+      {info, out ++ follow_up}
+    else
+      {info, out}
+    end
   end
 
   defp credit_unit(info, kind, creature_id, match?, unit_key, checklist_bit) do
@@ -1800,6 +1850,7 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
     # and the Ability inventory that aren't ported yet.
     Logger.info("[Quest] Character #{Map.get(info.character, :id)} reached level #{level}")
     emit(info, :character_level_up, %{level: level, from: level - length(levels)})
+    housing = housing_on_level(info.character, level - length(levels), level)
 
     stat =
       for l <- levels do
@@ -1810,7 +1861,25 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
         })
       end
 
-    {info, stat}
+    {info, housing ++ stat}
+  end
+
+  # A residence is made when the character reaches the housing level; without the basics
+  # packet the client keeps no residence until the next login (no teleport home, no crate).
+  defp housing_on_level(character, from, level) do
+    min = BezgelorWorld.Housing.min_level()
+
+    with true <- from < min and level >= min and is_integer(Map.get(character, :id)),
+         %{id: id, privacy_level: privacy} <- BezgelorWorld.Housing.login_residence(character) do
+      [
+        player(%BezgelorProtocol.Packets.World.Housing.ServerHousingBasics{
+          residence_id: id,
+          privacy_flags: BezgelorWorld.Housing.Rules.privacy_flags(privacy || 0)
+        })
+      ]
+    else
+      _ -> []
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -2023,11 +2092,13 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
   end
 
   @doc """
-  Whether `spell4_id` is a quest ability the player has now (an unfinished
-  SpellSuccess objective of an Accepted quest): ClientCastObjectiveAbility.
+  Whether `spell4_id` is a quest shortcut the player has now.
   """
   @spec quest_ability?(map(), non_neg_integer()) :: boolean()
   def quest_ability?(info, spell4_id), do: Abilities.allowed?(log(info), spell4_id)
+
+  @doc "The cast source of an open quest shortcut."
+  def quest_cast_source(info, spell4_id), do: Abilities.cast_source(log(info), spell4_id)
 
   # A state change also runs what follows from it (`state_changed/3`).
   defp perform(info, {:send, %ServerQuestStateChange{quest_id: id, state: state} = packet}) do
@@ -2292,6 +2363,28 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
       prerequisite_reads_bit?(id, 4)
     else
       _ -> false
+    end
+  end
+
+  @doc """
+  Does the client give the unit of `creature_id` a look of its own once its checklist bit is set:
+  one of its Creature2 animation priorities (`prerequisiteIdPriority00` to `04`) reads the bit?
+  The Trapped Scanbot (25036) stands up: Default_Stand (ModelSequence 150) under 22665, the bit
+  set, in place of its base pose (210, Default_BasePose).
+  """
+  @spec done_look?(non_neg_integer()) :: boolean()
+  def done_look?(creature_id) do
+    case BezgelorData.Store.get_creature_full(creature_id) do
+      {:ok, creature} ->
+        Enum.any?(0..4, fn i ->
+          case Map.get(creature, :"prerequisiteIdPriority0#{i}") do
+            id when is_integer(id) and id > 0 -> prerequisite_reads_bit?(id, 4)
+            _ -> false
+          end
+        end)
+
+      _ ->
+        false
     end
   end
 

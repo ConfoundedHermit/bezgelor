@@ -101,6 +101,26 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
     Caster.execute(state, cast_id, caster, 1_000, world([caster | units]))
   end
 
+  # Cast `spell4_id` and run every execution it schedules (a channel's pulses), up to 5: all their actions.
+  defp channel(spell4_id, caster, units, target) do
+    request = %{spell4_id: spell4_id, client_cast_id: 7, target_id: target}
+    {state, actions} = Caster.cast(Caster.new(), request, caster, 1_000)
+    follow(state, actions, caster, units, 1_000, 5)
+  end
+
+  defp follow(_state, actions, _caster, _units, _now, 0), do: actions
+
+  defp follow(state, actions, caster, units, now, n) do
+    case for({:schedule, ms, id} <- actions, do: {ms, id}) do
+      [] ->
+        actions
+
+      [{ms, id} | _] ->
+        {state, more} = Caster.execute(state, id, caster, now + ms, world([caster | units]))
+        actions ++ follow(state, more, caster, units, now + ms, n - 1)
+    end
+  end
+
   # The units that auras of `aura_spell4_id` land on when the casts the execution of `spell4_id`
   # proxied run (Mending Probes: its HoT, cast at the medic and at each unit it took).
   defp auras_of_proxied(spell4_id, aura_spell4_id, caster, units) do
@@ -201,6 +221,87 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
           do: guid
 
     assert Enum.sort(damaged) == Enum.sort(Enum.map(Enum.take(foes, 5), & &1.guid))
+  end
+
+  # The damage the casts a spell's execution proxied at a delay do (a player's Proxy rows go off
+  # later, `{:delayed_cast, ms, request}`): each is cast and executed as the zone does.
+  defp damage_of_delayed_proxies(spell4_id, caster, units, target) do
+    {state, actions} = run(spell4_id, caster, units, target)
+
+    for {:delayed_cast, ms, request} <- actions, reduce: [] do
+      acc ->
+        now = 1_000 + ms
+        {child_state, child} = Caster.cast(state, request, caster, now)
+        timed = for {:schedule, _, id} <- child, do: id
+
+        executed =
+          for id <- timed do
+            {_state, done} = Caster.execute(child_state, id, caster, now, world([caster | units]))
+            done
+          end
+
+        acc ++ for {:damage, guid, _, _} <- List.flatten([child | executed]), do: guid
+    end
+  end
+
+  # Esper Crush (32812, reports #1007): its cone takes the closest foe (targetCount 1), and the
+  # Proxy row (42297, targetFlags 0x6, constraints 704: 4 closest foes within 4 m) hits the foes
+  # round that one. The proxied cast has no telegraph of its own and no point, so the circle is
+  # never taken and only the primary target is hit.
+  test "Esper Crush (32812) hits the primary foe and the foes within 4 m of it" do
+    esper = player(0x2000_0001, 3, @pos)
+    primary = creature(0x4000_0011, at(5.0, 0.0), @hostile)
+    near_a = creature(0x4000_0012, at(5.5, 6.0), @hostile)
+    near_b = creature(0x4000_0013, at(6.0, -6.0), @hostile)
+    far = creature(0x4000_0014, at(20.0, 0.0), @hostile)
+
+    damaged =
+      damage_of_delayed_proxies(32_812, esper, [primary, near_a, near_b, far], primary.guid)
+
+    # Each once: the primary target is not hit a second time as one of the circle's units.
+    assert Enum.sort(damaged) == Enum.sort([primary.guid, near_a.guid, near_b.guid])
+  end
+
+  # SWAT: Fire in the Hole (path mission 1028, issue 992): the Soldier's Burrow Buster Grenade (28564)
+  # has no Spell4Telegraph row and its damage (effect 50106) aims at telegraph targets only (0x4), with
+  # AoE constraints of 10 targets within 10 m. The player throws it at a burrow it has targeted: with no
+  # shape and no point it hit nothing, so no burrow closed (12 characters started it, none finished).
+  test "the Burrow Buster Grenade (28564) hits the burrow it is thrown at and those near it" do
+    soldier = player(0x2000_0001, 1, @pos)
+    burrow = creature(0x4000_0021, at(8.0, 0.0), @hostile)
+    near = creature(0x4000_0022, at(10.0, 15.0), @hostile)
+    far = creature(0x4000_0023, at(40.0, 0.0), @hostile)
+
+    # The grenade is a missile: the units it takes are hit on impact (`{:impact, ms, guid, landed, blocked}`).
+    hit =
+      for {:impact, _ms, guid, _landed, _blocked} <-
+            channel(28_564, soldier, [burrow, near, far], burrow.guid),
+          do: guid
+
+    assert Enum.sort(hit) == Enum.sort([burrow.guid, near.guid])
+  end
+
+  # The real burrow (creature 20627, faction 219, a quest objective unit), not a hostile stand-in.
+  test "the Burrow Buster Grenade (28564) hits a real Canimid Burrow (20627)" do
+    soldier = player(0x2000_0001, 1, @pos)
+    base = creature(0x4000_0021, at(8.0, 0.0), 219)
+    burrow = %{base | creature_id: 20_627}
+
+    hit =
+      for {:impact, _ms, guid, _landed, _blocked} <-
+            channel(28_564, soldier, [burrow], burrow.guid),
+          do: guid
+
+    assert hit == [burrow.guid]
+
+    # One grenade closes the burrow: it takes the burrow's whole health.
+    dealt =
+      for {:impact, _ms, _guid, landed, _blocked} <-
+            channel(28_564, soldier, [burrow], burrow.guid),
+          {:damage, _, amount, _} <- landed,
+          do: amount
+
+    assert dealt == [burrow.health]
   end
 
   test "a spell without constraints (Nullifier 70757) still takes every unit in its shape" do

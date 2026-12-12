@@ -56,6 +56,26 @@ defmodule BezgelorWorld.TeleportShortcutsTest do
       assert_in_delta -:math.cos(yaw) * 2.0, sz - pz, 0.01
     end
 
+    test "the landing spot is never under the terrain (an object that sits below the ground)" do
+      below = fn _world, _x, _z -> elem(@laveka_spawn, 1) + 1.5 end
+      assert {:go, location, _, _} = Shortcuts.run(["npc", "30526"], session(), ground: below)
+      assert elem(location.position, 1) == elem(@laveka_spawn, 1) + 1.5
+
+      # Terrain below the spawn (a bridge, a floor) or unknown never lowers it.
+      lower = fn _world, _x, _z -> elem(@laveka_spawn, 1) - 5.0 end
+      assert {:go, location, _, _} = Shortcuts.run(["npc", "30526"], session(), ground: lower)
+      assert elem(location.position, 1) == elem(@laveka_spawn, 1)
+
+      # A spawn far below the surface is underground (a cave, an interior): it stays.
+      cave = fn _world, _x, _z -> elem(@laveka_spawn, 1) + 40.0 end
+      assert {:go, location, _, _} = Shortcuts.run(["npc", "30526"], session(), ground: cave)
+      assert elem(location.position, 1) == elem(@laveka_spawn, 1)
+
+      none = fn _world, _x, _z -> nil end
+      assert {:go, location, _, _} = Shortcuts.run(["npc", "30526"], session(), ground: none)
+      assert elem(location.position, 1) == elem(@laveka_spawn, 1)
+    end
+
     test "it works from another world too, and matches in any case" do
       assert {:go, %{world_id: 51}, "To Laveka's Knife" <> _, _} =
                Shortcuts.run(["npc", "LAVEKA'S KNIFE"], %{world_id: 625})

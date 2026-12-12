@@ -24,7 +24,10 @@ defmodule BezgelorWorld.E2E.MarketplaceSessionTest do
   @position {4030.0, -842.4, -1831.0}
   @auctioneer 45_058
   @broker 45_060
-  @weapon 13_176
+  # 50873 is a level 5 weapon without the bind-on-pickup bit 0x08 (Item2 bind_flags 16), as in
+  # marketplace_test.exs. 13176, the weapon this test used before, carries 0x08 and the auction
+  # house refuses it (Trade.Rules.soulbound?/2).
+  @weapon 50_873
   @material 15_891
   @unchecked [:server_entity_create, :server_entity_command, :server_item_add]
 

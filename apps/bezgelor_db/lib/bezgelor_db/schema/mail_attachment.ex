@@ -2,9 +2,9 @@ defmodule BezgelorDb.Schema.MailAttachment do
   @moduledoc """
   An item attached to a mail (NexusForever `character_mail_attachment`), stored
   as a snapshot of the inventory row it came from (or of a new item for system
-  mail). `index` is the stable index the client names the attachment by
-  (`nServerIndex`); taking an attachment deletes its row and leaves the others'
-  indexes alone.
+  mail). `index` is the place in the mail's list the client names the attachment by
+  (`nServerIndex`); taking an attachment deletes its row and moves the later ones up one
+  (the client's list closes the gap too).
   """
   use Ecto.Schema
   import Ecto.Changeset

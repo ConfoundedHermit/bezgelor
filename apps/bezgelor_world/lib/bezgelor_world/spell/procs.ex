@@ -52,6 +52,7 @@ defmodule BezgelorWorld.Spell.Procs do
   | 145 | the holder landed a critical hit or heal | the item specials that act "on critical" (Probing Strike, Pyropulse, Staggering, Vampirism; their tooltips count critical heals); the Warrior's "On Start" 46707 gives Breaching Strikes' Fluff 54378, which its cast needs. Direct hits and heals only: periodic ticks do not fire it |
   | 249 | an attack on the holder glanced (target 12: the attacker) | the tooltips: Feedback and Atomic Spear are "Usable after Glancing an attack" (369389, 231502; lit by the On Start rows), Plasma Wall's "Glancing an attack deals ... damage to the attacker" (311216). Direct hits only. `config :bezgelor_world, :glance_procs, false` fires none |
   | 217 / 218 | the holder entered / left stealth | Nano Skin stances' "Stealth Buff" / "Remove Stealth Buff" |
+  | 11 / 214 | the holder moved / stood still again (fired for the Esper's Tactician only, `Spell.EsperProcs`) | Tactician (57745): trigger 11 force-removes its buff "while standing still" (text 500957), trigger 214 casts the "Standing still for 1s" proxy again (text 500944); "Remove if moving" rows (31317) carry trigger 11 |
 
   Target (dataBits03, designed): 4 and 12 are the other unit of the event (the
   enemy damaged: Psychic Frenzy's spell is "Single Target Enemy", Eradication's
@@ -112,10 +113,12 @@ defmodule BezgelorWorld.Spell.Procs do
   @spell_cast 10
   @crit_landed 49
   @resource_gained 95
+  @moved 11
+  @stopped 214
 
   # Triggers fired for the named proc spells only (`Spell.EsperProcs`): the other rows naming them
   # stay as they were.
-  @only_spells %{@spell_landed => [51_963, 56_992], @spell_cast => [41_594], @crit_landed => [41_579, 61_006], @resource_gained => [57_786]}
+  @only_spells %{@spell_landed => [51_963, 56_992], @spell_cast => [41_594], @crit_landed => [41_579, 61_006], @resource_gained => [57_786], @moved => [57_745], @stopped => [57_745]}
 
   @targets_other [4, 12]
 
@@ -143,7 +146,9 @@ defmodule BezgelorWorld.Spell.Procs do
       spell_landed: @spell_landed,
       spell_cast: @spell_cast,
       crit_landed: @crit_landed,
-      resource_gained: @resource_gained
+      resource_gained: @resource_gained,
+      moved: @moved,
+      stopped: @stopped
     }
 
   @doc """

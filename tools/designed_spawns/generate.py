@@ -404,6 +404,11 @@ def main():
             creatures[c['ID']] = c
     texts = load('texts.json')
     quests = {q['ID']: q for q in load('quests.json')}
+    # A Widow's Closure (9153) reuses Final Farewell's marker at Renzo's corpse (40430).
+    # Its quest text and the captured wife (53909) place the hand-in in Thayd instead.
+    widow_quest = quests.get(9153)
+    if widow_quest is not None and widow_quest.get('WorldLocation2IdReceiver') == 40430:
+        widow_quest['WorldLocation2IdReceiver'] = 0
     objectives = {o['ID']: o for o in load('quest_objectives.json')}
     groups = {g['ID']: g for g in load('TargetGroup.json')}
     wl = {w['ID']: w for w in load('world_locations.json')}
@@ -1929,6 +1934,10 @@ def main():
     # away beside its giver). Receivers are left alone: a hand-in may have a copy at each of its locations.
     with open(DATA + 'designed_scenery.json') as f:
         scenery = {(s['world_id'], s['creature_id'], s.get('quest_id')) for s in json.load(f)['spawns'] if s['role'] == 'activate'}
+    # The watch script spawns its own actor. A permanent activation stand-in made bystanders see a
+    # parked Crimson Siege Tank alongside the moving one (4762, This Little Land of Mines).
+    scenery.update((r['world_id'], r['creature_id'], r['quest_id']) for r in escort_routes
+                   if r['kind'] == 'watch' and (r.get('spline_ids') or r.get('points')))
     out = [e for e in out if not (e['role'] == 'activate' and (e['world_id'], e['creature_id'], e['quest_id']) in scenery)]
 
     # The relic displays (#1544). A "Relic Quest End" unit (Creature2, "... - Relic Quest End Qnnnn - ...") is the object a

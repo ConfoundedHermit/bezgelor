@@ -206,14 +206,41 @@ defmodule BezgelorDb.MailTest do
   end
 
   describe "taking an attachment" do
-    test "removes that row and keeps the other indexes", %{alice: a, bob: b} do
+    test "the client numbers attachments by place in its list, so a take closes the gap (#1738)", %{
+      alice: a,
+      bob: b
+    } do
+      {:ok, mail} = Mail.insert_mail(attrs(b, a), items(3))
+
+      # The client lists the items by position and moves the rest up after a take: its second click
+      # on the first slot sends index 0 again and must get the item that moved up.
+      assert {:ok, %{item_id: 1001}} = Mail.claim_attachment(mail.id, 0)
+      assert {:ok, %{item_id: 1002}} = Mail.claim_attachment(mail.id, 0)
+      assert {:ok, %{item_id: 1003}} = Mail.claim_attachment(mail.id, 0)
+      assert :none = Mail.claim_attachment(mail.id, 0)
+    end
+
+    test "taking the last slot first leaves the earlier ones where they are (#1738)", %{
+      alice: a,
+      bob: b
+    } do
+      {:ok, mail} = Mail.insert_mail(attrs(b, a), items(3))
+      assert {:ok, %{item_id: 1003}} = Mail.claim_attachment(mail.id, 2)
+
+      assert Enum.map(Mail.get_mail(mail.id).attachments, &{&1.index, &1.item_id}) == [
+               {0, 1001},
+               {1, 1002}
+             ]
+    end
+
+    test "removes that row and moves the later ones up", %{alice: a, bob: b} do
       {:ok, mail} = Mail.insert_mail(attrs(b, a), items(3))
 
       assert {:ok, %{item_id: 1001}} = Mail.claim_attachment(mail.id, 0)
-      assert :none = Mail.claim_attachment(mail.id, 0)
+      assert :none = Mail.claim_attachment(mail.id, 2)
 
       remaining = Mail.get_mail(mail.id)
-      assert Enum.map(remaining.attachments, &{&1.index, &1.item_id}) == [{1, 1002}, {2, 1003}]
+      assert Enum.map(remaining.attachments, &{&1.index, &1.item_id}) == [{0, 1002}, {1, 1003}]
       assert Bitwise.band(remaining.flags, Mail.flag_not_returnable()) != 0
     end
 
@@ -223,12 +250,10 @@ defmodule BezgelorDb.MailTest do
       assert length(Mail.get_mail(mail.id).attachments) == 1
     end
 
-    test "a fresh login renumbers the gaps away", %{alice: a, bob: b} do
+    test "takes leave no gaps, so a fresh login has nothing to renumber", %{alice: a, bob: b} do
       {:ok, mail} = Mail.insert_mail(attrs(b, a), items(4))
       {:ok, _} = Mail.claim_attachment(mail.id, 0)
-      {:ok, _} = Mail.claim_attachment(mail.id, 2)
-
-      assert Mail.compact_attachment_indexes(b.id) == 2
+      {:ok, _} = Mail.claim_attachment(mail.id, 1)
 
       assert Enum.map(Mail.get_mail(mail.id).attachments, &{&1.index, &1.item_id}) == [
                {0, 1002},

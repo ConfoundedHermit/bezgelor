@@ -11,18 +11,12 @@ defmodule BezgelorWorld.Handler.StylistHandler do
 
   @impl true
   def handle(payload, state) do
-    # Stylists ship off (`config :bezgelor_world, stylists_enabled: true` turns them on): with the switch
-    # off the save is dropped, as before this handler existed, and `Vendor.offered?/1` keeps a stylist a vendor.
-    if BezgelorWorld.Vendor.stylists_enabled?() do
-      Session.run(
-        :client_character_appearance_change,
-        ClientCharacterAppearanceChange,
-        payload,
-        state,
-        &Stylist.change/2
-      )
-    else
-      {:ok, state}
-    end
+    Session.run(
+      :client_character_appearance_change,
+      ClientCharacterAppearanceChange,
+      payload,
+      state,
+      &Stylist.change/2
+    )
   end
 end

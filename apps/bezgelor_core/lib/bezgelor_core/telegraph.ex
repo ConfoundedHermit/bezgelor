@@ -345,7 +345,7 @@ defmodule BezgelorCore.Telegraph do
 
     cond do
       r > @pi -> r - 2 * @pi
-      radians < -@pi -> r + 2 * @pi
+      r < -@pi -> r + 2 * @pi
       true -> r
     end
   end

@@ -155,6 +155,14 @@ defmodule BezgelorWorld.Spell.Prerequisite do
       bit in the quest's progress record; no quest, or an index past the objectives, is false.
       2,132 conditions, `value` 0 to 5, 1,431 Equal and 701 NotEqual. Needs the quest log
       (`:quests`).
+    * 94 QuestChecklistBit - the unit's own bit is set (Equal) or clear (NotEqual) in the
+      progress of objective `value` (an index) of the quest `objectId`. The client's function
+      (0x14049f5b0) reads the unit's QuestChecklistIdx (+0x35f8, as ServerEntityCreate sent it),
+      finds the quest in the player's log (0x140552f50) and tests the bit (0x140551730 ->
+      0x140611680: a checklist objective, `progress & (1 << idx)` for `idx` < 32); a quest the
+      player does not have, or no unit, reads as clear. Read only with the unit's index on the
+      unit (`:checklist_idx`, which `Zone.VisibilityGates` passes); without it the condition is
+      unhandled as before, so the type is not in `@handled_types`.
     * 102 SpellEffect102 ("Spell effect requirements not met") - the unit has the spell
       effect `objectId` active (Equal) or has not (NotEqual); any other comparison is false.
       The client's function (case 0x66, FUN_1404a4fe0) walks the unit's list at +0x15d0 and
@@ -227,6 +235,7 @@ defmodule BezgelorWorld.Spell.Prerequisite do
   @type_class 3
   @type_quest_state 6
   @type_objective_active 43
+  @type_checklist_bit 94
   @type_other_prerequisite 11
   @type_achievement_state 7
   @type_path 52
@@ -530,7 +539,8 @@ defmodule BezgelorWorld.Spell.Prerequisite do
         :dueling?,
         :zone_residence,
         :hunt_units,
-        :script_counters
+        :script_counters,
+        :checklist_idx
       ]
     }
   end
@@ -993,6 +1003,24 @@ defmodule BezgelorWorld.Spell.Prerequisite do
        when comparison in [@equal, @not_equal] do
     active? = BezgelorWorld.Quest.QuestLog.objective_active?(log, quest_id, value)
     if comparison == @equal, do: active?, else: not active?
+  end
+
+  # QuestChecklistBit (94, see the moduledoc): the unit's bit in objective `index` of the quest.
+  defp condition_met?(
+         {@type_checklist_bit, comparison, quest_id, index},
+         %{quests: %BezgelorWorld.Quest.QuestLog{quests: quests}, checklist_idx: bit}
+       )
+       when comparison in [@equal, @not_equal] do
+    set? =
+      with %{} = quest <- Map.get(quests, quest_id),
+           {:ok, info} <- BezgelorWorld.Quest.Info.get(quest_id),
+           %{} = objective <- Enum.at(info.objectives, index) do
+        BezgelorWorld.Quest.QuestLog.checklist_bit?(quest, objective, index, bit)
+      else
+        _ -> false
+      end
+
+    if comparison == @equal, do: set?, else: not set?
   end
 
   # The checks achievements read (the unit is `BezgelorWorld.Progress.Engine`'s):

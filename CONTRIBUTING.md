@@ -72,11 +72,12 @@ description where it comes from:
 * **Generated documents.** The pages under [docs/community](docs/community/README.md) are partly generated.
   Change the generator in `tools/` and regenerate (for example `python3 -I tools/provenance/report.py`); each
   generator has a `--check` mode that fails when its output is stale; run it before you commit.
-* **Release notes.** A change a player or tester would notice adds a line to
-  `apps/bezgelor_world/priv/release_notes.json` in the commit or merge that ships it: plain sentences for players,
-  one line per change, no issue ids, commit hashes or code names. Then run `python3 -I tools/release_notes.py`
-  to refresh [docs/players/release-notes.md](docs/players/release-notes.md) and commit it too. The steps are in
-  [AGENTS.md](AGENTS.md).
+* **Release notes.** A change a player or tester would notice has a `## Release note` section in its pull request
+  description (`Section:`, `Group:`, `Text:`, optionally `Credit:`; `None` for a change players do not see): plain
+  sentences for players, one line per change, no issue ids, commit hashes or code names. Pull requests do not edit
+  the notes file; the release step builds the entry from the milestone with `tools/release_notes_from_prs.py`,
+  then `python3 -I tools/release_notes.py` refreshes [docs/players/release-notes.md](docs/players/release-notes.md).
+  The details are in [AGENTS.md](AGENTS.md).
 * **Test reports are published.** Runs of the headless clients and the encounter simulator are synthetic (test
   characters on a test server). They go in [docs/community/test-reports](docs/community/test-reports/README.md)
   as JSON plus Markdown, with the command that reproduces them.
@@ -99,8 +100,9 @@ lists every pull request and issue planned for it, with a count of what is open 
    the version is switched in on Bezgelor.
 
 Label a pull request `release:new`, `release:improved` or `release:fixed` so the generated release notes group it
-(`skip-release-notes` leaves it out). The player-facing text is the line in
-`apps/bezgelor_world/priv/release_notes.json`, written in the pull request that ships the change.
+(`skip-release-notes` leaves it out). The player-facing text is the `## Release note` section of the pull request;
+the release step collects the sections of the milestone's merged pull requests into the notes file
+(`tools/release_notes_from_prs.py`), so no pull request edits that file.
 
 ## Licence
 

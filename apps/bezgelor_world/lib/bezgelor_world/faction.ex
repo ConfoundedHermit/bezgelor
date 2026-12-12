@@ -306,6 +306,7 @@ defmodule BezgelorWorld.Faction do
           |> MapSet.union(challenge_kill_targets())
           |> MapSet.union(event_kill_targets())
           |> MapSet.union(BezgelorData.Paths.holdout_attackers())
+          |> MapSet.union(BezgelorData.Paths.soldier_kill_targets())
 
         if MapSet.size(set) > 0, do: :persistent_term.put({__MODULE__, :kill_targets}, set)
         set

@@ -192,13 +192,30 @@ defmodule BezgelorWorld.Zone.Creatures do
           # Captured units moved where a player can reach them (bez-in1x).
           |> BezgelorWorld.DesignedSpawns.apply_moves(world_id)
 
+        occupants = BezgelorWorld.Quest.Decontamination.spawn_defs(world_id, defs)
+
         # Captured units on a world prop the capture didn't bind them to (BezgelorWorld.PropBindings).
-        {:ok, BezgelorWorld.PropBindings.apply(defs, world_id), designed}
+        defs = BezgelorWorld.PropBindings.apply(defs ++ occupants, world_id)
+        flames = skeech_hut_flames(defs, world_id)
+        {:ok, defs ++ flames, designed ++ occupants ++ flames}
 
       :error ->
         :error
     end
   end
+
+  # Fiery Distraction (3886): the capture has the huts (13623) but not their flame
+  # model (16726, DisplayInfo 25428). The fire uses the hut's position and captured
+  # checklist index; its Creature2 visibility prerequisite 8589 reads that bit.
+  defp skeech_hut_flames(defs, 426) do
+    for %{creature_id: 13_623, quest_checklist_idx: bit} = hut <- defs, bit in 0..31 do
+      hut
+      |> Map.take([:position, :rotation, :quest_checklist_idx])
+      |> Map.merge(%{creature_id: 16_726, entity_type: 10, designed: true})
+    end
+  end
+
+  defp skeech_hut_flames(_defs, _world_id), do: []
 
   # The world's captured spawn data; a world without any but with designed spawns gets empty data.
   defp captured_or_empty(world_id, designed) do
@@ -2261,6 +2278,19 @@ defmodule BezgelorWorld.Zone.Creatures do
 
   defp model_walk_speed(_creature_id), do: nil
 
+  # Surface-to-Air's Exile Patrolships must fly their captured routes. The
+  # enriched waypoint list includes off-route spline control points and turns
+  # frame-timed flight into walking. Use the captured config retained in the cache.
+  defp patrol_opts(
+         %{creature_id: 23_417, spline_config: %{spline_id: spline_id, mode: mode, speed: speed}},
+         22,
+         position,
+         _walk
+       )
+       when spline_id in [7168, 7169] do
+    table_spline_opts(spline_id, position, mode, speed)
+  end
+
   defp patrol_opts(spawn_def, world_id, position, walk) do
     waypoints = Map.get(spawn_def, :patrol_waypoints)
 
@@ -2275,7 +2305,9 @@ defmodule BezgelorWorld.Zone.Creatures do
       # NexusForever entity_spline: the client follows the Spline2 table spline
       # itself (SetPositionSpline with the spline id, mode and speed).
       spline_id = Map.get(spawn_def, :patrol_path_id) ->
-        table_spline_opts(spawn_def, spline_id, position)
+        mode = Map.get(spawn_def, :patrol_mode) || 0
+        speed = Map.get(spawn_def, :patrol_speed) || -1.0
+        table_spline_opts(spline_id, position, mode, speed)
 
       spline_id = Map.get(spawn_def, :spline_id) ->
         case Store.get_spline_as_patrol(spline_id) do
@@ -2318,10 +2350,7 @@ defmodule BezgelorWorld.Zone.Creatures do
   # end). Speed -1 means the client times the spline from the nodes' frameTime.
   # The creature starts at the point of its first pass nearest its spawn
   # position (NexusForever captured spawns part-way along their patrols).
-  defp table_spline_opts(spawn_def, spline_id, position) do
-    mode = Map.get(spawn_def, :patrol_mode) || 0
-    speed = Map.get(spawn_def, :patrol_speed) || -1.0
-
+  defp table_spline_opts(spline_id, position, mode, speed) do
     with {:ok, spline} <- Store.get_spline(spline_id),
          nodes =
            Enum.map(spline.nodes, fn node ->

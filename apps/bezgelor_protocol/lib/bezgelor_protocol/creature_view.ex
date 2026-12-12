@@ -50,6 +50,7 @@ defmodule BezgelorProtocol.CreatureView do
       zone(session_data, world_id)
       |> creatures_in_range(position, @view_range)
       |> Enum.reject(&MapSet.member?(hidden, &1.entity.guid))
+      |> Enum.filter(&shown_to?(&1, session_data[:entity_guid]))
 
     packets = Enum.flat_map(creatures, &packets_for/1)
     guids = MapSet.new(creatures, & &1.entity.guid)
@@ -86,6 +87,17 @@ defmodule BezgelorProtocol.CreatureView do
   def clear(_session_data) do
     CreatureViewers.remove_all(self())
   end
+
+  @doc """
+  Is the creature shown to the player `player_guid`? A unit spawned for one player alone (its
+  spawn definition's `only_for`, such as their Discovery Stash) is shown to them and to no one
+  else; every other creature is shown to all.
+  """
+  @spec shown_to?(map(), non_neg_integer() | nil) :: boolean()
+  def shown_to?(%{spawn_def: %{only_for: owner}}, player_guid) when not is_nil(owner),
+    do: owner == player_guid
+
+  def shown_to?(_creature_state, _player_guid), do: true
 
   @doc "ServerEntityCreate, plus the current movement if the creature is mid-path."
   @spec packets_for(map()) :: [{atom(), binary()}]
@@ -181,6 +193,12 @@ defmodule BezgelorProtocol.CreatureView do
 
     # The zone works out the difference: only the newcomers' states come back.
     {entering, leaving} = view_diff(zone(session_data, world_id), position, known, hidden)
+
+    # (A unit spawned for another player alone stays out too, `shown_to?/2`.)
+    entering =
+      Enum.filter(entering, fn {_guid, creature} ->
+        shown_to?(creature, session_data[:entity_guid])
+      end)
 
     Enum.each(entering, fn {guid, creature} ->
       CreatureViewers.add(guid, self())

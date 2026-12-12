@@ -386,14 +386,18 @@ defmodule BezgelorWorld.MailTest do
       assert [%{event: "attachment_taken"} | _] = Db.search_log(event: "attachment_taken")
     end
 
-    test "asking again takes nothing more", %{receiver: r, mail: mail} do
+    test "asking again takes the next one, until nothing is left (#1738)", %{
+      receiver: r,
+      mail: mail
+    } do
       req = %{mail_id: mail.id, index: 0, mailbox_unit_id: 99}
+      assert [_, %{result: :ok}] = Mail.take_attachment(ctx(r), req)
       assert [_, %{result: :ok}] = Mail.take_attachment(ctx(r), req)
 
       assert [%ServerMailTakeAttachment{result: :mail_no_attachment}] =
                Mail.take_attachment(ctx(r), req)
 
-      assert length(bag_items(r)) == 1
+      assert length(bag_items(r)) == 2
     end
 
     test "a full bag refuses and leaves the mail alone", %{receiver: r, mail: mail} do

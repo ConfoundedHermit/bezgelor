@@ -180,6 +180,98 @@ defmodule BezgelorWorld.Zone.VisibilityGatesTest do
       unit = after_the_cube.entity.guid
       assert_receive {:connection_message, {:unhide_creature, ^unit}}, 1_000
     end
+
+    test "the copy a player's quest state hides stays out of their view when it respawns",
+         %{id: id, zone: {world_id, instance_id} = zone} do
+      [after_the_cube] = creatures_of(zone, @artemis_after_the_cube, @exo_lab, 10.0)
+      unit = after_the_cube.entity.guid
+
+      guid =
+        enter(zone, connection(),
+          id: id,
+          position: @exo_lab,
+          character: [level: 5, faction_id: 166]
+        )
+
+      assert MapSet.member?(Instance.hidden_units(zone, guid), unit)
+      collect_packets(200)
+
+      # Its next life is not sent to the player its gate keeps it from; the zone sent the
+      # respawned unit to every player in range.
+      send(
+        GenServer.whereis(Instance.via_tuple(world_id, instance_id)),
+        {:respawn_creature, unit}
+      )
+
+      _ = Instance.info(zone)
+      refute Enum.any?(collect_packets(500), &created?(&1, unit))
+      assert MapSet.member?(Instance.hidden_units(zone, guid), unit)
+    end
+  end
+
+  defp created?({:server_entity_create, <<unit::little-32, _::bits>>}, guid), do: unit == guid
+  defp created?(_packet, _guid), do: false
+
+  test "Decontamination shows an occupant only in each player's untreated cages" do
+    zone = start_zone(world_id: 51, instance_id: 830_000 + System.unique_integer([:positive]))
+    camp = {3163.6, -927.7, -2860.7}
+
+    spawns_by_bit = fn creature_id ->
+      units = creatures_of(zone, creature_id, camp, 45.0)
+      assert length(units) == 5
+      Map.new(units, &{&1.spawn_def.quest_checklist_idx, &1})
+    end
+
+    cages = spawns_by_bit.(32_752)
+    occupants = spawns_by_bit.(33_019)
+    assert Enum.sort(Map.keys(cages)) == Enum.to_list(0..4)
+    assert Enum.sort(Map.keys(occupants)) == Enum.to_list(0..4)
+
+    for {bit, occupant} <- occupants do
+      assert occupant.entity.position == cages[bit].entity.position
+      assert occupant.entity.faction == 171
+      assert occupant.entity.display_info > 0
+      assert occupant.entity.outfit_info == 8898
+      assert occupant.spawn_def.scene_prop
+      refute occupant.spawn_def[:active_prop_id]
+    end
+
+    owner = System.unique_integer([:positive])
+    other = System.unique_integer([:positive])
+
+    for {id, progress, mask} <- [{owner, 2, 0b00011}, {other, 0, 0}] do
+      on_exit(fn -> MemoryStore.reset(id) end)
+
+      MemoryStore.save_quest(id, %{
+        id: 6897,
+        state: 1,
+        flags: 0,
+        objectives: [progress, 1],
+        checklist: %{0 => mask},
+        reset: nil
+      })
+    end
+
+    player = enter(zone, connection(), id: owner, position: camp, character: [level: 16])
+    neighbour = enter(zone, connection(), id: other, position: camp, character: [level: 16])
+    visitor = enter(zone, connection(), id: System.unique_integer([:positive]), position: camp)
+
+    hidden_bits = fn guid ->
+      hidden = Instance.hidden_units(zone, guid)
+
+      for {bit, unit} <- Enum.sort(occupants), MapSet.member?(hidden, unit.entity.guid), do: bit
+    end
+
+    assert hidden_bits.(player) == [0, 1]
+    assert hidden_bits.(neighbour) == []
+    assert hidden_bits.(visitor) == [0, 1, 2, 3, 4]
+
+    Instance.credit_activation(zone, player, cages[2].entity.guid)
+
+    assert hidden_bits.(player) == [0, 1, 2]
+    assert hidden_bits.(neighbour) == []
+
+    assert [%{objectives: [3, 1], checklist: %{0 => 0b00111}}] = MemoryStore.load(owner)
   end
 
   defp artemis_zins(zone) do

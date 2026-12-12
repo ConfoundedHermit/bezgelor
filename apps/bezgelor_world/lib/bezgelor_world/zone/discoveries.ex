@@ -24,7 +24,10 @@ defmodule BezgelorWorld.Zone.Discoveries do
   Designed (docs/design/designed-values.md, Loot, "Discoveries"; a guess at the retail rules):
 
     * the stash of the player's level band (`stash/1`; between bands or below the first, the nearest)
-      appears at the indicator for `chest_ms/0` (2 minutes), as a CollectableUnit;
+      appears at the indicator for `chest_ms/0` (2 minutes), as a CollectableUnit, for the uncovering
+      player alone: no other player is sent it, near it when it appears or coming in or up while it
+      stands (`CreatureView.shown_to?/2`; whether retail showed it to others is not verified; shown to
+      all, it stood there for them and only its owner could open it);
     * the uncovering player opens it: its "Opening Chest" succeeds, their loot drops at it as a
       creature's does (`Zone.Loot.harvested/4`), rolled then as a solo Challenger humanoid of the
       player's level for Tier 1 and a solo Superior for Tiers 2 to 4 (`profile/2`), and the stash
@@ -127,6 +130,19 @@ defmodule BezgelorWorld.Zone.Discoveries do
   def uncover(uncovered, unit_id, now) do
     for({id, at} <- uncovered || %{}, at > now, into: %{}, do: {id, at})
     |> Map.put(unit_id, now + @spent_ms)
+  end
+
+  @doc """
+  The zone's record of uncovered indicators, `%{player_guid => %{unit_id => expires_at}}`, without
+  what is no longer spent at `now`: a player whose hours are all up, gone since or not, has no place
+  in it.
+  """
+  def prune(by_player, now) do
+    for {guid, uncovered} <- by_player || %{},
+        spent = for({id, at} <- uncovered, at > now, into: %{}, do: {id, at}),
+        spent != %{},
+        into: %{},
+        do: {guid, spent}
   end
 
   @doc "The loot profile of a tier's stash for a player of `level`."

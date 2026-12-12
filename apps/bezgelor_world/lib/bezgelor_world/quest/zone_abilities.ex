@@ -59,16 +59,21 @@ defmodule BezgelorWorld.Quest.ZoneAbilities do
   # granted by no table. The cast counts for the Dazed Mutation within reach and sends it off (`spends_unit?/1`: it
   # leaves the player's view, as if it had gone to its mate). Reach: 25 m, ours (the spell has no range of its own).
   # Switch `config :bezgelor_world, lure_recording: false`, which takes both links (and the step after) away.
+  #
+  # "Use Gambler's Glue to slow Ric Longchanks" (You Can Run... 5257, 7722) has no unit activation.
+  # Its spell (29062) is granted by no table. Both the objective and the spell's cast group name
+  # only Ric (21646). Reach is the spell's targetMaxRange. The cast does not use Ric up.
   @designed %{
     9_447 => {32_541, 5.0},
     15_812 => {45_251, 25.0},
     15_825 => {45_342, 25.0},
     6_619 => {26_731, 10.0},
+    7_722 => {29_062, 32.0},
     13_944 => {40_662, 10.0},
     18_322 => {72_901, 20.0},
     18_324 => {72_901, 20.0}
   }
-  @aimed [40_662]
+  @aimed [40_662, 29_062]
 
   # The Shade's Eve effigy quests (9588 Exile, 9589 Dominion: 18322, 18324) are ActivateEntity with
   # `data` Spell4 72901 "Q9588/9589 Throw Torch" on the Sinister Effigy 63228 (TargetGroup 10889), 15 of
@@ -116,7 +121,7 @@ defmodule BezgelorWorld.Quest.ZoneAbilities do
 
   @doc """
   Does a cast of Spell4 `spell4_id` use its unit up (the zone then takes the unit out of the
-  player's view once nothing else wants it)? True unless the file says `spends_unit: false`: a ball
+  player's view once nothing else wants it)? True unless the link only aims at the unit: a ball
   kicked at a unit ("Kick Ball at Stormseeker Totem", Hearts To Grow 6594, Spell4 34698) only aims
   at it, and the Elder Brood-Mother it is kicked at last is the one the quest is handed in to.
   """

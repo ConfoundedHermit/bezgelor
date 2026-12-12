@@ -19,6 +19,10 @@ defmodule BezgelorProtocol.HeldCalls do
   `hold_ms/0` has passed (a teleport that leaves the client's zone as it was gets no report). The
   hold is ours, docs/design/designed-values.md ("Communicator"). A designed call's Mentioned
   ServerQuestStateChange waits with them (`hold/4`).
+
+  A world entry (`BezgelorProtocol.Handler.WorldEntryHandler`) starts the same hold: the zone rings its
+  calls while the entry is handled (`BezgelorProtocol.WorldZone.entry_complete/1`), and a call that reached
+  the client as it settled in ran the Datachron's handler past the client's limit (1.2.1).
   """
 
   alias BezgelorProtocol.PacketReader

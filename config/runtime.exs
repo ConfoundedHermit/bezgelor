@@ -287,6 +287,25 @@ case config_env() != :test && String.downcase(String.trim(System.get_env("POUNCE
   value -> raise "POUNCE_WITHOUT_FOE is not true or false: #{inspect(value)}"
 end
 
+# PROXY_CIRCLE_AT_TARGET: false restores the old reading of a player's proxied area cast with no
+# telegraph, which hit only its primary target (Esper Crush; BezgelorWorld.Spell.Caster).
+# Unset keeps config.exs (on).
+case config_env() != :test && String.downcase(String.trim(System.get_env("PROXY_CIRCLE_AT_TARGET", ""))) do
+  value when value in [false, ""] -> :ok
+  value when value in ~w(1 true on yes) -> config :bezgelor_world, proxy_circle_at_target: true
+  value when value in ~w(0 false off no) -> config :bezgelor_world, proxy_circle_at_target: false
+  value -> raise "PROXY_CIRCLE_AT_TARGET is not true or false: #{inspect(value)}"
+end
+
+# LASTING_COOLDOWN_MODS: false stops lasting, shortening ModifySpellCooldown rows (AMPs, timed reductions)
+# from shortening cooldowns as they start (designed; BezgelorWorld.Spell.Caster). Unset keeps config.exs (on).
+case config_env() != :test && String.downcase(String.trim(System.get_env("LASTING_COOLDOWN_MODS", ""))) do
+  value when value in [false, ""] -> :ok
+  value when value in ~w(1 true on yes) -> config :bezgelor_world, lasting_cooldown_mods: true
+  value when value in ~w(0 false off no) -> config :bezgelor_world, lasting_cooldown_mods: false
+  value -> raise "LASTING_COOLDOWN_MODS is not true or false: #{inspect(value)}"
+end
+
 # CHALLENGE_PANE_WITH_TARGET: false restores the target-only reading of a General challenge with a
 # target and a reward pane (BezgelorWorld.Challenge, designed). Unset keeps config.exs (on).
 case config_env() != :test && String.downcase(String.trim(System.get_env("CHALLENGE_PANE_WITH_TARGET", ""))) do

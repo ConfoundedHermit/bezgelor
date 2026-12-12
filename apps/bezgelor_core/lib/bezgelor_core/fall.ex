@@ -46,6 +46,11 @@ defmodule BezgelorCore.Fall do
   @spec clearance() :: float()
   def clearance, do: @clearance
 
+  @doc "Could this descent still land on the next movement step?"
+  @spec pending?(t() | nil, integer()) :: boolean()
+  def pending?(%{steps: steps, ms: last_ms}, ms), do: steps > 0 and ms - last_ms <= @max_gap_ms
+  def pending?(_, _ms), do: false
+
   @doc "Metres of fall that cost nothing."
   @spec safe_drop() :: float()
   def safe_drop, do: @safe_drop

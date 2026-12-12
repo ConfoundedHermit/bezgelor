@@ -432,6 +432,72 @@ defmodule BezgelorWorld.Housing.ResidenceFlowTest do
     assert state.session_data.zone_key == key
   end
 
+  test "reaching level 14 in a session creates the residence and sends the basics at once (#1661)" do
+    {:ok, account} =
+      Accounts.create_account(
+        "grow#{System.unique_integer([:positive])}@test.com",
+        "password123"
+      )
+
+    realm = List.first(Realms.list_realms())
+
+    {:ok, young} =
+      Characters.create_character(account.id, %{
+        realm_id: realm.id,
+        name: "Grow#{System.unique_integer([:positive])}",
+        sex: 0,
+        race: 1,
+        class: 1,
+        faction_id: 166,
+        level: 13,
+        world_id: @open,
+        world_zone_id: 0
+      })
+
+    assert Housing.residence_of(young.id) == nil
+
+    info = %{character: young, guid: EntityId.player(young.id)}
+    {info, out} = BezgelorWorld.Zone.PlayerQuests.grant_xp(info, 100_000_000, 1)
+    assert info.character.level >= Housing.min_level()
+
+    residence = Housing.residence_of(young.id)
+    assert residence, "no residence after the level up"
+
+    opcode = P.ServerHousingBasics.opcode()
+    assert {:player, ^opcode, <<id::little-64, _::binary>>} = List.keyfind(out, opcode, 1)
+    assert id == residence.id
+
+    # A level below 14 in the same way sends nothing of the kind.
+    {:ok, other} =
+      Characters.create_character(account.id, %{
+        realm_id: realm.id,
+        name: "Low#{System.unique_integer([:positive])}",
+        sex: 0,
+        race: 1,
+        class: 1,
+        faction_id: 166,
+        level: 3,
+        world_id: @open,
+        world_zone_id: 0
+      })
+
+    {_info, out} =
+      BezgelorWorld.Zone.PlayerQuests.grant_xp(
+        %{character: other, guid: EntityId.player(other.id)},
+        1,
+        1
+      )
+
+    refute List.keyfind(out, opcode, 1)
+    assert Housing.residence_of(other.id) == nil
+
+    # A character already past 14 gets no second packet from a level up.
+    {_info, out} =
+      BezgelorWorld.Zone.PlayerQuests.grant_xp(%{info | character: info.character}, 100_000_000, 1)
+
+    refute List.keyfind(out, opcode, 1)
+  end
+
   test "below level 14 there's no residence until one is made", %{state: state} do
     {:ok, account} =
       Accounts.create_account(

@@ -5,6 +5,83 @@
 What changed in Bezgelor and in the Field Kit add-on, release by release, newest first. The Field
 Kit's News tab and the `/c news` command in the game show the latest of these.
 
+## 2026-12-12: 1.2.2: Stylists open, Soldier SWAT missions finish, and 49 quest and combat fixes
+
+### ✨ New Features
+
+**Everyone**
+
+- Stylists are open: visit a Protostar Appearance Modificator to change your character's look. (Community contribution)
+
+### ⬆️ Improvements
+
+**World**
+
+- Abilities used near lots of players respond faster: the server now checks who an ability's area actually covers before working out each player's full details. (Community contribution)
+
+### 🔧 Fixes
+
+**Everyone**
+
+- Runecrafting: gear that comes with two empty rune sockets now starts with two rune slots, not four.
+- Communicator calls no longer ring while the world is still loading after you log in.
+- Taking one attachment from a mail no longer blocks the others until you log in again. (Reported by players)
+- Reaching level 14 now gives you your housing plot at once, so the teleport home works without logging out and in again.
+- Lasting cooldown reductions, such as AMPs like Well Equipped and timed global cooldown reductions, now shorten the cooldowns they name for as long as they last.
+- The Thayd and Illium teleports taught by Transmat Coordinates now work when clicked. (Reported by players)
+- Harvest nodes no longer show a vendor prompt. (Reported by players)
+
+**Esper**
+
+- Crush now hits the enemies around its target as well as the target. (Reported by players)
+- The Tactician buff now drops when you move and returns once you stand still. (Reported by players)
+
+**Quests**
+
+- Trooper Renzo's wife now appears only in Thayd for A Widow's Closure, with his journal still available by his body in Northern Wilds for Final Farewell. (Reported by players, community contribution)
+- Nine quest items are available again through the tracker while their objectives are open, and the Loftite Railgun and Targeting Laser grant credit only once per target. (Reported by players, community contribution)
+- Fashion Designer Alexxa, Reaper Serge and Field Medic Lutton once again offer their daily quests in Larallen Lowlands, Woodhaven and the De-Probing Center, respectively. (Community contribution)
+- Retrying a Botched quest from the quest log now clears the failed attempt's progress and saves a fresh attempt that stays active even if you select Retry again. (Community contribution)
+- All four Exile Express deliveries now use furniture already in the area, including a container for the Merchant delivery and a weapons crate for the Military delivery. (Reported by players, community contribution)
+- Trapped Scanbots are renamed when freed, and the units of the quest are shown only to players who need them. (Reported by players, community contribution)
+- In You Can Run..., speak to Ric Longshanks to get Gambler's Glue in the quest tracker, then use it on him from within 32 metres to complete the step. (Reported by players, community contribution)
+- In Fiery Vengeance, an Incendiary Grenade now triggers a two-second flame effect on the shack it hits before the shack disappears from your view. (Reported by players, community contribution)
+- In Hunter and Gatherer, a successful Frozen Plant pull now counts as one Tundra Tuber toward the quest, once per plant. (Reported by players, community contribution)
+- In Chemical Warfare, closing a Poison Gas Canister now stops its spray for you, and the spray stays hidden when you return to the area. (Reported by players, community contribution)
+- Indigenous Mapping now requires casting Release Mapjabbit at each of its four marked sites, so entering a marker or using the Savage Coast Radar Dish no longer grants credit. (Reported by players, community contribution)
+- Dominion players can now collect all ten Whitevale supplies for Special Delivery by walking up to them at ground level, and each collected supply disappears for that player. (Reported by players, community contribution)
+- The Point Firestorm Fuel Tank now explodes once per spawn, damages anyone within seven metres of the tank and awards mission credit to the first Soldier who arms it. (Reported by players, community contribution)
+- At Thayd's Blue Horizon Museum, the Loftite Crystal Skull and Eldan Prismatic Lens now appear on their pedestals as soon as you complete the matching objectives and remain on display when you return. (Reported by players, community contribution)
+- In Wigwalli Playgrounds, the Pristine Snow that was trapped under a snowy tree now sits on clear ground so you can collect it for A Frosty Request. (Reported by players, community contribution)
+- The Exile quest Vouchers: What Are They Good For? now requires buying a Resource Wrangler 1000 from Brigade Researcher Seagarden in Thayd, where the quest marker still leads you. (Reported by players, community contribution)
+- In Dropped and Gone, recover the Stolen Data at Meadow Point after locating the XAS leader to complete the quest objective. (Reported by players, community contribution)
+- In Redmoon's Reekage, Redmoon Buccaneers stay visible after Migisi's Stinkbomb hits, so its impact and follow-up effects can play. (Reported by players, community contribution)
+- The three Black Hoods cages at Poxbrew Enclave now contain Enclave Prisoners, and the cages are still the cure targets for The New Plague. (Reported by players, community contribution)
+- In Dominion Reserves, Create Projection now places a holographic copy beside the target for three seconds while your character keeps their normal appearance. (Reported by players, community contribution)
+- Soldier: Fire in the Hole can now be finished. Burrow Buster Grenades close the burrow they are thrown at. (Reported by players)
+- During This Little Land of Mines, nearby players now see a single Crimson Siege Tank during the minefield watch, both while it moves and after it parks. (Reported by players, community contribution)
+- In Tremor Ridge Kidnappings, opening either Marauder Cage variant frees its captive for your character and counts only once per cage. (Reported by players, community contribution)
+- In Fiery Distraction, each Skeech hut you light shows flames immediately even when you stand still, and only you can see the flames until you turn in the quest. (Reported by players, community contribution)
+- During Decontamination in Celestion, the five Quarantine Cages each show an Infected Mordesh until you treat that cage, with visibility following each player's quest progress. (Reported by players, community contribution)
+- The Carrying Rakon's Crate effect now clears when you successfully turn in Citizen Concerns. (Reported by players, community contribution)
+- After completing Girrok Ate My Status Report, you can read and reread the Exile Status Report in Greyshore. (Reported by players, community contribution)
+- In The Big Bang, each Fuel Control Panel now counts only once per player, so sabotaging another panel is required to advance the quest. (Reported by players, community contribution)
+- In Hostile Negotiations, sounding the horn starts two Falkrin waves at Bloodtalon Perch, with credit after the final kill for nearby players on the fight step and a retry if the encounter resets. (Reported by players, community contribution)
+- In Dark Moodie Magic, approaching the Witchrock Catacombs marker starts a fight with two Ancient Skeletons that grants credit after the second kill and can be retried if the encounter resets. (Reported by players, community contribution)
+- In Composing a Toxoid, Draken injected with Bloodbane Toxoid now stay visible until the poison kills them. (Reported by players, community contribution)
+- While the security waves are missing, using each Exo-Lab console in quest order in Last One In, Shut the Door completes its defense step even if you stand still. (Reported by players, community contribution)
+- Both Exile Patrolships in Deradune follow their original flight routes again, keeping a target within reach during Surface-to-Air and maintaining their recorded pace through repeated stops. (Reported by players, community contribution)
+- Jumping through Loftite Crystals now gives the jump boost and collection credit in Algoroc, and counts toward Empowered Tower outside Exo-Lab 729 in the Northern Wilds. (Reported by players, community contribution)
+- In A Meeting in Darkness, one successful Bonebound Totem activation now advances Apprentice Laveka's demonstration even if you stay in place. (Reported by players, community contribution)
+- In Small Modifications, the Aggression Enhancer stays available through the kill step and turns a living Unmodified Pumera into an aggressive Enhanced Pumera that counts toward the quest when defeated. (Reported by players, community contribution)
+
+**World**
+
+- In normal and veteran Fragment Zero, Project Matron appears when her defeat objective opens and can still be defeated before you search Crewmate Syrus's body. (Reported by players, community contribution)
+- Cone attacks from creatures now hit the right side when the creature has turned more than a half turn.
+- Careful Descent in Deradune now checks how you land at the Canopy Tree, so a fall that costs health fails the challenge and a safe descent completes it. (Reported by players, community contribution)
+- A Discovery Stash is now shown only to the player who uncovered it. (Reported by players, community contribution)
+
 ## 2026-12-10: 1.2.1: Protogames Academy rebuilt: Super-Invulnotron and Seek-N-Slaughter reworked, Everstar Grove brought to life, a Discovery Stash, and 110 fixes
 
 ### ✨ New Features

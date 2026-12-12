@@ -114,6 +114,49 @@ defmodule BezgelorWorld.RunecraftingTest do
       assert Runes.default_slots(%{row | quality_id: 2}, 77) == []
       assert Runes.default_slots(Map.put(row, :id, @fixed), 77) == [6, 5, 7]
     end
+
+    # Items 90178-90183 have a rune instance with two untyped sockets: the client starts them with two slots
+    # (its definedSocketCount), and the server gave them the quality's four random ones.
+    test "an item whose rune instance has only untyped sockets starts with as many slots as the instance defines" do
+      for id <- 90_178..90_183 do
+        row = rune_item(id)
+        assert %{definedSocketCount: 2} = instance_of(id)
+        slots = Runes.default_slots(row, 77)
+        assert length(slots) == 2, "item #{id}: #{inspect(slots)}"
+        assert length(slots) == Runes.base_slots(row), "item #{id}"
+      end
+    end
+
+    # Every piece of gear with a rune instance and no typed socket: the slots it starts with are the instance's
+    # count, whatever the quality says (a count of 0 gives none).
+    test "gear with a rune instance but no fixed socket starts with the instance's slot count" do
+      checked =
+        for %{id: item_id} <- BezgelorData.Store.list(:item_rune_links),
+            {:ok, r} <- [BezgelorData.Store.get(:items, item_id)],
+            row = Map.put(r, :id, item_id),
+            Runes.gear?(row),
+            Runes.fixed_sockets(item_id) in [nil, []],
+            %{definedSocketCount: n} <- [instance_of(item_id)],
+            is_integer(n) do
+          assert length(Runes.default_slots(row, 77)) == n, "item #{item_id}"
+        end
+
+      assert checked != []
+    end
+
+    defp rune_item(id) do
+      {:ok, r} = BezgelorData.Store.get(:items, id)
+      Map.put(r, :id, id)
+    end
+
+    defp instance_of(item_id) do
+      with {:ok, %{itemRuneInstanceId: iid}} <- BezgelorData.Store.get(:item_rune_links, item_id),
+           {:ok, instance} <- BezgelorData.Store.get(:item_rune_instances, iid) do
+        instance
+      else
+        _ -> nil
+      end
+    end
   end
 
   describe "the install plan (pure)" do

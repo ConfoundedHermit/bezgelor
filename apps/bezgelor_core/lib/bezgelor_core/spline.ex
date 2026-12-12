@@ -137,7 +137,17 @@ defmodule BezgelorCore.Spline do
       |> Enum.zip(delays)
       |> Enum.map(fn {[a, b], delay} -> b - a - delay end)
 
-    if Enum.all?(diffs, &(&1 > 0)) and diffs != [] do
+    # Some exported flight paths repeat an endpoint at the same time. That
+    # pair adds no travel but the other intervals still carry the frame timing.
+    valid_diffs? =
+      travelled
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.zip(diffs)
+      |> Enum.all?(fn {[from, to], seconds} ->
+        seconds > 0 or (seconds == 0 and node_position(from) == node_position(to))
+      end)
+
+    if valid_diffs? and Enum.any?(diffs, &(&1 > 0)) do
       diffs
     else
       Enum.map(segment_lengths, &(&1 / @default_speed))

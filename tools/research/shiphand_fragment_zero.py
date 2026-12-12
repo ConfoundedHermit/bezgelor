@@ -134,10 +134,16 @@ b.add(4, 67931, wl(48726), 0.0, basis='Objective 4432 "Search Crewmate Syrus\' c
 pan = ring(wl(48726), 5.0, 3, 20.0)
 for k, p in enumerate(pan):
     b.add(4, 68856, p, facing(p, wl(48726)), basis='Objective 4635 "Deactivate all of the Facility Defense Control Panels inside the Biomatics Chamber" (3, TargetGroup 12461 = Creature2 68856) at WorldLocation2 48726 (derived); three panels in a ring round the anchor is a guess')
-b.add(4, 69088, wl(48723), facing(wl(48723), wl(48732)), basis='Objective 4417 "Defeat Project "Matron" inside the Biomatics Chamber" at WorldLocation2 48723 (derived); TargetGroup 12255 = Creature2 69088 / 69664 (derived)', prov='derived', role='boss', encounter='matron')
+matron = b.add(4, 69088, wl(48723), facing(wl(48723), wl(48732)), basis='Objective 4417 "Defeat Project "Matron" inside the Biomatics Chamber" at WorldLocation2 48723 (derived); TargetGroup 12255 = Creature2 69088 / 69664 (derived)', prov='derived', role='boss', encounter='matron')
 for k, a in enumerate(BIOMATICS[:11]):
     kinds = [SKEECH[(k + j) % 4] for j in range(3)] + ([68883] if k % 3 == 0 else [])
     pack(4, a, kinds, 3.5, 'Gronyx wing trash: Space Skeech (Creature2 67516 / 67518 / 67519 / 67520 and the "Exploder" K-486 Striker 68883, faction 248, derived) in the Biomatics Chamber; a pack on the unreferenced anchor %d is a guess')
+
+# Spawn Matron only once her kill can count. Move her after assigning the room's spawn IDs so they stay stable.
+MATRON_PHASE = 8
+matron['phase'] = MATRON_PHASE
+b.counts[4] -= 1
+b.counts[MATRON_PHASE] = 1
 
 # Phase 5: the Life-Overseer's Creche (the Pell wing).
 b.add(5, 67522, wl(48663), facing(wl(48663), wl(48682)), basis='Objective 4444 "Defeat the Life-Overseer inside the Life-Overseer\'s Creche" at WorldLocation2 48663 (r5) (derived); TargetGroup 12266 = Creature2 67522 / 69635 (derived)', prov='derived', role='boss', encounter='life_overseer')
@@ -164,7 +170,8 @@ CREDIT = {
     4642: {'interact': [68854]},
 }
 PHASE_ON = [{'phase': 1, 'on': 'active:4422'}, {'phase': 2, 'on': 'active:4425'}, {'phase': 3, 'on': 'active:4426'}, {'phase': 4, 'on': 'active:4429'},
-            {'phase': 5, 'on': 'active:4430'}, {'phase': 6, 'on': 'active:4641'}, {'phase': 7, 'on': 'active:4447'}]
+            {'phase': 5, 'on': 'active:4430'}, {'phase': 6, 'on': 'active:4641'}, {'phase': 7, 'on': 'active:4447'},
+            {'phase': MATRON_PHASE, 'on': 'active:4417'}]
 b.definition = definition(
     EV, 'They Came from Fragment Zero! (shiphand, world 3180)',
     'designed. The 38 objectives with their texts, flags, counts, target groups and WorldLocation2 areas are the client tables (derived); the order of the steps follows the quest direction ids, the zone ids '
@@ -182,8 +189,8 @@ b.definition = definition(
            # reports 1361, 1430, 1609, 1720; switch config :bezgelor_world, event_enter_zones: false).
            'enter_zones': {'4421': 4625},
            # The prototypes (4423, 4449, 4450) stand from the airlock on and open after 4421; one killed before then used to count
-           # for nothing and never came back (reports 1720, 1859). Project "Matron" (4417) spawns with phase 4, two steps before
-           # her objective opens; a kill before then was lost the same way (report 2273). Designed; switch config
+           # for nothing and never came back (reports 1720, 1859). Keep early credit for Project "Matron" (4417) as a fallback,
+           # although her regular spawn now waits for the kill objective (report 2273). Designed; switch config
            # :bezgelor_world, event_early_kills: false.
            'early_kills': [4423, 4449, 4450, 4417]})
 

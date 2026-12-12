@@ -43,6 +43,12 @@ defmodule BezgelorWorld.Spell.SupportEffects do
       quest ability's own SpellSuccess), so dropping the signal loses a visual, not
       progress. 61 quest items and about 40 quests carry one; none of the server's credit
       routes reads it.
+    * ChangeDisplayName (82): nothing, listed in ServerSpellGo for its target; the client renames
+      the unit. WildStar64.exe 1.7.8.16042: the reader of a target's effect entries (0x140718120)
+      has a case of its own for type 82 (0x14071852e), whose 0x1405d9db0 looks up the row's
+      `dataBits00` text (0x14034bdd0), finds the unit the effect is on, keeps its name (+0x150 of
+      the effect) and sets the text as its name (0x14045b030). "Freeing Scanbot" (Spell4 31094,
+      row 57386): the Trapped Scanbot becomes "Scanbot" (213169).
   """
 
   alias BezgelorProtocol.PacketWriter
@@ -67,6 +73,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   @effect_heal_shields 0x76
   @effect_modify_ability_charges 0x5A
   @effect_ravel_signal 0x51
+  @effect_change_display_name 0x52
 
   # Spells whose RavelSignal row is not listed in ServerSpellGo (see apply/9 below).
   @ravel_signal_left_out [44_214]
@@ -88,11 +95,12 @@ defmodule BezgelorWorld.Spell.SupportEffects do
       @effect_proxy_random_exclusive,
       @effect_heal_shields,
       @effect_modify_ability_charges,
-      @effect_ravel_signal
+      @effect_ravel_signal,
+      @effect_change_display_name
     ]
 
   @doc "Effect types the server only lists in ServerSpellGo (the client acts on them)."
-  def client_only_types, do: [@effect_ravel_signal]
+  def client_only_types, do: [@effect_ravel_signal, @effect_change_display_name]
 
   @doc """
   Heal `target` by `effect` from `caster` (an instant Heal or one HoT tick):
@@ -297,7 +305,7 @@ defmodule BezgelorWorld.Spell.SupportEffects do
       do: acc
 
   def apply(type, effect, effect_id, t, index, _spell4, _caster_unit, _opts, acc)
-      when type in [@effect_fluff, @effect_ravel_signal] do
+      when type in [@effect_fluff, @effect_ravel_signal, @effect_change_display_name] do
     {targets, actions, proxies} = acc
     info = %{entry: effect, effect_unique_id: effect_id}
     {List.replace_at(targets, index, %{t | effects: t.effects ++ [info]}), actions, proxies}
@@ -634,14 +642,15 @@ defmodule BezgelorWorld.Spell.SupportEffects do
   defp cast_data(caster, target, spell4, result),
     do: %{caster_id: caster.guid, target_id: target.guid, spell4_id: spell4.id, combat_result: result}
 
-  defp bits_to_float(bits) when is_integer(bits) do
+  @doc false
+  def bits_to_float(bits) when is_integer(bits) do
     case <<bits::unsigned-32>> do
       <<value::float-32>> -> value
       _ -> 0.0
     end
   end
 
-  defp bits_to_float(_), do: 0.0
+  def bits_to_float(_), do: 0.0
 
   defp encode(%module{} = packet) do
     {:ok, writer} = module.write(packet, PacketWriter.new())
