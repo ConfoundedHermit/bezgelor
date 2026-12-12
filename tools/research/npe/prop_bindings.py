@@ -435,6 +435,45 @@ def designed_mailboxes(index_path, zones):
     return out
 
 
+# Exile Express (5181): four units stood unbound at objective markers and drew extra
+# furniture. The client's Eastern.3b48.area places these props beside the markers,
+# in the delivery locations named by the quest. Two markers have no nearby Pell
+# bench: use the existing container and weapons crate with their matching displays.
+EXILE_EXPRESS_PROPS = {
+    20787: (960343, 'PRP_SanctuaryCommon_Desk_000.m3', None),
+    20788: (954373, 'PRP_Container_Defiance_000.m3', 23438),
+    20789: (954166, 'PRP_Table_PicnicBoardsFold_Brown_003.m3', None),
+    20790: (957819, 'PRP_Crate_SmugglerWeapon_Brown_000.m3', 22594),
+}
+
+
+def exile_express_bindings(index_path):
+    index = unpack.Index(index_path)
+    archive = unpack.ArchiveData(unpack.archive_path_for(index_path))
+    records = area_records(index, archive, {'map/eastern/eastern.3b48.area'})
+    spawns = [s for s in json.load(open(DESIGNED))['spawns']
+              if s['world_id'] == 51 and s.get('quest_id') == 5181 and s['creature_id'] in EXILE_EXPRESS_PROPS]
+    out = []
+    for cid, (pid, model, display) in EXILE_EXPRESS_PROPS.items():
+        target = [s for s in spawns if s['creature_id'] == cid]
+        if len(target) != 1 or pid not in records or records[pid][1] != model:
+            sys.exit('Exile Express delivery %d: expected one designed spawn and map prop %d (%s)'
+                     % (cid, pid, model))
+        s = target[0]
+        pos, _, _, y, _ = records[pid]
+        b = {'world_id': 51, 'creature_id': cid, 'position': s['position'],
+             'active_prop_id': pid, 'prop': pid, 'prop_model': model,
+             'move_to': [round(v, 3) for v in pos], 'yaw': y, 'provenance': 'derived',
+             'basis': 'Exile Express delivery point (%s); moved onto the furniture at the delivery location, '
+                      'prop %d (%s) in Eastern.3b48.area, so the client draws one piece of furniture'
+                      % (s['basis'], pid, model)}
+        if display is not None:
+            b['display_info'] = display
+            b['basis'] += '; display %d matches this prop instead of drawing a Pell bench' % display
+        out.append(b)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--index', default=os.path.join(os.environ.get('XDG_DATA_HOME', os.path.expanduser('~/.local/share')),
@@ -446,7 +485,8 @@ def main():
     spawns = zones[WORLD]
     area = read_area_props(a.index)
     found = (bindings(read_layout(a.index, LAYOUT), spawns, placement(area, LAYOUT)) + area_bindings(area, spawns)
-             + pad_bindings(a.index) + arrival_bindings(a.index, zones) + prop_unit_bindings(a.index))
+             + pad_bindings(a.index) + arrival_bindings(a.index, zones) + prop_unit_bindings(a.index)
+             + exile_express_bindings(a.index))
     doc = {'generated_by': 'tools/research/npe/prop_bindings.py', 'bindings': found,
            'designed_units': designed_screens(a.index, area) + designed_mailboxes(a.index, zones_all)}
     text = json.dumps(doc, indent=1) + '\n'

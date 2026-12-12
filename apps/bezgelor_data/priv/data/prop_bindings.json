@@ -270,6 +270,88 @@
    "yaw": -3.1416,
    "provenance": "derived",
    "basis": "Designed spawn of 36247 (quest 7540 giver is its receiver and has no spawn: at the receiver location (WorldLocation2 40355), after quest 6302); the unit is drawn as the whole tree and the map prop 1616496 (Cine_EverstarGrove_ElderrootAwakened_EXPORT_elderoot.m3), 49.7 m away, is that tree: it is bound to it and moved onto it, so the client draws one tree, the unit"
+  },
+  {
+   "world_id": 51,
+   "creature_id": 20787,
+   "position": [
+    4266.375,
+    -814.483,
+    -2448.359
+   ],
+   "active_prop_id": 960343,
+   "prop": 960343,
+   "prop_model": "PRP_SanctuaryCommon_Desk_000.m3",
+   "move_to": [
+    4265.59,
+    -814.805,
+    -2446.712
+   ],
+   "yaw": 1.0312,
+   "provenance": "derived",
+   "basis": "Exile Express delivery point (objective 7509 marker WorldLocation2 15421 (activate of 1)); moved onto the furniture at the delivery location, prop 960343 (PRP_SanctuaryCommon_Desk_000.m3) in Eastern.3b48.area, so the client draws one piece of furniture"
+  },
+  {
+   "world_id": 51,
+   "creature_id": 20788,
+   "position": [
+    4245.328,
+    -803.462,
+    -2339.222
+   ],
+   "active_prop_id": 954373,
+   "prop": 954373,
+   "prop_model": "PRP_Container_Defiance_000.m3",
+   "move_to": [
+    4247.06,
+    -803.462,
+    -2338.76
+   ],
+   "yaw": -0.7642,
+   "provenance": "derived",
+   "basis": "Exile Express delivery point (objective 7510 marker WorldLocation2 15420 (activate of 1)); moved onto the furniture at the delivery location, prop 954373 (PRP_Container_Defiance_000.m3) in Eastern.3b48.area, so the client draws one piece of furniture; display 23438 matches this prop instead of drawing a Pell bench",
+   "display_info": 23438
+  },
+  {
+   "world_id": 51,
+   "creature_id": 20789,
+   "position": [
+    4216.799,
+    -810.962,
+    -2160.366
+   ],
+   "active_prop_id": 954166,
+   "prop": 954166,
+   "prop_model": "PRP_Table_PicnicBoardsFold_Brown_003.m3",
+   "move_to": [
+    4215.157,
+    -810.962,
+    -2161.186
+   ],
+   "yaw": 2.7288,
+   "provenance": "derived",
+   "basis": "Exile Express delivery point (objective 7512 marker WorldLocation2 15418 (activate of 1)); moved onto the furniture at the delivery location, prop 954166 (PRP_Table_PicnicBoardsFold_Brown_003.m3) in Eastern.3b48.area, so the client draws one piece of furniture"
+  },
+  {
+   "world_id": 51,
+   "creature_id": 20790,
+   "position": [
+    4189.614,
+    -810.962,
+    -2232.98
+   ],
+   "active_prop_id": 957819,
+   "prop": 957819,
+   "prop_model": "PRP_Crate_SmugglerWeapon_Brown_000.m3",
+   "move_to": [
+    4188.76,
+    -810.962,
+    -2233.92
+   ],
+   "yaw": -1.6626,
+   "provenance": "derived",
+   "basis": "Exile Express delivery point (objective 7511 marker WorldLocation2 15419 (activate of 1)); moved onto the furniture at the delivery location, prop 957819 (PRP_Crate_SmugglerWeapon_Brown_000.m3) in Eastern.3b48.area, so the client draws one piece of furniture; display 22594 matches this prop instead of drawing a Pell bench",
+   "display_info": 22594
   }
  ],
  "designed_units": [
