@@ -206,14 +206,28 @@ defmodule BezgelorWorld.E2E.ShiphandSessionTest do
     move.(wl(48_717))
     status(key, 4427, :succeeded)
 
-    # The Biomatics Chamber: Project "Matron" and the panels.
+    # The Biomatics Chamber: the panels arrive before Project "Matron".
     status(key, 4429, :active)
     move.(wl(48_712))
     status(key, 4429, :succeeded)
+    status(key, 4420, :active)
+
+    matron = fn ->
+      key
+      |> Instance.creatures_in_range(wl(48_723), 3_000.0, true)
+      |> Enum.find(&(&1.entity.creature_id == 69_088))
+    end
+
+    assert %{status: :inactive, count: 0} = objective(key, 4417)
+    refute matron.(), "Project Matron is killable before objective 4417 opens"
+
     move.(wl(48_732))
     status(key, 4420, :succeeded)
+    status(key, 4417, :active)
+    assert eventually(matron), "Project Matron did not appear when objective 4417 opened"
     kill(key, guid, [69_088])
     status(key, 4417, :succeeded)
+    assert %{status: :active, count: 0} = objective(key, 4432)
     client = chat(client, "!event advance #{@event} 4432 1")
     client = chat(client, "!event advance #{@event} 4635 3")
     move.(wl(48_657))
