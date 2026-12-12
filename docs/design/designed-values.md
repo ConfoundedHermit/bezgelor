@@ -4171,8 +4171,8 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   with a marker in the open world; their objective texts describe open-world
   tasks at the marker ("Protect the Provisions from enraged wildlife", "HOLDOUT:
   Stolen Supplies"), and 9 of them are 9 to 34 levels below the entry level of
-  the instance whose event they name (Recognition of Faith 6, Dark Moodie Magic
-  8, Lost In The Woods 9). The 13 at or above the entry level keep waiting for
+  the instance whose event they name (Recognition of Faith 6, Lost In The Woods 9;
+  Dark Moodie Magic now uses the local fight below). The 13 at or above the entry level keep waiting for
   the run. Where: `quest/objective_rules.ex` `unserved?/1`, `quest/info.ex`
   (`quest_level`), mirrored in `tools/community/event_quests.py`. Status:
   designed (client check: does a level 6 Dominion character complete Recognition
@@ -4366,6 +4366,19 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   retail's count of 1 fits a scripted credit and may have waited for the whole wave); **reset** the live extractors
   leave when no live player is in the chamber, and a new wave comes for the next player at the step there (a relog,
   a death, a trip out, a character already stuck). Status: guess until checked in a client.
+
+- **Dark Moodie Magic skeletons** (quest 5501, objective 16341). The level 8 quest's event 148
+  belongs to Skullcano, but the objective's TargetGroup 7690 contains Ancient Skeletons 23775
+  and 23790, named as the Moodie Fossil Holdout and its final unit in Creature2. The server no
+  longer awards credit for reaching the marker. At most one skeleton is alive at a time in the
+  catacombs. A player with the quest accepted within 30 m of marker 17531 at the cave floor
+  starts the first skeleton at WorldLocation2 17532. Its death spawns the final skeleton at
+  17533, whose kill credits the step through the normal quest kill rule. The area is checked on
+  entry and every 3 s. A started fight stays up while an eligible player is within 50 m, so
+  moving just outside the start radius to fight at range does not remove the skeleton. The optional
+  Altar Focus step is unchanged. The trigger, sequence, and use of the two adjacent client
+  positions as spawn points are design choices, not a recovered retail encounter.
+  Where: `Scripts.DarkMoodieMagic` and `Quest.Info`.
 
 ## Designed spawns (#102)
 
