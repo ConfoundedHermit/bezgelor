@@ -216,6 +216,44 @@ defmodule BezgelorWorld.Quest.UnitUseTest do
       assert eventually(fn -> progress.() == 3 end)
     end
 
+    test "The Big Bang casts only once per panel", %{zone: zone, w: w} do
+      id = 4812
+      panel_id = 19_232
+      # The captured panels have distinct checklist indices, including bit 5
+      # even though only four of the six panels are needed.
+      used = spawn_creature(w, panel_id, at(1), %{entity_type: 10, quest_checklist_idx: 5})
+      fresh = spawn_creature(w, panel_id, at(2), %{entity_type: 10, quest_checklist_idx: 4})
+      save(id, [2, 0], %{checklist: %{0 => 3}})
+      guid = enter(zone, connection())
+
+      Instance.activate_unit(zone, guid, used, :cast, 81)
+      assert_receive {:sent, :server_spell_confirm_cast, <<81::little-32, _::binary>>}, 1_000
+      assert eventually(fn -> quest(id).objectives == [3, 0] end)
+      assert quest(id).checklist[0] == 35
+
+      Instance.activate_unit(zone, guid, used, :cast, 82)
+
+      {:ok, writer} =
+        BezgelorProtocol.Packets.World.ServerSpellCastResult.write(
+          %BezgelorProtocol.Packets.World.ServerSpellCastResult{
+            client_spell_cast_unique_id: 82,
+            spell4_id: 38_392,
+            cast_result: 0x11
+          },
+          BezgelorProtocol.PacketWriter.new()
+        )
+
+      refusal = BezgelorProtocol.PacketWriter.to_binary(writer)
+      assert_receive {:sent, :server_spell_cast_result, ^refusal}, 1_000
+      refute_received {:sent, :server_spell_confirm_cast, <<82::little-32, _::binary>>}
+      assert quest(id).objectives == [3, 0]
+
+      Instance.activate_unit(zone, guid, fresh, :cast, 83)
+      assert_receive {:sent, :server_spell_confirm_cast, <<83::little-32, _::binary>>}, 1_000
+      assert eventually(fn -> hd(quest(id).objectives) == 4 end)
+      assert quest(id).checklist[0] == 51
+    end
+
     # Quest 2716: four sequential steps on one Veggie Cannon.
     test "sequential objectives on one unit still chain, and it is hidden after the last it can serve",
          %{zone: zone, w: w} do
