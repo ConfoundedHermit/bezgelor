@@ -17,7 +17,8 @@ description, and this script collects them when the release is built:
 
 `Section` is new, improved, fixed or known_issues. `Group` is Everyone, a class, Quests, World or Website (or
 another heading of up to 40 characters). `Text` is one plain sentence of up to 240 characters. `Credit` is optional.
-A change players do not see (a test, a refactor) says `## Release note` followed by `None`.
+A change players do not see (a test, a refactor) says `## Release note` followed by `None`. A section inside a
+fenced code block (an example of the format) is not read.
 
 A merged pull request on the milestone with neither form is an error, so none is forgotten. The text is checked
 the way the server checks it (BezgelorWorld.BugReport.ReleaseNotes.Parser): no markup, issue ids, commit
@@ -48,6 +49,7 @@ MAX_GROUP = 40
 HEADING = re.compile(r"^#{1,6}\s*release note\s*$", re.IGNORECASE)
 ANY_HEADING = re.compile(r"^#{1,6}\s")
 FIELD = re.compile(r"^(section|group|text|credit)\s*:\s*(.*)$", re.IGNORECASE)
+FENCE = re.compile(r"^(```|~~~)")
 
 
 class NoteError(Exception):
@@ -74,10 +76,25 @@ def check_text(text, where):
     return text
 
 
+def without_code_blocks(lines):
+    """The lines outside fenced code blocks (``` or ~~~): a description that shows the format in an example is
+    not taken at its example's word."""
+    out, fence = [], None
+    for line in lines:
+        m = FENCE.match(line.strip())
+        if fence is None and m:
+            fence = m.group(1)
+        elif fence is not None and line.strip().startswith(fence):
+            fence = None
+        elif fence is None:
+            out.append(line)
+    return out
+
+
 def parse_body(body, where="pull request"):
     """The release note of a description: a dict (section, group, text, credit), the string "none", or None
     when the description has no such section."""
-    lines = (body or "").replace("\r\n", "\n").split("\n")
+    lines = without_code_blocks((body or "").replace("\r\n", "\n").split("\n"))
     start = next((i for i, line in enumerate(lines) if HEADING.match(line.strip())), None)
     if start is None:
         return None

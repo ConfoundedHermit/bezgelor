@@ -50,6 +50,18 @@ class ParseBody(unittest.TestCase):
         n = gen.parse_body(note("fixed", "World", "Doors open.").replace("\n", "\r\n"))
         self.assertEqual(n["group"], "World")
 
+    def test_an_example_in_a_code_block_is_not_the_note(self):
+        # A description that shows the format in a fenced block, then gives its own note (#1761's own body).
+        body = "\n".join([
+            "## What changes", "Each pull request describes it:", "", "```", "## Release note", "Section: fixed",
+            "Group: Esper", "Text: Crush hits more.", "```", "", "~~~", "## Release note", "None", "~~~", "",
+            "## Release note", "None",
+        ])
+        self.assertEqual(gen.parse_body(body), "none")
+
+    def test_only_an_example_in_a_code_block_is_no_note(self):
+        self.assertIsNone(gen.parse_body("```\n## Release note\nSection: fixed\nGroup: World\nText: Doors open.\n```\n"))
+
     def test_refusals(self):
         bad = {
             "unknown section": note("broken", "World", "Doors open."),
