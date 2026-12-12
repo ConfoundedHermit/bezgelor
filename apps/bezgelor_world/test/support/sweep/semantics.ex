@@ -101,6 +101,9 @@ defmodule BezgelorWorld.Sweep.Semantics do
       (vehicle = BezgelorWorld.Escorts.ride_vehicle(o.id)) && match?({:ok, _}, Store.get_vehicle_route(vehicle)) ->
         :ride
 
+      o.type == @complete_event and BezgelorWorld.Scripts.HostileNegotiations.handles?(o.id) ->
+        :quest_script
+
       o.type == @complete_event and
           (Map.has_key?(ctx.events, o.data) or ObjectiveRules.event_stand_in?(o) or ObjectiveRules.paired_event?(o)) ->
         :public_event
