@@ -225,12 +225,18 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
 
   defp creature?(id), do: match?({:ok, _}, Store.get_creature_full(id))
 
+  # Indigenous Mapping's release objectives use the subzone-gated Spell4 36553.
+  # The same ID names the Savage Coast Radar Dish in Creature2, not a credit unit for this quest.
+  @mapjabbit_steps [12_893, 12_863, 12_894, 12_895]
+
   @doc "Whether `event` advances `objective` (a `BezgelorWorld.Quest.Info` objective)."
   @spec matches?(map(), {atom(), non_neg_integer()}, [non_neg_integer()] | MapSet.t()) ::
           boolean()
   def matches?(_objective, {kind, creature_id}, _groups)
       when kind in [:activate, :interact] and creature_id in @scripted_dummies,
       do: false
+
+  def matches?(%{id: id}, _event, _groups) when id in @mapjabbit_steps, do: false
 
   # An escort or a watch is done when its unit arrives, a ride when the vehicle sets its rider down
   # (BezgelorWorld.Escorts, bez-yvb): talking to Calidor, killing the siege tank or using one of the
