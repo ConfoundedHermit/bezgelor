@@ -244,6 +244,9 @@ defmodule BezgelorWorld.Spell.Caster do
   # Creature2: 8,194 of 8,658 spells have the row, always on the primary target,
   # targetFlags 2). When the spell succeeds on the unit, the unit was used.
   @effect_activate 0x07
+  @incendiary_grenade_activate 43_805
+  # Spell4Visual 6562 attaches VisualEffect 9280 to the shack for 2 seconds.
+  @incendiary_grenade_visual_ms 2_000
   @effect_pet_cast_spell 0x6F
   @effect_teleport 0x41
   @effect_rapid_transport 0x8B
@@ -394,6 +397,7 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:quest_advance_by_unit, non_neg_integer(), non_neg_integer(), non_neg_integer(),
              pos_integer(), non_neg_integer()}
           | {:unit_activated, non_neg_integer(), non_neg_integer()}
+          | {:unit_activated, non_neg_integer(), non_neg_integer(), pos_integer()}
           | {:set_busy, non_neg_integer(), boolean(), non_neg_integer()}
           | {:despawn_unit, non_neg_integer(), non_neg_integer()}
           | {:fuel_tank_blast, non_neg_integer()}
@@ -1745,7 +1749,7 @@ defmodule BezgelorWorld.Spell.Caster do
     # The Activate row did not name the unit: the spell has none (464 of 8,658), or it
     # targets "yourself or an ally" (169; the unit named by the client is not the
     # spell's target then, `select_targets/4`).
-    if index == 0 and not Enum.any?(actions, &match?({:unit_activated, _, ^unit_id}, &1)),
+    if index == 0 and not Enum.any?(actions, &(activation_target(&1) == unit_id)),
       do: actions ++ [{:unit_activated, unit.guid, unit_id}],
       else: actions
   end
@@ -1767,7 +1771,7 @@ defmodule BezgelorWorld.Spell.Caster do
 
     if index == 0 and Map.get(unit, :type) == :player and
          Store.item_quest_activation_required(item_id) > 0 and
-         not Enum.any?(actions, &match?({:unit_activated, _, ^unit_id}, &1)),
+         not Enum.any?(actions, &(activation_target(&1) == unit_id)),
        do: actions ++ [{:unit_activated, unit.guid, unit_id}],
        else: actions
   end
@@ -1819,18 +1823,24 @@ defmodule BezgelorWorld.Spell.Caster do
     root = Map.get(cast, :activate_root) || cast_id
 
     {kept, activated} =
-      Enum.reduce(actions, {[], caster.activated}, fn
-        {:unit_activated, _player, unit} = action, {acc, seen} ->
-          if {root, unit} in seen,
-            do: {acc, seen},
-            else: {[action | acc], [{root, unit} | seen]}
+      Enum.reduce(actions, {[], caster.activated}, fn action, {acc, seen} ->
+        case activation_target(action) do
+          nil ->
+            {[action | acc], seen}
 
-        action, {acc, seen} ->
-          {[action | acc], seen}
+          unit ->
+            if {root, unit} in seen,
+              do: {acc, seen},
+              else: {[action | acc], [{root, unit} | seen]}
+        end
       end)
 
     {%{caster | activated: Enum.take(activated, @activated_kept)}, Enum.reverse(kept)}
   end
+
+  defp activation_target({:unit_activated, _player, unit}), do: unit
+  defp activation_target({:unit_activated, _player, unit, _hide_delay}), do: unit
+  defp activation_target(_action), do: nil
 
   # -- ServerSpellFinish (#392) -------------------------------------------------------
 
@@ -3677,12 +3687,29 @@ defmodule BezgelorWorld.Spell.Caster do
         {targets, actions ++ pet_casts, proxies}
 
       type == @effect_activate and Map.get(caster_unit, :type) == :player ->
-        activations =
-          for t <- targets,
-              Bitwise.band(t.flags, flags) != 0 and Map.get(t.unit, :type) == :creature,
-              do: {:unit_activated, caster_unit.guid, t.unit.guid}
+        fire? = Map.get(effect, :id) == @incendiary_grenade_activate
 
-        {targets, actions ++ activations, proxies}
+        {targets, activations} =
+          Enum.map_reduce(targets, [], fn t, activations ->
+            if Bitwise.band(t.flags, flags) != 0 and Map.get(t.unit, :type) == :creature do
+              if fire? do
+                # SpellGo omits units without effects. Report the grenade hit and keep the
+                # shack in view through its attached visual, but credit the activation now.
+                info = %{entry: effect, effect_unique_id: next_effect_id(world)}
+
+                action =
+                  {:unit_activated, caster_unit.guid, t.unit.guid, @incendiary_grenade_visual_ms}
+
+                {%{t | effects: t.effects ++ [info]}, [action | activations]}
+              else
+                {t, [{:unit_activated, caster_unit.guid, t.unit.guid} | activations]}
+              end
+            else
+              {t, activations}
+            end
+          end)
+
+        {targets, actions ++ Enum.reverse(activations), proxies}
 
       # NPCForceAIMovement (NexusForever has no handler): the player's pets go to the cast's
       # ground point and hold it (Go To Location 41693, its only player spell; Zone.Pets).
