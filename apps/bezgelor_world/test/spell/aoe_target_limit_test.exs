@@ -293,6 +293,15 @@ defmodule BezgelorWorld.Spell.AoeTargetLimitTest do
           do: guid
 
     assert hit == [burrow.guid]
+
+    # One grenade closes the burrow: it takes the burrow's whole health.
+    dealt =
+      for {:impact, _ms, _guid, landed, _blocked} <-
+            channel(28_564, soldier, [burrow], burrow.guid),
+          {:damage, _, amount, _} <- landed,
+          do: amount
+
+    assert dealt == [burrow.health]
   end
 
   test "a spell without constraints (Nullifier 70757) still takes every unit in its shape" do
