@@ -130,6 +130,11 @@ defmodule BezgelorProtocol.Packets.World.ServerEntityCreateTest do
       assert ServerEntityCreate.from_creature(creature_state()).create_flags == 0
     end
 
+    test "a harvest node is not offered as a vendor (#1737)" do
+      node = creature_state(%{entity_type: ServerEntityCreate.harvest_unit_type()})
+      assert Bitwise.band(ServerEntityCreate.from_creature(node).create_flags, 0x04) == 0
+    end
+
     test "sends both spawn factions" do
       packet = ServerEntityCreate.from_creature(creature_state(%{faction1: 174, faction2: 166}))
       assert {packet.faction1, packet.faction2} == {174, 166}
