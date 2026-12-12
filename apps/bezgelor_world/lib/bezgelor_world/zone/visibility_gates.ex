@@ -74,6 +74,10 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   The Elder Cube (8826), which needs 5861 completed, so hiding her at 5861 would remove the giver
   before the quest can be taken (report 1343).
 
+  At Thayd's Blue Horizon Museum, each filled Skull or Lens display uses its client gate:
+  placement objective done or quest turned in. The empty pedestal uses the inverse of that gate
+  when the museum displays are enabled, so the two units cannot both show on a return visit.
+
   A unit can also be shown only from one step of a quest on (`{:from_step, quest, index}`: while that
   objective is the player's current step, and while the quest is achieved, until it is handed in):
 
@@ -137,6 +141,15 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   }
   # Designed gates whose unit is a prop's open look (the Levian Bay gate).
   @shut_props [26_859]
+  @replaced_by %{53_739 => 53_740, 53_756 => 53_757}
+
+  @type gate ::
+          non_neg_integer()
+          | {:objective_active | :checklist_clear | :checklist_set, non_neg_integer(),
+             non_neg_integer()}
+          | {:quest_held, non_neg_integer()}
+          | {:from_step, non_neg_integer(), non_neg_integer()}
+          | {:not, non_neg_integer()}
 
   @doc "Is `creature_id` a unit with a designed gate (`@designed` in the moduledoc)?"
   @spec designed?(non_neg_integer() | nil) :: boolean()
@@ -177,13 +190,7 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   def index(_zone_creatures), do: %{}
 
   @doc "The visibility prerequisite of Creature2 `creature_id` when the server applies it (see the moduledoc), else nil."
-  @spec gate(non_neg_integer() | nil) ::
-          non_neg_integer()
-          | {:objective_active | :checklist_clear | :checklist_set, non_neg_integer(), non_neg_integer()}
-          | {:quest_held, non_neg_integer()}
-          | {:from_step, non_neg_integer(), non_neg_integer()}
-          | {:not, non_neg_integer()}
-          | nil
+  @spec gate(non_neg_integer() | nil) :: gate() | nil
   def gate(creature_id) when is_map_key(@designed, creature_id),
     do: Map.fetch!(@designed, creature_id)
 
@@ -194,6 +201,15 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   end
 
   def gate(@hut_flame), do: {:checklist_set, 3886, 1}
+
+  def gate(creature_id) when is_map_key(@replaced_by, creature_id) do
+    with true <- BezgelorWorld.DesignedSpawns.switched_on?(%{switch: :museum_displays}),
+         id when is_integer(id) <- gate(Map.fetch!(@replaced_by, creature_id)) do
+      {:not, id}
+    else
+      _ -> nil
+    end
+  end
 
   def gate(creature_id) when is_integer(creature_id) do
     with {:ok, row} <- Store.get_creature_full(creature_id),
@@ -427,14 +443,7 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   def quest_gate?(_id), do: false
 
   @doc "Does a player with quest log `log` see units of a creature whose gate is `prerequisite`?"
-  @spec shown?(
-          non_neg_integer()
-          | {:objective_active | :checklist_clear | :checklist_set, non_neg_integer(), non_neg_integer()}
-          | {:quest_held, non_neg_integer()}
-          | {:from_step, non_neg_integer(), non_neg_integer()}
-          | {:not, non_neg_integer()},
-          struct()
-        ) :: boolean()
+  @spec shown?(gate(), struct()) :: boolean()
   # The earlier copy of a unit, shown while the later copy's prerequisite is not met.
   def shown?({:not, prerequisite}, log), do: not shown?(prerequisite, log)
 
