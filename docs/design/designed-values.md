@@ -2573,14 +2573,14 @@ table or NF data has drop rates) and **to tune**.
   It is fired after the finisher has paid its Psi Points (tooltip text 364214). Where:
   `BezgelorWorld.Spell.EsperProcs`. Switch: `config :bezgelor_world, :mental_overflow_use, false`. Status: designed
   (trigger reading and moment), client (stacks, points).
-- **Tactician: moving takes the buff, standing still 0.75 s re-arms it** (2026-12-11, report 2302, issue 1700). The
+- **Tactician: moving takes the buff, standing still 0.5 s re-arms it** (2026-12-11, report 2302, issue 1700). The
   AMP (57745) has Proc rows on triggers 11 and 214, whose meaning no source gives. We read 11 as "the holder moved"
   (it casts 77179, which force-removes the buff 57746, "while standing still", text 500957; the "Remove if moving"
   rows, 31317, carry trigger 11 too) and 214 as "the holder stood still again" (it casts 77183, the 1 s Proxy that
   gives the buff, "Standing still for 1s grants an Empower and a Bastion", text 500944), for this AMP only. The
   zone fires 11 at a change of the holder's position (the row's 250 ms window limits it) and 214 when no change
-  has come for 0.75 s (ours: a moving client reports its position about every 250 ms, so three missed reports),
-  so the buff comes back about 1.75 s after the Esper stops. Where: `BezgelorWorld.Spell.EsperProcs`, `Zone.Instance`
+  has come for 0.5 s (ours: a moving client reports its position about every 250 ms, so two missed reports),
+  so the buff comes back about 1.5 s after the Esper stops. Where: `BezgelorWorld.Spell.EsperProcs`, `Zone.Instance`
   `motion_procs_moved/2`. Switch: `config :bezgelor_world, :tactician_motion, false`; the wait:
   `:tactician_still_ms`. Status: designed (trigger readings, the wait), client (effects, spells). The Medic's 58979
   has the same pair of rows (11 and 214), and the "Remove if moving" rows (31317) trigger 11: neither is fired, on

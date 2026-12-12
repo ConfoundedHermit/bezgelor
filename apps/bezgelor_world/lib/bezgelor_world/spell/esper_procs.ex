@@ -53,7 +53,7 @@ defmodule BezgelorWorld.Spell.EsperProcs do
   designed, `config :bezgelor_world, :tactician_still_ms`).
   """
   @spec still_ms() :: pos_integer()
-  def still_ms, do: Application.get_env(:bezgelor_world, :tactician_still_ms, 750)
+  def still_ms, do: Application.get_env(:bezgelor_world, :tactician_still_ms, 500)
 
   @doc "Did a spell raise Resource1 (the vitals before and after), with the AMP procs on?"
   @spec resource_gained?(map(), map()) :: boolean()
