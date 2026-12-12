@@ -685,6 +685,10 @@ defmodule BezgelorWorld.Zone.Instance do
   def quest_abandon({zone_id, instance_id}, guid, quest_id),
     do: GenServer.cast(via_tuple(zone_id, instance_id), {:quest_abandon, guid, quest_id})
 
+  @doc "ClientQuestRetry."
+  def quest_retry({zone_id, instance_id}, guid, quest_id),
+    do: GenServer.cast(via_tuple(zone_id, instance_id), {:quest_retry, guid, quest_id})
+
   @doc """
   The tester command `/c quest` (`BezgelorWorld.Zone.QuestCommands`): `request` is `{:add | :prep | :complete |
   :finish | :reset, quest_id}` or `:list`. The reply is data for `BezgelorWorld.QuestShortcuts` to word.
@@ -2174,6 +2178,13 @@ defmodule BezgelorWorld.Zone.Instance do
 
   def handle_cast({:quest_abandon, guid, quest_id}, state),
     do: {:noreply, update_quests(state, guid, &PlayerQuests.abandon(&1, quest_id))}
+
+  def handle_cast({:quest_retry, guid, quest_id}, state) do
+    {:noreply,
+     update_quests(state, guid, fn info, entity ->
+       PlayerQuests.retry(info, quest_id, quest_ctx(state, entity, info))
+     end)}
+  end
 
   def handle_cast({:quest_complete, guid, quest_id, reward, communicator}, state) do
     {:noreply,

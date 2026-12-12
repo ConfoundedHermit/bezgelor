@@ -196,6 +196,14 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
   def abandon(info, quest_id),
     do: run(info, :abandon, quest_id, QuestLog.abandon(log(info), quest_id))
 
+  @doc "ClientQuestRetry. Like NexusForever QuestRetry, only a Botched quest can be accepted again."
+  @spec retry(map(), non_neg_integer(), map()) :: {map(), outbound()}
+  def retry(info, quest_id, ctx) do
+    if QuestLog.quest_state(log(info), quest_id) == QuestLog.state(:botched),
+      do: accept(info, quest_id, @no_item, ctx),
+      else: {info, []}
+  end
+
   @doc "ClientQuestComplete (`ctx` as for `accept/4`)."
   @spec complete(map(), non_neg_integer(), non_neg_integer(), boolean(), map()) ::
           {map(), outbound()}

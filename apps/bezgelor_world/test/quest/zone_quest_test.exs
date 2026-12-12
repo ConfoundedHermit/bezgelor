@@ -9,7 +9,7 @@ defmodule BezgelorWorld.Quest.ZoneQuestTest do
   use BezgelorDb.DataCase
 
   alias BezgelorCore.{Entity, EntityId, Telegraph}
-  alias BezgelorProtocol.{ClientOracle, PacketReader}
+  alias BezgelorProtocol.{ClientOracle, PacketReader, PacketRegistry, PacketWriter}
   alias BezgelorWorld.CreatureManager
   alias BezgelorWorld.Quest.MemoryStore
   alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
@@ -169,6 +169,53 @@ defmodule BezgelorWorld.Quest.ZoneQuestTest do
       %{reason: 2} -> quest_experience()
       packet -> packet
     end
+  end
+
+  @tag no_client_data: :database
+  test "the retry opcode restarts a botched quest and discards the old attempt", %{zone: zone} do
+    quest_id = 0x7FFF
+    objective_id = 9_991_657
+    quest = %{id: quest_id, type: 11, questPlayerFactionEnum: 0, objective0: objective_id}
+    objective = %{id: objective_id, type: 12, data: 11070, count: 3}
+    assert :ets.insert_new(:bezgelor_data_quests, {quest_id, quest})
+    assert :ets.insert_new(:bezgelor_data_quest_objectives, {objective_id, objective})
+
+    on_exit(fn ->
+      :ets.delete(:bezgelor_data_quest_objectives, objective_id)
+      :ets.delete(:bezgelor_data_quests, quest_id)
+    end)
+
+    MemoryStore.save_quest(@character_id, %{
+      id: quest_id,
+      state: 4,
+      flags: 0,
+      objectives: [2],
+      used_units: [{objective_id, 1, 0}],
+      reset: nil
+    })
+
+    guid = enter(zone, fake_connection())
+    {world_id, instance_id} = zone
+    state = %{session_data: %{world_id: world_id, instance_id: instance_id, entity_guid: guid}}
+
+    handler = PacketRegistry.lookup(:client_quest_retry)
+    assert is_atom(handler) and not is_nil(handler)
+
+    payload =
+      PacketWriter.new() |> PacketWriter.write_bits(quest_id, 15) |> PacketWriter.to_binary()
+
+    assert {:ok, ^state} = handler.handle(payload, state)
+
+    assert %{quest_id: ^quest_id, state: 1, objective: 0} =
+             receive_packet(:server_quest_state_change)
+
+    retried = MemoryStore.dump(@character_id).quests[quest_id]
+    assert %{state: 1, flags: 2, objectives: [0]} = retried
+    refute Map.has_key?(retried, :used_units)
+
+    assert {:ok, ^state} = handler.handle(payload, state)
+    refute_receive {:sent, :server_quest_state_change, _}, 200
+    assert MemoryStore.dump(@character_id).quests[quest_id] == retried
   end
 
   test "Reporting for Duty: accept, kill yetis, free survivors, turn in", %{
