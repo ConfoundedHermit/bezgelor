@@ -75,6 +75,10 @@ defmodule BezgelorWorld.Challenge do
   @type_collect 5
   @type_checklist 7
 
+  # Challenge 415's client objective text requires reaching the Canopy Tree base without falling damage.
+  @careful_descent 415
+  @careful_descent_objective 250_553
+
   # `inside`: the challenges whose start place the player stood in at the last check
   # (`arrived/3` starts a challenge on the way in, not while the player stays). nil until the
   # first check: where the player is then is where the player logged in or entered the zone.
@@ -1026,7 +1030,7 @@ defmodule BezgelorWorld.Challenge do
 
   # A failure with no tier reached carries no cooldown when `:challenge_retry_without_tier` is on
   # (designed, player report 1078): the failed-challenge panel's Retry button starts it again.
-  defp fail(s, id, reason, now) do
+  defp fail(s, id, reason, now, data \\ 0) do
     r = record(s, id)
     reached = if run = s.active[id], do: run.tier, else: 0
 
@@ -1038,11 +1042,18 @@ defmodule BezgelorWorld.Challenge do
 
     {s,
      [
-       result(id, reason),
+       result(id, reason, data),
        update_packet(s, id, now),
        {:save, id, Map.merge(changes, %{cooldown_until: until && from_ms(until)})},
        {:log, :info, "failed #{id} (#{reason})"}
      ]}
+  end
+
+  @doc "Careful Descent fails if the player loses health to a fall during the attempt."
+  def fall_damaged(%__MODULE__{} = s, now) do
+    if active?(s, @careful_descent),
+      do: fail(s, @careful_descent, :generic_fail, now, @careful_descent_objective),
+      else: {s, []}
   end
 
   defp retry_without_tier?,
@@ -1056,7 +1067,7 @@ defmodule BezgelorWorld.Challenge do
   Once a second: timers (expiry: TimerExpired, completed with the tiers
   reached or failed), the area (leaving: LeftAreaWarning and the area timer;
   its end: LeftArea), reaching a General challenge's indicator, share offers
-  that timed out. `ctx` = `%{position, zones}`.
+  that timed out. `ctx` = `%{position, zones, fall_pending?}`.
   """
   def tick(%__MODULE__{} = s, now, ctx) do
     {s, out} =
@@ -1089,7 +1100,7 @@ defmodule BezgelorWorld.Challenge do
             s = %{s | active: Map.put(s.active, run.id, run)}
             {s, out ++ [update_packet(s, run.id, now), result(run.id, :left_area_warning)]}
 
-          reached?(info, Map.get(ctx, :position)) ->
+          reached?(info, ctx) ->
             {s, more} = progress(s, run.id, max(goal(info, run.tier) - run.count, 1), now)
             {s, out ++ more}
 
@@ -1108,16 +1119,21 @@ defmodule BezgelorWorld.Challenge do
     end)
   end
 
+  # The finish radius can be entered before the fall detector sees the landing.
+  defp reached?(%{id: @careful_descent}, %{fall_pending?: true}), do: false
+
   # A General challenge with no target is reaching its indicator location (races, vistas), unless it
   # counts touches of its NPCs or uses of its reward pane's units.
-  defp reached?(%{touch: [_ | _]}, _position), do: false
+  defp reached?(%{touch: [_ | _]}, _ctx), do: false
 
-  defp reached?(%{type: @type_general, target: 0, indicator: loc} = info, {_, _, _} = p)
+  defp reached?(%{type: @type_general, target: 0, indicator: loc} = info, %{
+         position: {_, _, _} = p
+       })
        when loc > 0 do
     if pane_counts?(info), do: false, else: at_indicator?(loc, p)
   end
 
-  defp reached?(_info, _position), do: false
+  defp reached?(_info, _ctx), do: false
 
   defp at_indicator?(loc, p) do
     case BezgelorData.get_world_location(loc) do

@@ -92,6 +92,12 @@ defmodule BezgelorWorld.Zone.ActivityHooks do
       else: objectives
   end
 
+  @doc "A player lost health from a hit."
+  def player_damaged(state, guid, :falling, effect),
+    do: PlayerChallenges.fall_damaged(state, guid, effect)
+
+  def player_damaged(state, _guid, _attacker, _effect), do: state
+
   @doc "A player died."
   def died(state, guid), do: PublicEvents.player_died(state, guid)
 
