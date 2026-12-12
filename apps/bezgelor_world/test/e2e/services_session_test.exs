@@ -586,6 +586,38 @@ defmodule BezgelorWorld.E2E.ServicesSessionTest do
     TestClient.close(client)
   end
 
+  # Issue 916 (report 2389): the Illium teleport a Transmat Coordinates item taught (Spell4 70865,
+  # Spell4Base 47769) sits at Ability slot 504. Clicking it is a ClientCastSpell from that slot:
+  # the 10 second cast, then the player is at its WorldLocation2 43072 (world 22, zone 2193).
+  @illium_teleport 70_865
+  @illium_landing {-3408.817, -889.285, -746.542}
+
+  @tag timeout: 600_000
+  test "the taught Illium teleport: its slot 504 casts for 10 s and lands at world location 43072",
+       ctx do
+    p = player(@far)
+    {:ok, _} =
+      BezgelorDb.Collections.learn_character_spell(p.character.id, @illium_teleport, "spell")
+
+    client = enter(ctx.port, p)
+    started = System.monotonic_time(:millisecond)
+    client = TestClient.send_packet(client, :client_cast_spell, cast_packet(22, 504))
+    {client, _} = TestClient.expect(client, :server_spell_confirm_cast)
+    {client, _} = TestClient.expect(client, :server_spell_go, 15_000)
+    assert System.monotonic_time(:millisecond) - started >= 9_000
+
+    :ok =
+      BezgelorWorld.TestHelpers.wait_until(
+        fn -> Characters.get_character(p.character.id).world_id == 22 end,
+        20_000
+      )
+
+    c = Characters.get_character(p.character.id)
+    {lx, _, lz} = @illium_landing
+    assert :math.sqrt(:math.pow(c.location_x - lx, 2) + :math.pow(c.location_z - lz, 2)) < 10.0
+    TestClient.close(client)
+  end
+
   # -- quest credit for binding (player reports 156, 255) --------------------------------------
 
   # Bloodfire Village (Deradune, world 22): its Transmat Terminal (Creature2 10817, bind point 8,

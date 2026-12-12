@@ -366,6 +366,11 @@ defmodule BezgelorProtocol.AbilityPackets do
   @spec transmat_slot(non_neg_integer()) :: non_neg_integer()
   def transmat_slot(base), do: Map.fetch!(@transmat_slots, base)
 
+  @doc "The Spell4Base of the transmat teleport whose item sits at Ability slot `slot` (503 Thayd, 504 Illium), else nil."
+  @spec transmat_base_at(non_neg_integer()) :: non_neg_integer() | nil
+  def transmat_base_at(slot),
+    do: Enum.find_value(@transmat_slots, fn {base, at} -> if at == slot, do: base end)
+
   @doc """
   Packets for a transmat teleport a Transmat Coordinates item just taught: its ability item and
   a ServerSpellUpdate, as a mount unlock sends them. `[]` for a spell that is not a transmat teleport.
