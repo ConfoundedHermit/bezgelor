@@ -324,15 +324,6 @@ case config_env() != :test && String.downcase(String.trim(System.get_env("CHALLE
   value -> raise "CHALLENGE_RETRY_WITHOUT_TIER is not true or false: #{inspect(value)}"
 end
 
-# CHALLENGE_FALL_DAMAGE_FAILS: false lets Careful Descent complete after a hurtful fall again
-# (BezgelorWorld.Challenge.fall_damage/2, designed). Unset keeps config.exs (on).
-case config_env() != :test && String.downcase(String.trim(System.get_env("CHALLENGE_FALL_DAMAGE_FAILS", ""))) do
-  value when value in [false, ""] -> :ok
-  value when value in ~w(1 true on yes) -> config :bezgelor_world, challenge_fall_damage_fails: true
-  value when value in ~w(0 false off no) -> config :bezgelor_world, challenge_fall_damage_fails: false
-  value -> raise "CHALLENGE_FALL_DAMAGE_FAILS is not true or false: #{inspect(value)}"
-end
-
 # TRAMPOLINE_JUMPS_FOR_ALL: false lists the trampoline (kind 11) jumps only for the hoverboard pads
 # (BezgelorWorld.Spell.SupportEffects). Unset keeps config.exs (on).
 case config_env() != :test && String.downcase(String.trim(System.get_env("TRAMPOLINE_JUMPS_FOR_ALL", ""))) do

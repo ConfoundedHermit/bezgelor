@@ -291,11 +291,6 @@ config :bezgelor_world,
   # CHALLENGE_RETRY_WITHOUT_TIER overrides it at the start (config/runtime.exs). false restores the
   # cooldown after every failure (BezgelorWorld.Challenge.fail/4).
   challenge_retry_without_tier: true,
-  # A fall that hurts fails Careful Descent (415), the one challenge whose text forbids it
-  # ("without taking damage from falling"; GitHub #1709). Designed: the client's tables have no flag
-  # for it. CHALLENGE_FALL_DAMAGE_FAILS overrides it at the start (config/runtime.exs); false
-  # restores the old behaviour (BezgelorWorld.Challenge.fall_damage/2).
-  challenge_fall_damage_fails: true,
   # A trampoline's ForcedMove (kind 11) lifts any player it lands on, as the hoverboard pads'
   # does (BezgelorWorld.Spell.SupportEffects): the Celestion waterspouts, the Grimvault jump pads, the
   # Heat Vent. Off, only the six hoverboard pad spells are listed. Designed; the client's jump is not

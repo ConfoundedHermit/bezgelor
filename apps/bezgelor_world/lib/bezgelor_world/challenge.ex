@@ -694,30 +694,6 @@ defmodule BezgelorWorld.Challenge do
      out ++ [result(id, :abandon), update_packet(s, id, now), {:log, :info, "abandoned #{id}"}]}
   end
 
-  # Challenges whose own text forbids taking damage from a fall: "Reach the base of the Canopy
-  # Tree without taking damage from falling" (Careful Descent). The client's tables carry no
-  # flag for it, and 415 is the only challenge whose text says so (designed, GitHub #1709).
-  @no_fall_damage [415]
-
-  @doc """
-  The player took damage from a fall: a running challenge that forbids it fails (designed; switch
-  `:challenge_fall_damage_fails`, default on).
-  """
-  def fall_damage(%__MODULE__{} = s, now) do
-    if Application.get_env(:bezgelor_world, :challenge_fall_damage_fails, true) do
-      Enum.reduce(@no_fall_damage, {s, []}, fn id, {s, out} ->
-        if active?(s, id) do
-          {s, more} = fail(s, id, :generic_fail, now)
-          {s, out ++ more}
-        else
-          {s, out}
-        end
-      end)
-    else
-      {s, []}
-    end
-  end
-
   @doc "Leaving the world (logout, teleport): the active challenges end quietly (no cooldown, no failure)."
   def drop_active(%__MODULE__{} = s), do: %{s | active: %{}, shares: %{}}
 

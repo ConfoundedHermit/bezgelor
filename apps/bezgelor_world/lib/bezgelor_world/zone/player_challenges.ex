@@ -217,18 +217,6 @@ defmodule BezgelorWorld.Zone.PlayerChallenges do
     end
   end
 
-  @doc "A player took damage from a fall: a challenge that forbids it fails (`Challenge.fall_damage/2`)."
-  def fall_damaged(state, guid, effect) do
-    if Map.has_key?(players(state), guid) and map_size(players(state)[guid].challenges.active) > 0 do
-      update(state, guid, effect, fn p, now ->
-        {s, out} = Challenge.fall_damage(p.challenges, now)
-        {%{p | challenges: s}, out}
-      end)
-    else
-      state
-    end
-  end
-
   @doc """
   Once a second: challenges whose start place a player walked into start (`Challenge.arrived/3`),
   then timers, areas and share offers of players with something active.
