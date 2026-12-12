@@ -602,9 +602,14 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
 
   # -- designed credit units --------------------------------------------------------------
 
-  # Units that count for an objective though nothing in the client data ties them to it: our choice, not
-  # retail evidence (docs/design/designed-values.md, Quests). Objective id => [{event kinds, creature id}].
+  @recover_meadow_point_data 10_588
+
+  # Units that count for an objective instead of its own data: our choice, not retail evidence
+  # (docs/design/designed-values.md, Quests). Objective id => [{event kinds, creature id}].
   @designed_credit_units %{
+    # Dropped and Gone (6776), "Recover the Stolen Data": the captured prop's Creature2 row
+    # ties its activation spell to this quest and objective index 1. Event 304 has no client row.
+    @recover_meadow_point_data => [{[:activate], 32_206}],
     # "Rescue Webwood Captives from Webwood Cocoons" (Out For Lunch 6887): `data` and TargetGroup 4306 name
     # the cocoon 32512, which has nothing to press (no activate spell, prompt or datacube) and which both
     # factions can fight; a kill of it counts. The shape (an ActivateEntity whose `data` is an inert unit of
@@ -1572,8 +1577,16 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   """
   def event_stand_in?(objective) do
     objective.type == @complete_event and Map.get(objective, :locations, []) != [] and
+      event_use_units(objective) == [] and
       (not event_defined?(objective.data) or unserved?(objective))
   end
+
+  @doc "Units that must actually be activated for an audited CompleteEvent objective instead of its fallback."
+  @spec event_use_units(map()) :: [non_neg_integer()]
+  def event_use_units(%{type: @complete_event, id: @recover_meadow_point_data}),
+    do: designed_use_units(@recover_meadow_point_data)
+
+  def event_use_units(_objective), do: []
 
   @expedition_quest_type 11
   @expedition_event_type 19
@@ -1659,7 +1672,7 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   """
   def paired_event?(objective) do
     objective.type == @complete_event and Map.get(objective, :locations, []) == [] and
-      not event_runs_for_quest?(objective)
+      event_use_units(objective) == [] and not event_runs_for_quest?(objective)
   end
 
   @doc """
