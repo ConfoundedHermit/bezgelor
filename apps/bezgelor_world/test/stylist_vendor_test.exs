@@ -4,7 +4,6 @@ defmodule BezgelorWorld.StylistVendorTest do
   list of bags, so it is not offered as a vendor: offered as one, it opened that shop instead of the window.
   """
   use ExUnit.Case, async: true
-  @moduletag :no_client_data
 
   alias BezgelorWorld.Vendor
 

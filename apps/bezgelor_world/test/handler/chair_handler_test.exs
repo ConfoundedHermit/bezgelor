@@ -5,7 +5,6 @@ defmodule BezgelorWorld.Handler.ChairHandlerTest do
   Creature 57195 is one of the chairs placed in the world (Creature2 activationFlags 0x200000).
   """
   use BezgelorDb.DataCase
-  @moduletag no_client_data: :database
 
   alias BezgelorCore.{Entity, EntityId}
   alias BezgelorProtocol.{PacketReader, PacketWriter}
@@ -117,6 +116,7 @@ defmodule BezgelorWorld.Handler.ChairHandlerTest do
     end
   end
 
+  @tag no_client_data: :database
   test "ClientEntityInteractChair has a handler" do
     registrations = BezgelorWorld.HandlerRegistration.registrations()
     assert {:client_entity_interact_chair, ChairHandler} in registrations
@@ -174,6 +174,7 @@ defmodule BezgelorWorld.Handler.ChairHandlerTest do
            ]
   end
 
+  @tag no_client_data: :database
   test "a unit that is not a chair, or no unit at all, seats nobody", %{zone: zone} do
     not_chair = place(zone, 1)
     sitter = enter(zone, 404)

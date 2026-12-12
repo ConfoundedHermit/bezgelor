@@ -5,7 +5,6 @@ defmodule BezgelorWorld.Spell.CreatureDamageMultiplierTest do
   """
   # Changes application config, which every test sees.
   use ExUnit.Case, async: false
-  @moduletag :no_client_data
 
   alias BezgelorWorld.Spell.DamageCalculator
 
@@ -59,10 +58,12 @@ defmodule BezgelorWorld.Spell.CreatureDamageMultiplierTest do
 
   defp multiplier(x), do: Application.put_env(:bezgelor_world, :creature_damage_multiplier, x)
 
+  @tag :no_client_data
   test "the test environment leaves creature damage as the data says" do
     assert DamageCalculator.creature_damage_multiplier() == 1.0
   end
 
+  @tag :no_client_data
   test "an unset, negative or non-numeric multiplier counts as 1.0" do
     Application.delete_env(:bezgelor_world, :creature_damage_multiplier)
     assert DamageCalculator.creature_damage_multiplier() == 1.0
@@ -76,11 +77,13 @@ defmodule BezgelorWorld.Spell.CreatureDamageMultiplierTest do
     assert DamageCalculator.creature_damage_multiplier() == 2.0
   end
 
+  @tag :no_client_data
   test "1.0 changes nothing" do
     multiplier(1.0)
     assert DamageCalculator.creature_scaled(100, @creature, @player) == 100
   end
 
+  @tag :no_client_data
   test "a creature's hit on a player is scaled" do
     multiplier(2.0)
     assert DamageCalculator.creature_scaled(100, @creature, @player) == 200
@@ -89,11 +92,13 @@ defmodule BezgelorWorld.Spell.CreatureDamageMultiplierTest do
     assert DamageCalculator.creature_scaled(100, @creature, @player) == 50
   end
 
+  @tag :no_client_data
   test "a creature's hit on a player's pet is scaled" do
     multiplier(2.0)
     assert DamageCalculator.creature_scaled(100, @creature, @pet) == 200
   end
 
+  @tag :no_client_data
   test "a player's hit, a pet's hit and a creature's hit on a creature are not" do
     multiplier(2.0)
     assert DamageCalculator.creature_scaled(100, @player, @creature) == 100
