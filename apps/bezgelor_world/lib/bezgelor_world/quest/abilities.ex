@@ -305,6 +305,9 @@ defmodule BezgelorWorld.Quest.Abilities do
   def spell_advanced?(objective_id), do: MapSet.member?(index().spell_advanced, objective_id)
 
   defp objective_spell(%{type: type, data: data}) when type in @spell_success_types and data > 0, do: data
+  # Small Modifications (5625): the kill step still asks for the Aggression
+  # Enhancer after the one-cast SpellSuccess step is finished.
+  defp objective_spell(%{id: 8388}), do: 30_849
   defp objective_spell(%{id: id}), do: ZoneAbilities.spell_for(id)
 
   @doc "Whether the player may cast quest spell `spell4_id` now."
