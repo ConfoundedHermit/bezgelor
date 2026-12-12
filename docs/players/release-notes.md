@@ -28,58 +28,58 @@ Kit's News tab and the `/c news` command in the game show the latest of these.
 - Taking one attachment from a mail no longer blocks the others until you log in again.
 - Reaching level 14 now gives you your housing plot at once, so the teleport home works without logging out and in again.
 - Lasting cooldown reductions, such as AMPs like Well Equipped and timed global cooldown reductions, now shorten the cooldowns they name for as long as they last.
-- The Thayd and Illium teleports taught by Transmat Coordinates now work when clicked.
-- Harvest nodes no longer show a vendor prompt.
+- The Thayd and Illium teleports taught by Transmat Coordinates now work when clicked. (Reported by players)
+- Harvest nodes no longer show a vendor prompt. (Reported by players)
 
 **Esper**
 
-- Crush now hits the enemies around its target as well as the target.
-- The Tactician buff now drops when you move and returns once you stand still.
+- Crush now hits the enemies around its target as well as the target. (Reported by players)
+- The Tactician buff now drops when you move and returns once you stand still. (Reported by players)
 
 **Quests**
 
-- Trooper Renzo's wife now appears only in Thayd for A Widow's Closure, with his journal still available by his body in Northern Wilds for Final Farewell.
-- Nine quest items are available again through the tracker while their objectives are open, and the Loftite Railgun and Targeting Laser grant credit only once per target.
-- Fashion Designer Alexxa, Reaper Serge and Field Medic Lutton once again offer their daily quests in Larallen Lowlands, Woodhaven and the De-Probing Center, respectively.
-- Retrying a Botched quest from the quest log now clears the failed attempt's progress and saves a fresh attempt that stays active even if you select Retry again.
-- All four Exile Express deliveries now use furniture already in the area, including a container for the Merchant delivery and a weapons crate for the Military delivery.
-- Trapped Scanbots are renamed when freed, and the units of the quest are shown only to players who need them.
-- In You Can Run..., speak to Ric Longshanks to get Gambler's Glue in the quest tracker, then use it on him from within 32 metres to complete the step.
-- In Fiery Vengeance, an Incendiary Grenade now triggers a two-second flame effect on the shack it hits before the shack disappears from your view.
-- In Hunter and Gatherer, a successful Frozen Plant pull now counts as one Tundra Tuber toward the quest, once per plant.
-- In Chemical Warfare, closing a Poison Gas Canister now stops its spray for you, and the spray stays hidden when you return to the area.
-- Indigenous Mapping now requires casting Release Mapjabbit at each of its four marked sites, so entering a marker or using the Savage Coast Radar Dish no longer grants credit.
-- Dominion players can now collect all ten Whitevale supplies for Special Delivery by walking up to them at ground level, and each collected supply disappears for that player.
-- The Point Firestorm Fuel Tank now explodes once per spawn, damages anyone within seven metres of the tank and awards mission credit to the first Soldier who arms it.
-- At Thayd's Blue Horizon Museum, the Loftite Crystal Skull and Eldan Prismatic Lens now appear on their pedestals as soon as you complete the matching objectives and remain on display when you return.
-- In Wigwalli Playgrounds, the Pristine Snow that was trapped under a snowy tree now sits on clear ground so you can collect it for A Frosty Request.
-- The Exile quest Vouchers: What Are They Good For? now requires buying a Resource Wrangler 1000 from Brigade Researcher Seagarden in Thayd, where the quest marker still leads you.
-- In Dropped and Gone, recover the Stolen Data at Meadow Point after locating the XAS leader to complete the quest objective.
-- In Redmoon's Reekage, Redmoon Buccaneers stay visible after Migisi's Stinkbomb hits, so its impact and follow-up effects can play.
-- The three Black Hoods cages at Poxbrew Enclave now contain Enclave Prisoners, and the cages are still the cure targets for The New Plague.
-- In Dominion Reserves, Create Projection now places a holographic copy beside the target for three seconds while your character keeps their normal appearance.
-- Soldier: Fire in the Hole can now be finished. Burrow Buster Grenades close the burrow they are thrown at.
-- During This Little Land of Mines, nearby players now see a single Crimson Siege Tank during the minefield watch, both while it moves and after it parks.
-- In Tremor Ridge Kidnappings, opening either Marauder Cage variant frees its captive for your character and counts only once per cage.
-- In Fiery Distraction, each Skeech hut you light shows flames immediately even when you stand still, and only you can see the flames until you turn in the quest.
-- During Decontamination in Celestion, the five Quarantine Cages each show an Infected Mordesh until you treat that cage, with visibility following each player's quest progress.
-- The Carrying Rakon's Crate effect now clears when you successfully turn in Citizen Concerns.
-- After completing Girrok Ate My Status Report, you can read and reread the Exile Status Report in Greyshore.
-- In The Big Bang, each Fuel Control Panel now counts only once per player, so sabotaging another panel is required to advance the quest.
-- In Hostile Negotiations, sounding the horn starts two Falkrin waves at Bloodtalon Perch, with credit after the final kill for nearby players on the fight step and a retry if the encounter resets.
-- In Dark Moodie Magic, approaching the Witchrock Catacombs marker starts a fight with two Ancient Skeletons that grants credit after the second kill and can be retried if the encounter resets.
-- In Composing a Toxoid, Draken injected with Bloodbane Toxoid now stay visible until the poison kills them.
-- While the security waves are missing, using each Exo-Lab console in quest order in Last One In, Shut the Door completes its defense step even if you stand still.
-- Both Exile Patrolships in Deradune follow their original flight routes again, keeping a target within reach during Surface-to-Air and maintaining their recorded pace through repeated stops.
-- Jumping through Loftite Crystals now gives the jump boost and collection credit in Algoroc, and counts toward Empowered Tower outside Exo-Lab 729 in the Northern Wilds.
-- In A Meeting in Darkness, one successful Bonebound Totem activation now advances Apprentice Laveka's demonstration even if you stay in place.
-- In Small Modifications, the Aggression Enhancer stays available through the kill step and turns a living Unmodified Pumera into an aggressive Enhanced Pumera that counts toward the quest when defeated.
+- Trooper Renzo's wife now appears only in Thayd for A Widow's Closure, with his journal still available by his body in Northern Wilds for Final Farewell. (Community contribution)
+- Nine quest items are available again through the tracker while their objectives are open, and the Loftite Railgun and Targeting Laser grant credit only once per target. (Community contribution)
+- Fashion Designer Alexxa, Reaper Serge and Field Medic Lutton once again offer their daily quests in Larallen Lowlands, Woodhaven and the De-Probing Center, respectively. (Community contribution)
+- Retrying a Botched quest from the quest log now clears the failed attempt's progress and saves a fresh attempt that stays active even if you select Retry again. (Community contribution)
+- All four Exile Express deliveries now use furniture already in the area, including a container for the Merchant delivery and a weapons crate for the Military delivery. (Community contribution)
+- Trapped Scanbots are renamed when freed, and the units of the quest are shown only to players who need them. (Community contribution)
+- In You Can Run..., speak to Ric Longshanks to get Gambler's Glue in the quest tracker, then use it on him from within 32 metres to complete the step. (Community contribution)
+- In Fiery Vengeance, an Incendiary Grenade now triggers a two-second flame effect on the shack it hits before the shack disappears from your view. (Community contribution)
+- In Hunter and Gatherer, a successful Frozen Plant pull now counts as one Tundra Tuber toward the quest, once per plant. (Community contribution)
+- In Chemical Warfare, closing a Poison Gas Canister now stops its spray for you, and the spray stays hidden when you return to the area. (Community contribution)
+- Indigenous Mapping now requires casting Release Mapjabbit at each of its four marked sites, so entering a marker or using the Savage Coast Radar Dish no longer grants credit. (Community contribution)
+- Dominion players can now collect all ten Whitevale supplies for Special Delivery by walking up to them at ground level, and each collected supply disappears for that player. (Community contribution)
+- The Point Firestorm Fuel Tank now explodes once per spawn, damages anyone within seven metres of the tank and awards mission credit to the first Soldier who arms it. (Community contribution)
+- At Thayd's Blue Horizon Museum, the Loftite Crystal Skull and Eldan Prismatic Lens now appear on their pedestals as soon as you complete the matching objectives and remain on display when you return. (Community contribution)
+- In Wigwalli Playgrounds, the Pristine Snow that was trapped under a snowy tree now sits on clear ground so you can collect it for A Frosty Request. (Community contribution)
+- The Exile quest Vouchers: What Are They Good For? now requires buying a Resource Wrangler 1000 from Brigade Researcher Seagarden in Thayd, where the quest marker still leads you. (Community contribution)
+- In Dropped and Gone, recover the Stolen Data at Meadow Point after locating the XAS leader to complete the quest objective. (Community contribution)
+- In Redmoon's Reekage, Redmoon Buccaneers stay visible after Migisi's Stinkbomb hits, so its impact and follow-up effects can play. (Community contribution)
+- The three Black Hoods cages at Poxbrew Enclave now contain Enclave Prisoners, and the cages are still the cure targets for The New Plague. (Community contribution)
+- In Dominion Reserves, Create Projection now places a holographic copy beside the target for three seconds while your character keeps their normal appearance. (Community contribution)
+- Soldier: Fire in the Hole can now be finished. Burrow Buster Grenades close the burrow they are thrown at. (Reported by players)
+- During This Little Land of Mines, nearby players now see a single Crimson Siege Tank during the minefield watch, both while it moves and after it parks. (Community contribution)
+- In Tremor Ridge Kidnappings, opening either Marauder Cage variant frees its captive for your character and counts only once per cage. (Community contribution)
+- In Fiery Distraction, each Skeech hut you light shows flames immediately even when you stand still, and only you can see the flames until you turn in the quest. (Community contribution)
+- During Decontamination in Celestion, the five Quarantine Cages each show an Infected Mordesh until you treat that cage, with visibility following each player's quest progress. (Community contribution)
+- The Carrying Rakon's Crate effect now clears when you successfully turn in Citizen Concerns. (Community contribution)
+- After completing Girrok Ate My Status Report, you can read and reread the Exile Status Report in Greyshore. (Community contribution)
+- In The Big Bang, each Fuel Control Panel now counts only once per player, so sabotaging another panel is required to advance the quest. (Community contribution)
+- In Hostile Negotiations, sounding the horn starts two Falkrin waves at Bloodtalon Perch, with credit after the final kill for nearby players on the fight step and a retry if the encounter resets. (Community contribution)
+- In Dark Moodie Magic, approaching the Witchrock Catacombs marker starts a fight with two Ancient Skeletons that grants credit after the second kill and can be retried if the encounter resets. (Community contribution)
+- In Composing a Toxoid, Draken injected with Bloodbane Toxoid now stay visible until the poison kills them. (Community contribution)
+- While the security waves are missing, using each Exo-Lab console in quest order in Last One In, Shut the Door completes its defense step even if you stand still. (Community contribution)
+- Both Exile Patrolships in Deradune follow their original flight routes again, keeping a target within reach during Surface-to-Air and maintaining their recorded pace through repeated stops. (Community contribution)
+- Jumping through Loftite Crystals now gives the jump boost and collection credit in Algoroc, and counts toward Empowered Tower outside Exo-Lab 729 in the Northern Wilds. (Community contribution)
+- In A Meeting in Darkness, one successful Bonebound Totem activation now advances Apprentice Laveka's demonstration even if you stay in place. (Community contribution)
+- In Small Modifications, the Aggression Enhancer stays available through the kill step and turns a living Unmodified Pumera into an aggressive Enhanced Pumera that counts toward the quest when defeated. (Community contribution)
 
 **World**
 
-- In normal and veteran Fragment Zero, Project Matron appears when her defeat objective opens and can still be defeated before you search Crewmate Syrus's body.
+- In normal and veteran Fragment Zero, Project Matron appears when her defeat objective opens and can still be defeated before you search Crewmate Syrus's body. (Community contribution)
 - Cone attacks from creatures now hit the right side when the creature has turned more than a half turn.
-- Careful Descent in Deradune now checks how you land at the Canopy Tree, so a fall that costs health fails the challenge and a safe descent completes it.
+- Careful Descent in Deradune now checks how you land at the Canopy Tree, so a fall that costs health fails the challenge and a safe descent completes it. (Community contribution)
 - A Discovery Stash is now shown only to the player who uncovered it. (Community contribution)
 
 ## 2026-12-10: 1.2.1: Protogames Academy rebuilt: Super-Invulnotron and Seek-N-Slaughter reworked, Everstar Grove brought to life, a Discovery Stash, and 110 fixes
