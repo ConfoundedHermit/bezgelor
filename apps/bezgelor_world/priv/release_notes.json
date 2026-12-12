@@ -1,180 +1,1024 @@
 [
   {
+    "version": "1.2.2",
+    "date": "2026-12-12",
+    "title": "Stylists open, Soldier SWAT missions finish, and 49 quest and combat fixes",
+    "new": [
+      {
+        "text": "Stylists are open: visit a Protostar Appearance Modificator to change your character's look.",
+        "group": "Everyone"
+      }
+    ],
+    "improved": [
+      {
+        "text": "Abilities used near lots of players respond faster: the server now checks who an ability's area actually covers before working out each player's full details.",
+        "group": "World",
+        "credit": "Community contribution"
+      }
+    ],
+    "fixed": [
+      {
+        "text": "Runecrafting: gear that comes with two empty rune sockets now starts with two rune slots, not four.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Communicator calls no longer ring while the world is still loading after you log in.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Taking one attachment from a mail no longer blocks the others until you log in again.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Reaching level 14 now gives you your housing plot at once, so the teleport home works without logging out and in again.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Lasting cooldown reductions, such as AMPs like Well Equipped and timed global cooldown reductions, now shorten the cooldowns they name for as long as they last.",
+        "group": "Everyone"
+      },
+      {
+        "text": "The Thayd and Illium teleports taught by Transmat Coordinates now work when clicked.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Harvest nodes no longer show a vendor prompt.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Crush now hits the enemies around its target as well as the target.",
+        "group": "Esper"
+      },
+      {
+        "text": "The Tactician buff now drops when you move and returns once you stand still.",
+        "group": "Esper"
+      },
+      {
+        "text": "Trooper Renzo's wife now appears only in Thayd for A Widow's Closure, with his journal still available by his body in Northern Wilds for Final Farewell.",
+        "group": "Quests"
+      },
+      {
+        "text": "Nine quest items are available again through the tracker while their objectives are open, and the Loftite Railgun and Targeting Laser grant credit only once per target.",
+        "group": "Quests"
+      },
+      {
+        "text": "Fashion Designer Alexxa, Reaper Serge and Field Medic Lutton once again offer their daily quests in Larallen Lowlands, Woodhaven and the De-Probing Center, respectively.",
+        "group": "Quests"
+      },
+      {
+        "text": "Retrying a Botched quest from the quest log now clears the failed attempt's progress and saves a fresh attempt that stays active even if you select Retry again.",
+        "group": "Quests"
+      },
+      {
+        "text": "All four Exile Express deliveries now use furniture already in the area, including a container for the Merchant delivery and a weapons crate for the Military delivery.",
+        "group": "Quests"
+      },
+      {
+        "text": "Trapped Scanbots are renamed when freed, and the units of the quest are shown only to players who need them.",
+        "group": "Quests"
+      },
+      {
+        "text": "In You Can Run..., speak to Ric Longshanks to get Gambler's Glue in the quest tracker, then use it on him from within 32 metres to complete the step.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Fiery Vengeance, an Incendiary Grenade now triggers a two-second flame effect on the shack it hits before the shack disappears from your view.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Hunter and Gatherer, a successful Frozen Plant pull now counts as one Tundra Tuber toward the quest, once per plant.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Chemical Warfare, closing a Poison Gas Canister now stops its spray for you, and the spray stays hidden when you return to the area.",
+        "group": "Quests"
+      },
+      {
+        "text": "Indigenous Mapping now requires casting Release Mapjabbit at each of its four marked sites, so entering a marker or using the Savage Coast Radar Dish no longer grants credit.",
+        "group": "Quests"
+      },
+      {
+        "text": "Dominion players can now collect all ten Whitevale supplies for Special Delivery by walking up to them at ground level, and each collected supply disappears for that player.",
+        "group": "Quests"
+      },
+      {
+        "text": "The Point Firestorm Fuel Tank now explodes once per spawn, damages anyone within seven metres of the tank and awards mission credit to the first Soldier who arms it.",
+        "group": "Quests"
+      },
+      {
+        "text": "At Thayd's Blue Horizon Museum, the Loftite Crystal Skull and Eldan Prismatic Lens now appear on their pedestals as soon as you complete the matching objectives and remain on display when you return.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Wigwalli Playgrounds, the Pristine Snow that was trapped under a snowy tree now sits on clear ground so you can collect it for A Frosty Request.",
+        "group": "Quests"
+      },
+      {
+        "text": "The Exile quest Vouchers: What Are They Good For? now requires buying a Resource Wrangler 1000 from Brigade Researcher Seagarden in Thayd, where the quest marker still leads you.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Dropped and Gone, recover the Stolen Data at Meadow Point after locating the XAS leader to complete the quest objective.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Redmoon's Reekage, Redmoon Buccaneers stay visible after Migisi's Stinkbomb hits, so its impact and follow-up effects can play.",
+        "group": "Quests"
+      },
+      {
+        "text": "The three Black Hoods cages at Poxbrew Enclave now contain Enclave Prisoners, and the cages are still the cure targets for The New Plague.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Dominion Reserves, Create Projection now places a holographic copy beside the target for three seconds while your character keeps their normal appearance.",
+        "group": "Quests"
+      },
+      {
+        "text": "Soldier: Fire in the Hole can now be finished. Burrow Buster Grenades close the burrow they are thrown at.",
+        "group": "Quests"
+      },
+      {
+        "text": "During This Little Land of Mines, nearby players now see a single Crimson Siege Tank during the minefield watch, both while it moves and after it parks.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Tremor Ridge Kidnappings, opening either Marauder Cage variant frees its captive for your character and counts only once per cage.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Fiery Distraction, each Skeech hut you light shows flames immediately even when you stand still, and only you can see the flames until you turn in the quest.",
+        "group": "Quests"
+      },
+      {
+        "text": "During Decontamination in Celestion, the five Quarantine Cages each show an Infected Mordesh until you treat that cage, with visibility following each player's quest progress.",
+        "group": "Quests"
+      },
+      {
+        "text": "The Carrying Rakon's Crate effect now clears when you successfully turn in Citizen Concerns.",
+        "group": "Quests"
+      },
+      {
+        "text": "After completing Girrok Ate My Status Report, you can read and reread the Exile Status Report in Greyshore.",
+        "group": "Quests"
+      },
+      {
+        "text": "In The Big Bang, each Fuel Control Panel now counts only once per player, so sabotaging another panel is required to advance the quest.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Hostile Negotiations, sounding the horn starts two Falkrin waves at Bloodtalon Perch, with credit after the final kill for nearby players on the fight step and a retry if the encounter resets.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Dark Moodie Magic, approaching the Witchrock Catacombs marker starts a fight with two Ancient Skeletons that grants credit after the second kill and can be retried if the encounter resets.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Composing a Toxoid, Draken injected with Bloodbane Toxoid now stay visible until the poison kills them.",
+        "group": "Quests"
+      },
+      {
+        "text": "While the security waves are missing, using each Exo-Lab console in quest order in Last One In, Shut the Door completes its defense step even if you stand still.",
+        "group": "Quests"
+      },
+      {
+        "text": "Both Exile Patrolships in Deradune follow their original flight routes again, keeping a target within reach during Surface-to-Air and maintaining their recorded pace through repeated stops.",
+        "group": "Quests"
+      },
+      {
+        "text": "Jumping through Loftite Crystals now gives the jump boost and collection credit in Algoroc, and counts toward Empowered Tower outside Exo-Lab 729 in the Northern Wilds.",
+        "group": "Quests"
+      },
+      {
+        "text": "In A Meeting in Darkness, one successful Bonebound Totem activation now advances Apprentice Laveka's demonstration even if you stay in place.",
+        "group": "Quests"
+      },
+      {
+        "text": "In Small Modifications, the Aggression Enhancer stays available through the kill step and turns a living Unmodified Pumera into an aggressive Enhanced Pumera that counts toward the quest when defeated.",
+        "group": "Quests"
+      },
+      {
+        "text": "In normal and veteran Fragment Zero, Project Matron appears when her defeat objective opens and can still be defeated before you search Crewmate Syrus's body.",
+        "group": "World"
+      },
+      {
+        "text": "Cone attacks from creatures now hit the right side when the creature has turned more than a half turn.",
+        "group": "World"
+      },
+      {
+        "text": "Careful Descent in Deradune now checks how you land at the Canopy Tree, so a fall that costs health fails the challenge and a safe descent completes it.",
+        "group": "World"
+      },
+      {
+        "text": "A Discovery Stash is now shown only to the player who uncovered it.",
+        "group": "World",
+        "credit": "Community contribution"
+      }
+    ]
+  },
+  {
     "version": "1.2.1",
     "date": "2026-12-10",
     "title": "Protogames Academy rebuilt: Super-Invulnotron and Seek-N-Slaughter reworked, Everstar Grove brought to life, a Discovery Stash, and 110 fixes",
     "new": [
-      {"text": "Northern Wilds: once Wreckage Refuge is done, drinking Nooks' Warm Brew by the wreckage fire now gives Feeling Warm, a small run speed bonus.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Settler: an improvement built at a depot now appears beside it while it lasts, such as a health station, the bank box, a mortar team or the Aurin War Council.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Explorer: in the Northern Wilds, the Unusual Rock and the Hidden Path switches now reveal a way of stones up to the vistas of Direct Survivors to Camp and Sniper Support.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Everstar Grove: waking Elderoot at the Espernetic Interface and speaking with him now play the cinematics: the tree waking, and the Dominion attack that burns it.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Everstar Grove: after Elderoot burns, the refuge shows the attack: fires in the camp and on his crown, fallen and fleeing settlers, and Dominion ships over the grove.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Northern Wilds: once Contact with Thayd is done, the burning wreck of the rescue ship lies by the landing zone of Settler's Reach.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Discoveries: uncovering one now leaves a Discovery Stash. Open it to get the loot; it disappears once opened or after two minutes. Before, the loot dropped at once and the chest beside it could not be opened.", "group": "World", "credit": "Community contribution"},
-      {"text": "Everstar Grove: the Radioactive Pools round the Dawngrazer Rampage vista are dangerous again. Standing in them fills a radiation meter, and the higher it climbs the harder the radiation poisons you.", "group": "World", "credit": "Community contribution"},
-      {"text": "Northern Wilds: avalanches now slide down the slope to the Ancient Tower path, as Snow Smash does.", "group": "World"},
-      {"text": "Dungeons and adventures offer the challenge of guiding a rookie through them when the group has a player who has never finished them.", "group": "World", "credit": "Community contribution"},
-      {"text": "Settler hubs: every resource node a hub can have now spawns, each in its own slot, and can be used from the game.", "group": "World", "credit": "Community contribution"},
-      {"text": "Gathering: a harvest node now shows an F prompt. Pressing F starts a two second gathering cast and the node's loot comes to you; the tool, tier and tradeskill the node asks for apply to the press. Farming nodes are gathered at once.", "group": "World", "credit": "Community contribution"}
+      {
+        "text": "Northern Wilds: once Wreckage Refuge is done, drinking Nooks' Warm Brew by the wreckage fire now gives Feeling Warm, a small run speed bonus.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Settler: an improvement built at a depot now appears beside it while it lasts, such as a health station, the bank box, a mortar team or the Aurin War Council.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Explorer: in the Northern Wilds, the Unusual Rock and the Hidden Path switches now reveal a way of stones up to the vistas of Direct Survivors to Camp and Sniper Support.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Everstar Grove: waking Elderoot at the Espernetic Interface and speaking with him now play the cinematics: the tree waking, and the Dominion attack that burns it.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Everstar Grove: after Elderoot burns, the refuge shows the attack: fires in the camp and on his crown, fallen and fleeing settlers, and Dominion ships over the grove.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Northern Wilds: once Contact with Thayd is done, the burning wreck of the rescue ship lies by the landing zone of Settler's Reach.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Discoveries: uncovering one now leaves a Discovery Stash. Open it to get the loot; it disappears once opened or after two minutes. Before, the loot dropped at once and the chest beside it could not be opened.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Everstar Grove: the Radioactive Pools round the Dawngrazer Rampage vista are dangerous again. Standing in them fills a radiation meter, and the higher it climbs the harder the radiation poisons you.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Northern Wilds: avalanches now slide down the slope to the Ancient Tower path, as Snow Smash does.",
+        "group": "World"
+      },
+      {
+        "text": "Dungeons and adventures offer the challenge of guiding a rookie through them when the group has a player who has never finished them.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Settler hubs: every resource node a hub can have now spawns, each in its own slot, and can be used from the game.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Gathering: a harvest node now shows an F prompt. Pressing F starts a two second gathering cast and the node's loot comes to you; the tool, tier and tradeskill the node asks for apply to the press. Farming nodes are gathered at once.",
+        "group": "World",
+        "credit": "Community contribution"
+      }
     ],
     "improved": [
-      {"text": "Boxes that state an amount (a Bag of Renown, a Pouch of Prestige, a Crate of Krogg Kash) now open into that amount when you right-click them.", "group": "Everyone"},
-      {"text": "A dye box (Common Dye Bag, the Premium Dye Crates) now opens into one random dye, rarer dyes less often. The dye may be one you already know; the game then tells you which one it was.", "group": "Everyone"},
-      {"text": "An attack its target deflects entirely now shows as a miss on that target, for the attacker and the target.", "group": "Everyone"},
-      {"text": "When the server ends your session (a kick by a game master, a suspended account), the game now tells you why instead of reporting a lost connection.", "group": "Everyone"},
-      {"text": "Addons that talk to your group over a group channel, such as cooldown and interrupt trackers, now hear each other's messages.", "group": "Everyone", "credit": "Community contribution"},
-      {"text": "Sharing a quest now tells you who was offered it, who already has it or has finished it, and whether they accepted or declined.", "group": "Everyone"},
-      {"text": "Map pings now reach your group: members in the same world see where you pinged on the map.", "group": "Everyone"},
-      {"text": "Supply bags, scrap boxes and carcasses open into crafting materials again, as in 1.2.0. PvP and tradeskill kits, dye collections, rune sacks and lockboxes stay shut and are kept.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "Your position is now saved and checked correctly even when the game sends rarer kinds of movement.", "group": "Everyone"},
-      {"text": "The first pet summon after a restart no longer stalls the zone for up to 3 seconds.", "group": "World"},
-      {"text": "The server prepares its lookup tables when it starts, so the first zone entry or quest accept after a restart is not slow.", "group": "World"},
-      {"text": "A zone starts its clock once it has finished loading, so a restart no longer shows every zone as seconds late before anyone has entered it.", "group": "World"},
-      {"text": "While the zones warm up after a restart the server's health report says starting, not degraded, and lists the warm-up alerts apart; a real fault still shows as one.", "group": "World"},
-      {"text": "A Settler entering a zone no longer makes the zone stutter while its hubs' depots are placed.", "group": "World"},
-      {"text": "Scripted creatures cost the zone less server time while nobody is near them.", "group": "World"},
-      {"text": "Other players now appear when they come within 200 metres of you and leave your view beyond 220 metres, so busy zones send far less traffic and lag less.", "group": "World"},
-      {"text": "Zones with many creatures lag less: the server works out which creatures you can see from where they stand, instead of checking every creature in the zone.", "group": "World"},
-      {"text": "The server encrypts and decrypts game traffic faster, and keeps the zone maps that say which part of a zone you are in loaded in memory instead of reading them from disk.", "group": "World"},
-      {"text": "Creatures that are not chasing you now walk at their model's walking speed, not one fixed speed.", "group": "World", "credit": "Community contribution"},
-      {"text": "A creature ability whose damage the game data leaves empty now hits for 1.5 times the creature's own attack, so such abilities no longer hit for 0.", "group": "World", "credit": "Community contribution"},
-      {"text": "Path holdouts: each wave sends three or four creatures, the easier versions first and the harder ones in later waves, and every kind of creature in the holdout comes.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Seek-N-Slaughter has been reworked. He waits to be pulled, also after a wipe.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Seek-N-Slaughter's Homing Missile comes 10 seconds into the fight and every 25 seconds after, and can pick anyone in the group within his room.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Seek-N-Slaughter's Barrage comes 15 seconds into the fight, then 25 seconds after each one ends or is interrupted.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Seek-N-Slaughter sends out a Bomb-O-Tron in the middle of the room at 75, 50 and 25 percent health. Taking him past more than one of these at once sends out only one bomb.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: A Bomb-O-Tron shows its cast bar but no circle on the ground, and disappears at once when killed.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: A warning appears in the middle of the screen each time Seek-N-Slaughter sends out a Bomb-O-Tron.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Icebox Mk. 2 waits to be pulled, and his Frost Machine stands in the middle of the arena from the start.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: the Frost Machine freezes three quarters of the room and leaves one quarter safe, a different one each time. The frost hurts every second you stand in it.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: a warning appears in the middle of the screen each time the Frost Machine activates, and the chat log says when Melee Mechs join the fight.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Melee Mechs come in threes from the Frost Machine's second cast. A new wave waits while mechs of an earlier one are still alive.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Icebox Mk. 2 hits his target with melee attacks and Blast, and none of his attacks can be interrupted.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Phineas comments on the Frost Machine during the Icebox Mk. 2 fight.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Super-Invulnotron waits in his room until the group pulls him, faces his ready circle, and runs faster than a player, so he can no longer be outwalked.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: at 75%, 50% and 25% Super-Invulnotron shields himself and a gold beam links him to an Energized Generator. Bring him into its field to break the shield.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Super-Invulnotron's first two generators stand at the edges of the room, never twice in the same place, and the last one in the middle.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: damage him past more than one shield at once and each skipped generator appears too. Any of them breaks his shield, and the others stay until the fight ends.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Botherbots arrive 10 seconds into the Super-Invulnotron fight, one at first and two more each time his shield breaks. They come in from the walls and bounce across the room much faster than before.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: a warning appears in the middle of the screen as each wave of Botherbots arrives.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: the Energized Generators cannot be destroyed; only Super-Invulnotron sets them off.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: on normal difficulty Super-Invulnotron no longer uses Smash and Pound, Blast or Kinetic Lance.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: a generator explodes once when Super-Invulnotron reaches it, not three times, and Phineas speaks when the first Botherbots arrive.", "group": "World", "credit": "Community contribution"},
-      {"text": "Looting and quest steps no longer wait on the database for your bags, so one slow save no longer holds up everyone in the zone.", "group": "World"},
-      {"text": "Changing your password on the website now signs out your other website sessions and your game login. A website sign-in now lasts at most 30 days.", "group": "Website"},
-      {"text": "The activity export on the website now downloads in pieces, holds up to 100,000 events and can be downloaded three times an hour.", "group": "Website"}
+      {
+        "text": "Boxes that state an amount (a Bag of Renown, a Pouch of Prestige, a Crate of Krogg Kash) now open into that amount when you right-click them.",
+        "group": "Everyone"
+      },
+      {
+        "text": "A dye box (Common Dye Bag, the Premium Dye Crates) now opens into one random dye, rarer dyes less often. The dye may be one you already know; the game then tells you which one it was.",
+        "group": "Everyone"
+      },
+      {
+        "text": "An attack its target deflects entirely now shows as a miss on that target, for the attacker and the target.",
+        "group": "Everyone"
+      },
+      {
+        "text": "When the server ends your session (a kick by a game master, a suspended account), the game now tells you why instead of reporting a lost connection.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Addons that talk to your group over a group channel, such as cooldown and interrupt trackers, now hear each other's messages.",
+        "group": "Everyone",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Sharing a quest now tells you who was offered it, who already has it or has finished it, and whether they accepted or declined.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Map pings now reach your group: members in the same world see where you pinged on the map.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Supply bags, scrap boxes and carcasses open into crafting materials again, as in 1.2.0. PvP and tradeskill kits, dye collections, rune sacks and lockboxes stay shut and are kept.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Your position is now saved and checked correctly even when the game sends rarer kinds of movement.",
+        "group": "Everyone"
+      },
+      {
+        "text": "The first pet summon after a restart no longer stalls the zone for up to 3 seconds.",
+        "group": "World"
+      },
+      {
+        "text": "The server prepares its lookup tables when it starts, so the first zone entry or quest accept after a restart is not slow.",
+        "group": "World"
+      },
+      {
+        "text": "A zone starts its clock once it has finished loading, so a restart no longer shows every zone as seconds late before anyone has entered it.",
+        "group": "World"
+      },
+      {
+        "text": "While the zones warm up after a restart the server's health report says starting, not degraded, and lists the warm-up alerts apart; a real fault still shows as one.",
+        "group": "World"
+      },
+      {
+        "text": "A Settler entering a zone no longer makes the zone stutter while its hubs' depots are placed.",
+        "group": "World"
+      },
+      {
+        "text": "Scripted creatures cost the zone less server time while nobody is near them.",
+        "group": "World"
+      },
+      {
+        "text": "Other players now appear when they come within 200 metres of you and leave your view beyond 220 metres, so busy zones send far less traffic and lag less.",
+        "group": "World"
+      },
+      {
+        "text": "Zones with many creatures lag less: the server works out which creatures you can see from where they stand, instead of checking every creature in the zone.",
+        "group": "World"
+      },
+      {
+        "text": "The server encrypts and decrypts game traffic faster, and keeps the zone maps that say which part of a zone you are in loaded in memory instead of reading them from disk.",
+        "group": "World"
+      },
+      {
+        "text": "Creatures that are not chasing you now walk at their model's walking speed, not one fixed speed.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "A creature ability whose damage the game data leaves empty now hits for 1.5 times the creature's own attack, so such abilities no longer hit for 0.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Path holdouts: each wave sends three or four creatures, the easier versions first and the harder ones in later waves, and every kind of creature in the holdout comes.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Seek-N-Slaughter has been reworked. He waits to be pulled, also after a wipe.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Seek-N-Slaughter's Homing Missile comes 10 seconds into the fight and every 25 seconds after, and can pick anyone in the group within his room.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Seek-N-Slaughter's Barrage comes 15 seconds into the fight, then 25 seconds after each one ends or is interrupted.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Seek-N-Slaughter sends out a Bomb-O-Tron in the middle of the room at 75, 50 and 25 percent health. Taking him past more than one of these at once sends out only one bomb.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: A Bomb-O-Tron shows its cast bar but no circle on the ground, and disappears at once when killed.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: A warning appears in the middle of the screen each time Seek-N-Slaughter sends out a Bomb-O-Tron.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Icebox Mk. 2 waits to be pulled, and his Frost Machine stands in the middle of the arena from the start.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: the Frost Machine freezes three quarters of the room and leaves one quarter safe, a different one each time. The frost hurts every second you stand in it.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: a warning appears in the middle of the screen each time the Frost Machine activates, and the chat log says when Melee Mechs join the fight.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Melee Mechs come in threes from the Frost Machine's second cast. A new wave waits while mechs of an earlier one are still alive.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Icebox Mk. 2 hits his target with melee attacks and Blast, and none of his attacks can be interrupted.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Phineas comments on the Frost Machine during the Icebox Mk. 2 fight.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Super-Invulnotron waits in his room until the group pulls him, faces his ready circle, and runs faster than a player, so he can no longer be outwalked.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: at 75%, 50% and 25% Super-Invulnotron shields himself and a gold beam links him to an Energized Generator. Bring him into its field to break the shield.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Super-Invulnotron's first two generators stand at the edges of the room, never twice in the same place, and the last one in the middle.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: damage him past more than one shield at once and each skipped generator appears too. Any of them breaks his shield, and the others stay until the fight ends.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Botherbots arrive 10 seconds into the Super-Invulnotron fight, one at first and two more each time his shield breaks. They come in from the walls and bounce across the room much faster than before.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: a warning appears in the middle of the screen as each wave of Botherbots arrives.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: the Energized Generators cannot be destroyed; only Super-Invulnotron sets them off.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: on normal difficulty Super-Invulnotron no longer uses Smash and Pound, Blast or Kinetic Lance.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: a generator explodes once when Super-Invulnotron reaches it, not three times, and Phineas speaks when the first Botherbots arrive.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Looting and quest steps no longer wait on the database for your bags, so one slow save no longer holds up everyone in the zone.",
+        "group": "World"
+      },
+      {
+        "text": "Changing your password on the website now signs out your other website sessions and your game login. A website sign-in now lasts at most 30 days.",
+        "group": "Website"
+      },
+      {
+        "text": "The activity export on the website now downloads in pieces, holds up to 100,000 events and can be downloaded three times an hour.",
+        "group": "Website"
+      }
     ],
     "fixed": [
-      {"text": "Opening a box that holds more than crafting materials (a PvP kit, a rune sack, a lockbox) no longer destroys it for a few ore. A box whose contents the game does not know yet now stays in your bags.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "Logging out during a flight, or while the zone is busy, now saves where you are instead of where you last stood still.", "group": "Everyone"},
-      {"text": "Rapid Transport takes its fare only when you travel. If the trip cannot be made, you keep your credits.", "group": "Everyone"},
-      {"text": "A failure while saving looted credits no longer interrupts the zone for everyone in it.", "group": "Everyone"},
-      {"text": "Each hit and heal now makes one line in the combat log, not two.", "group": "Everyone"},
-      {"text": "Saving your position no longer disconnects you when the game sends an unexpected position.", "group": "Everyone"},
-      {"text": "Abilities that raise or lower the damage and healing between a marked target and you now work: Analyze Weakness, Nano Spike, Cheap Shot, Nerve Induction, Fusion Probe and Unsteady Miasma.", "group": "Everyone", "credit": "Community contribution"},
-      {"text": "Abilities that shorten another unit's cooldowns now do so, such as the Spellslinger's Affinity heal and the Engineer's bots resetting their commands.", "group": "Everyone", "credit": "Community contribution"},
-      {"text": "Abilities that change how a weapon or item looks while they last now show the change.", "group": "Everyone", "credit": "Community contribution"},
-      {"text": "/resetinstances no longer raises an interface error when the instance settings window has not been opened.", "group": "Everyone", "credit": "Community contribution"},
-      {"text": "Moving decor from your bags into the housing crate no longer disconnects you.", "group": "Everyone"},
-      {"text": "Teleporting from a lift or another moving platform now puts you at the destination, not far away; a teleport from the Arboretum lift used to put you over Whitevale.", "group": "Everyone", "credit": "Community contribution"},
-      {"text": "A database failure while paying for an AMP respec no longer interrupts the zone for everyone in it; the respec is refused and your credits are kept.", "group": "Everyone"},
-      {"text": "Listing an item on the auction house now takes the fee the window shows; it took about six times as much.", "group": "Everyone"},
-      {"text": "Using an Illium or Thayd Transmat Coordinates item now adds that city's teleport to the Recall list, and it stays after you log out.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "Trampolines, launch pads and bounce mushrooms now launch the player who lands on them. A creature's knock-up that deals damage still does not.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "A character who logs out right after a taxi lands keeps the taxi's destination instead of returning to an earlier spot.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "The Account Depositron, bankers, auctioneers and other service NPCs no longer open a vendor window with a made-up list of goods.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "A challenge no longer starts when you log in or change zones inside its start place; it starts when you walk into that place.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "A hoverboard stays visible while you ride it, even after you change gear or costume.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "Holding the sprint key through a fight now sprints again when the fight ends, without pressing it again.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "A gathering tool such as the Laser Pickaxe is shown in the character's hands.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "Sprint mode sprints again when a ride ends, without switching the movement mode.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "A challenge that ends before any tier is reached can be started again straight away from its Retry button, instead of after 30 minutes.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "The Complete button on a finished challenge shows the points it earned.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "On a ground mount, the run setting now rides at normal speed and sprints only while you hold sprint; the sprint setting still sprints.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "The Explosive Energy datacube in the Larallen Highlands of Ellevar stands on the ground beside its geyser, where it can be picked up, instead of hanging out of reach in the air.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "Being teleported to another zone or into an instance while casting ends the cast, instead of leaving its animation playing.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "With the bank open, right-clicking an item moves it between your bags and the bank.", "group": "Everyone", "credit": "Reported by players"},
-      {"text": "The game's login and world servers now limit repeated password attempts and the number of connections from one place, and close connections that send malformed data, so they stay up for everyone under attack.", "group": "Everyone"},
-      {"text": "An Engineer bot that falls far behind while you run or sprint is brought back to your side.", "group": "Engineer", "credit": "Reported by players"},
-      {"text": "Gate's stun and interrupt now hit what lies along your dash, from where you started, and not beyond where you land.", "group": "Spellslinger", "credit": "Community contribution"},
-      {"text": "Spell-surged abilities show their cooldown on the action bar.", "group": "Spellslinger", "credit": "Reported by players"},
-      {"text": "Nano Dart and Nano Virus hits show their number and their combat log line.", "group": "Stalker"},
-      {"text": "Pounce now leaps forward when no enemy is in reach, instead of spending its cooldown without moving.", "group": "Stalker", "credit": "Reported by players"},
-      {"text": "Loftite Pike: you can take Mining Opportunity again.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Germinating Concern: the portal of the first step now stands at its marker.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Indigenous Intelligence: the Skeech of Coldburrow Cavern now stand at the kill marker.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Tempest Refuge: the Groundswell fighters of the kill step now stand in the town, at the kill markers.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "A Meeting in Darkness: standing at the totem now completes Survive Apprentice Laveka's demonstration.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Northern Wilds: the Skeech Frostlord now waits in Coldburrow Cavern for Slay Frosty, and the Xenobreeder's head earns Xeno Evil. Other achievements for obtaining an item count too.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Cosmoling Chaser, Cosmotail on the Rocks and Call Out the Code can be completed: their freezing and inspiring abilities now show on the quest tracker and count the creature they are used on.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Secure Landing, Mutually Assured Destruction and Forging Ahead can be completed: their last step, a scene to wait for or watch, now completes with the step before it.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Redmoon Terror: Ish'amel, the Redmoon Engineers, Mordechai, Star-Eater and Laveka now speak over the communicator as each of their fights opens.", "group": "Quests", "credit": "Community contribution"},
-      {"text": "Ability Training 101: the missed call in the Northern Wilds now starts the quest, and the M.A.C. takes the hand-in.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Horizon: the wait for the teleporter now ends once you stand where the construction crew works, so the quest moves on.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Power Uncorrupts: the Harmonious Portal now appears at the Terrace and takes you on to the Keeper's Sanctuary.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "The Warhammer of Ugreth Foe-Breaker, the Stormseeker Tech-Tome and the Megadroid Positronic Chip now have their display stands in the New Imperial Museum of Illium, so the donation quests can be finished.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Into the Wild: scouting Wildwood Grove now completes the quest, so you can turn it in.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Toxin Feeders and Neurotoxin Samples: killing the Toxic Fraz and Toxic Frizlets in the cave now counts.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "The Caretaker in the Elder Vault calls with Automated Repairs as soon as Seizing Control is finished, without leaving and re-entering the zone.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "The Storm's Power's storm emitters and Burn the Vermin Out's Alpha and Bravo turrets stand on the ground, where they can be reached.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Defeating Wrathbone in veteran Protogames Academy counts for the Academy Award quest.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Mixing Mayhem: the Festive Mystery Drink is now in Shindig Hollow, so the taste test can be done.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Mixing Mayhem: the people and props of Shindig Hollow stand on the ground, and the Dominion version has its giver, ingredients and drink in Auroria.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Journey to Woodhaven: the second Greenbough Guardian no longer stands at Woodhaven before the ride.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Explorer: the Trailblazing flags in the Everstar Grove give their speed bonus once per flag instead of again each time you run back through one, and every stack of the bonus now adds its run speed.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Breaking Eggs and When the Gooing Gets Tough: a Trapped Scanbot you have freed is no longer offered to you again, and other quest objects you have finished with leave your view the same way.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Disturbing Data: the holographic Chua beside the Chua Datacenters can no longer be attacked or looted, and other quest scenery drawn the same way no longer fights.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Rockridge Recovery: each Dead Explorer can be used and counts toward the mission, instead of all four showing as done after the first; other Explorer and Soldier missions with several objects to use mark each one done the same way.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Leveling the Field: after you remove the Carrying Shield Parts buff you can pick up another Shield Part.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Indigenous Mapping: each step now needs you to release a mapjabbit in its place; arriving there no longer completes it.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Show and Tell: coming back to Mesmer Radu with the captive buzzbing now returns it, so the quest can be finished. If you were already standing beside him, step away and walk back.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Something Old, New, Eldan, and Blue: getting the map from Treasure Hunter Ram now moves the quest on. If you were stuck after the map step, talk to him again.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Meeting with Metal Maw Prime: taking the elevator to Deepfreeze Containment completes the step; players already there complete it by moving.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "The relic displays in the Blue Horizon Museum and the New Imperial Museum of Illium appear on their pedestals once the relic is handed in.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Cracking the Code: hacking the Exile communications relay now also plays the communique, so the quest can be finished.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "An All-Consuming Passion: Play Recording near the Dazed Mutation now lures it back, the reunion follows, and the quest can be finished.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Survey Says: the objective now stays on screen until all five fallen surveyors in the Howling Hills have been searched.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Skywatch Must Hold: the foes near the Skywatch Transmat Terminal in Galeras now stand on the ground instead of attacking from beneath it.", "group": "Quests", "credit": "Reported by players"},
-      {"text": "Creatures chasing a player who jumps now stay on the ground instead of rising and sinking with the jump.", "group": "World", "credit": "Community contribution"},
-      {"text": "Discoveries: an indicator you have uncovered now fades out for you and cannot be pressed again for path experience, even after a logout.", "group": "World", "credit": "Community contribution"},
-      {"text": "Kraggar: the earthquakes can no longer be interrupted, and their pulses stop when the cast bar ends.", "group": "World", "credit": "Community contribution"},
-      {"text": "The Gauntlet: the tracker now asks you to speak to Pilot Taboro first, then gather in the shuttle's airlock, which takes the group on to the Proving Ground.", "group": "World", "credit": "Community contribution"},
-      {"text": "Datascape: the Oculus's three Optimized Memory Probes are now P2-Z, TX-67 and ED-1, each with its own name and its own objective.", "group": "World", "credit": "Community contribution"},
-      {"text": "Datascape: Gloomclaw now comes up at the corridor sections the client places, one in each section, instead of at points spaced evenly along the corridor.", "group": "World", "credit": "Community contribution"},
-      {"text": "Walatiki Temple: the tracker now shows Prepare for Battle during the countdown, as the Slaughterdome does.", "group": "World", "credit": "Community contribution"},
-      {"text": "Walatiki Temple and Crimelords of Whitevale: players now start at the client's own starting points.", "group": "World", "credit": "Community contribution"},
-      {"text": "Sanctuary of the Swordmaiden: the Totems of Flame challenge and the Kill Enemies objective now count towards the medal.", "group": "World", "credit": "Community contribution"},
-      {"text": "Ultimate Protogames: H.M.S. Phineas's Accelerated Eradication optional now counts, and fails when a marauder lives 25 seconds after its wave arrives.", "group": "World", "credit": "Community contribution"},
-      {"text": "Kel Voreth: Trogun's opening is no longer skipped by the hit that pulls him.", "group": "World"},
-      {"text": "Kel Voreth: Drokk's Bombshell stage now lasts 26 seconds.", "group": "World"},
-      {"text": "Creature abilities that sweep along a line, such as Strafing Run and Earthen Wave, now land point by point along it.", "group": "World", "credit": "Community contribution"},
-      {"text": "Immunities to particular abilities now work: bosses immune to knockbacks, stuns or interrupts, and protections against one hazard, shrug those abilities off.", "group": "World", "credit": "Community contribution"},
-      {"text": "Creatures whose attack lunges or blinks to their target, such as many bites and strikes, now reach it instead of attacking from where they stood.", "group": "World", "credit": "Community contribution"},
-      {"text": "They Came from Fragment Zero!: killing a prototype before its step opens no longer locks the expedition; the kill counts when the step opens.", "group": "World", "credit": "Reported by players"},
-      {"text": "Challenges: Egg Smasher, Target Practice, Ride the Updraft, Holo-Visions and the Blasted Landscape defence now count the creatures they name, and the eggs of Egg Smasher can be attacked.", "group": "World", "credit": "Reported by players"},
-      {"text": "Challenges: unfinished test challenges with no name no longer appear in the challenge log.", "group": "World"},
-      {"text": "Loftite Collector: jumping through a Loftite Crystal now counts for the challenge.", "group": "World", "credit": "Reported by players"},
-      {"text": "Path holdouts: a Soldier who leaves the zone during a holdout (released, teleported, logged out) now has it end, instead of keeping it open on their screen; pressing the beacon again after joining gives the status again.", "group": "World", "credit": "Community contribution"},
-      {"text": "Map ground heights that carry the data's flag no longer read as 4,096 metres too high, which blocked line of sight and put corpse falls and Settler resource nodes on the wrong ground.", "group": "World", "credit": "Community contribution"},
-      {"text": "Gathering: a node you break by damage now counts once for quests, paths and activities, as an F press does.", "group": "World"},
-      {"text": "Explorer doors that show a prompt, such as the Necrohive Entrance in Auroria and the Chua tunnel exits in Deradune, now take you through.", "group": "World", "credit": "Reported by players"},
-      {"text": "Help Wanted: using the wine glasses and bottles now counts toward the challenge.", "group": "World", "credit": "Reported by players"},
-      {"text": "Six mailboxes that could not be used now work, including those at Tempest Chronicle House, XAS Forward Camp and Skywatch in Galeras.", "group": "World", "credit": "Reported by players"},
-      {"text": "Fragment Zero now has a way out: a transport ship appears on the surface when the expedition ends.", "group": "World", "credit": "Reported by players"},
-      {"text": "The Eldan Teleporter into Exo-Lab 83 in Galeras puts the player on the lab floor instead of below the map.", "group": "World", "credit": "Reported by players"},
-      {"text": "Only one Artemis Zin stands in the Exo-Lab after The Elder Cube is taken.", "group": "World", "credit": "Reported by players"},
-      {"text": "They Came from Fragment Zero!: Captain Hugo now waits at each stop until the Skeech who ambush him there are defeated, for up to 90 seconds, instead of running on alone.", "group": "World", "credit": "Reported by players"},
-      {"text": "They Came from Fragment Zero!: defeating Project Matron before the expedition reaches her step no longer locks it; the defeat counts when her step opens.", "group": "World", "credit": "Reported by players"},
-      {"text": "Protogames Academy: Phineas's line about managing threat plays when the Icebox Mk. 2 fight begins, not at Seek-N-Slaughter.", "group": "World", "credit": "Community contribution"},
-      {"text": "Protogames Academy: Phineas introduces Super-Invulnotron after Icebox Mk. 2 falls.", "group": "World", "credit": "Community contribution"},
-      {"text": "A communicator line that opens a dungeon objective no longer plays again each time the objective makes progress.", "group": "World"},
-      {"text": "Notices on the website now close by themselves after a few seconds.", "group": "Website"},
-      {"text": "The website now limits repeated password attempts. After too many, wait 15 minutes or reset your password by email.", "group": "Website"},
-      {"text": "The Windows launcher now sets the game's Patch file times back before it starts, so a client copied through an archive no longer opens the old patcher.", "group": "Website", "credit": "Community contribution"},
-      {"text": "A banned or suspended account is now signed out of the website and can no longer return to the game with a login made before the ban.", "group": "Website"},
-      {"text": "The game now refuses an account whose email address has not been verified, as the website does.", "group": "Website"},
-      {"text": "To protect accounts from attackers, the sign-in and sign-up pages no longer reveal to strangers which email addresses have an account. If you sign up with an address that already has one, that address gets an email saying so.", "group": "Website"},
-      {"text": "To stop mass sign-ups by bots, the website now caps how many new accounts can be made across the whole site each hour. The cap is far above normal sign-up numbers.", "group": "Website"}
+      {
+        "text": "Opening a box that holds more than crafting materials (a PvP kit, a rune sack, a lockbox) no longer destroys it for a few ore. A box whose contents the game does not know yet now stays in your bags.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Logging out during a flight, or while the zone is busy, now saves where you are instead of where you last stood still.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Rapid Transport takes its fare only when you travel. If the trip cannot be made, you keep your credits.",
+        "group": "Everyone"
+      },
+      {
+        "text": "A failure while saving looted credits no longer interrupts the zone for everyone in it.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Each hit and heal now makes one line in the combat log, not two.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Saving your position no longer disconnects you when the game sends an unexpected position.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Abilities that raise or lower the damage and healing between a marked target and you now work: Analyze Weakness, Nano Spike, Cheap Shot, Nerve Induction, Fusion Probe and Unsteady Miasma.",
+        "group": "Everyone",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Abilities that shorten another unit's cooldowns now do so, such as the Spellslinger's Affinity heal and the Engineer's bots resetting their commands.",
+        "group": "Everyone",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Abilities that change how a weapon or item looks while they last now show the change.",
+        "group": "Everyone",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "/resetinstances no longer raises an interface error when the instance settings window has not been opened.",
+        "group": "Everyone",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Moving decor from your bags into the housing crate no longer disconnects you.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Teleporting from a lift or another moving platform now puts you at the destination, not far away; a teleport from the Arboretum lift used to put you over Whitevale.",
+        "group": "Everyone",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "A database failure while paying for an AMP respec no longer interrupts the zone for everyone in it; the respec is refused and your credits are kept.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Listing an item on the auction house now takes the fee the window shows; it took about six times as much.",
+        "group": "Everyone"
+      },
+      {
+        "text": "Using an Illium or Thayd Transmat Coordinates item now adds that city's teleport to the Recall list, and it stays after you log out.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Trampolines, launch pads and bounce mushrooms now launch the player who lands on them. A creature's knock-up that deals damage still does not.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "A character who logs out right after a taxi lands keeps the taxi's destination instead of returning to an earlier spot.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The Account Depositron, bankers, auctioneers and other service NPCs no longer open a vendor window with a made-up list of goods.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "A challenge no longer starts when you log in or change zones inside its start place; it starts when you walk into that place.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "A hoverboard stays visible while you ride it, even after you change gear or costume.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Holding the sprint key through a fight now sprints again when the fight ends, without pressing it again.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "A gathering tool such as the Laser Pickaxe is shown in the character's hands.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Sprint mode sprints again when a ride ends, without switching the movement mode.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "A challenge that ends before any tier is reached can be started again straight away from its Retry button, instead of after 30 minutes.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The Complete button on a finished challenge shows the points it earned.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "On a ground mount, the run setting now rides at normal speed and sprints only while you hold sprint; the sprint setting still sprints.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The Explosive Energy datacube in the Larallen Highlands of Ellevar stands on the ground beside its geyser, where it can be picked up, instead of hanging out of reach in the air.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Being teleported to another zone or into an instance while casting ends the cast, instead of leaving its animation playing.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "With the bank open, right-clicking an item moves it between your bags and the bank.",
+        "group": "Everyone",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The game's login and world servers now limit repeated password attempts and the number of connections from one place, and close connections that send malformed data, so they stay up for everyone under attack.",
+        "group": "Everyone"
+      },
+      {
+        "text": "An Engineer bot that falls far behind while you run or sprint is brought back to your side.",
+        "group": "Engineer",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Gate's stun and interrupt now hit what lies along your dash, from where you started, and not beyond where you land.",
+        "group": "Spellslinger",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Spell-surged abilities show their cooldown on the action bar.",
+        "group": "Spellslinger",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Nano Dart and Nano Virus hits show their number and their combat log line.",
+        "group": "Stalker"
+      },
+      {
+        "text": "Pounce now leaps forward when no enemy is in reach, instead of spending its cooldown without moving.",
+        "group": "Stalker",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Loftite Pike: you can take Mining Opportunity again.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Germinating Concern: the portal of the first step now stands at its marker.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Indigenous Intelligence: the Skeech of Coldburrow Cavern now stand at the kill marker.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Tempest Refuge: the Groundswell fighters of the kill step now stand in the town, at the kill markers.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "A Meeting in Darkness: standing at the totem now completes Survive Apprentice Laveka's demonstration.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Northern Wilds: the Skeech Frostlord now waits in Coldburrow Cavern for Slay Frosty, and the Xenobreeder's head earns Xeno Evil. Other achievements for obtaining an item count too.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Cosmoling Chaser, Cosmotail on the Rocks and Call Out the Code can be completed: their freezing and inspiring abilities now show on the quest tracker and count the creature they are used on.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Secure Landing, Mutually Assured Destruction and Forging Ahead can be completed: their last step, a scene to wait for or watch, now completes with the step before it.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Redmoon Terror: Ish'amel, the Redmoon Engineers, Mordechai, Star-Eater and Laveka now speak over the communicator as each of their fights opens.",
+        "group": "Quests",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Ability Training 101: the missed call in the Northern Wilds now starts the quest, and the M.A.C. takes the hand-in.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Horizon: the wait for the teleporter now ends once you stand where the construction crew works, so the quest moves on.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Power Uncorrupts: the Harmonious Portal now appears at the Terrace and takes you on to the Keeper's Sanctuary.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The Warhammer of Ugreth Foe-Breaker, the Stormseeker Tech-Tome and the Megadroid Positronic Chip now have their display stands in the New Imperial Museum of Illium, so the donation quests can be finished.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Into the Wild: scouting Wildwood Grove now completes the quest, so you can turn it in.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Toxin Feeders and Neurotoxin Samples: killing the Toxic Fraz and Toxic Frizlets in the cave now counts.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The Caretaker in the Elder Vault calls with Automated Repairs as soon as Seizing Control is finished, without leaving and re-entering the zone.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The Storm's Power's storm emitters and Burn the Vermin Out's Alpha and Bravo turrets stand on the ground, where they can be reached.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Defeating Wrathbone in veteran Protogames Academy counts for the Academy Award quest.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Mixing Mayhem: the Festive Mystery Drink is now in Shindig Hollow, so the taste test can be done.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Mixing Mayhem: the people and props of Shindig Hollow stand on the ground, and the Dominion version has its giver, ingredients and drink in Auroria.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Journey to Woodhaven: the second Greenbough Guardian no longer stands at Woodhaven before the ride.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Explorer: the Trailblazing flags in the Everstar Grove give their speed bonus once per flag instead of again each time you run back through one, and every stack of the bonus now adds its run speed.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Breaking Eggs and When the Gooing Gets Tough: a Trapped Scanbot you have freed is no longer offered to you again, and other quest objects you have finished with leave your view the same way.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Disturbing Data: the holographic Chua beside the Chua Datacenters can no longer be attacked or looted, and other quest scenery drawn the same way no longer fights.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Rockridge Recovery: each Dead Explorer can be used and counts toward the mission, instead of all four showing as done after the first; other Explorer and Soldier missions with several objects to use mark each one done the same way.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Leveling the Field: after you remove the Carrying Shield Parts buff you can pick up another Shield Part.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Indigenous Mapping: each step now needs you to release a mapjabbit in its place; arriving there no longer completes it.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Show and Tell: coming back to Mesmer Radu with the captive buzzbing now returns it, so the quest can be finished. If you were already standing beside him, step away and walk back.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Something Old, New, Eldan, and Blue: getting the map from Treasure Hunter Ram now moves the quest on. If you were stuck after the map step, talk to him again.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Meeting with Metal Maw Prime: taking the elevator to Deepfreeze Containment completes the step; players already there complete it by moving.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The relic displays in the Blue Horizon Museum and the New Imperial Museum of Illium appear on their pedestals once the relic is handed in.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Cracking the Code: hacking the Exile communications relay now also plays the communique, so the quest can be finished.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "An All-Consuming Passion: Play Recording near the Dazed Mutation now lures it back, the reunion follows, and the quest can be finished.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Survey Says: the objective now stays on screen until all five fallen surveyors in the Howling Hills have been searched.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Skywatch Must Hold: the foes near the Skywatch Transmat Terminal in Galeras now stand on the ground instead of attacking from beneath it.",
+        "group": "Quests",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Creatures chasing a player who jumps now stay on the ground instead of rising and sinking with the jump.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Discoveries: an indicator you have uncovered now fades out for you and cannot be pressed again for path experience, even after a logout.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Kraggar: the earthquakes can no longer be interrupted, and their pulses stop when the cast bar ends.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "The Gauntlet: the tracker now asks you to speak to Pilot Taboro first, then gather in the shuttle's airlock, which takes the group on to the Proving Ground.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Datascape: the Oculus's three Optimized Memory Probes are now P2-Z, TX-67 and ED-1, each with its own name and its own objective.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Datascape: Gloomclaw now comes up at the corridor sections the client places, one in each section, instead of at points spaced evenly along the corridor.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Walatiki Temple: the tracker now shows Prepare for Battle during the countdown, as the Slaughterdome does.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Walatiki Temple and Crimelords of Whitevale: players now start at the client's own starting points.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Sanctuary of the Swordmaiden: the Totems of Flame challenge and the Kill Enemies objective now count towards the medal.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Ultimate Protogames: H.M.S. Phineas's Accelerated Eradication optional now counts, and fails when a marauder lives 25 seconds after its wave arrives.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Kel Voreth: Trogun's opening is no longer skipped by the hit that pulls him.",
+        "group": "World"
+      },
+      {
+        "text": "Kel Voreth: Drokk's Bombshell stage now lasts 26 seconds.",
+        "group": "World"
+      },
+      {
+        "text": "Creature abilities that sweep along a line, such as Strafing Run and Earthen Wave, now land point by point along it.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Immunities to particular abilities now work: bosses immune to knockbacks, stuns or interrupts, and protections against one hazard, shrug those abilities off.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Creatures whose attack lunges or blinks to their target, such as many bites and strikes, now reach it instead of attacking from where they stood.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "They Came from Fragment Zero!: killing a prototype before its step opens no longer locks the expedition; the kill counts when the step opens.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Challenges: Egg Smasher, Target Practice, Ride the Updraft, Holo-Visions and the Blasted Landscape defence now count the creatures they name, and the eggs of Egg Smasher can be attacked.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Challenges: unfinished test challenges with no name no longer appear in the challenge log.",
+        "group": "World"
+      },
+      {
+        "text": "Loftite Collector: jumping through a Loftite Crystal now counts for the challenge.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Path holdouts: a Soldier who leaves the zone during a holdout (released, teleported, logged out) now has it end, instead of keeping it open on their screen; pressing the beacon again after joining gives the status again.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Map ground heights that carry the data's flag no longer read as 4,096 metres too high, which blocked line of sight and put corpse falls and Settler resource nodes on the wrong ground.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Gathering: a node you break by damage now counts once for quests, paths and activities, as an F press does.",
+        "group": "World"
+      },
+      {
+        "text": "Explorer doors that show a prompt, such as the Necrohive Entrance in Auroria and the Chua tunnel exits in Deradune, now take you through.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Help Wanted: using the wine glasses and bottles now counts toward the challenge.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Six mailboxes that could not be used now work, including those at Tempest Chronicle House, XAS Forward Camp and Skywatch in Galeras.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Fragment Zero now has a way out: a transport ship appears on the surface when the expedition ends.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The Eldan Teleporter into Exo-Lab 83 in Galeras puts the player on the lab floor instead of below the map.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Only one Artemis Zin stands in the Exo-Lab after The Elder Cube is taken.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "They Came from Fragment Zero!: Captain Hugo now waits at each stop until the Skeech who ambush him there are defeated, for up to 90 seconds, instead of running on alone.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "They Came from Fragment Zero!: defeating Project Matron before the expedition reaches her step no longer locks it; the defeat counts when her step opens.",
+        "group": "World",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Protogames Academy: Phineas's line about managing threat plays when the Icebox Mk. 2 fight begins, not at Seek-N-Slaughter.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Protogames Academy: Phineas introduces Super-Invulnotron after Icebox Mk. 2 falls.",
+        "group": "World",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "A communicator line that opens a dungeon objective no longer plays again each time the objective makes progress.",
+        "group": "World"
+      },
+      {
+        "text": "Notices on the website now close by themselves after a few seconds.",
+        "group": "Website"
+      },
+      {
+        "text": "The website now limits repeated password attempts. After too many, wait 15 minutes or reset your password by email.",
+        "group": "Website"
+      },
+      {
+        "text": "The Windows launcher now sets the game's Patch file times back before it starts, so a client copied through an archive no longer opens the old patcher.",
+        "group": "Website",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "A banned or suspended account is now signed out of the website and can no longer return to the game with a login made before the ban.",
+        "group": "Website"
+      },
+      {
+        "text": "The game now refuses an account whose email address has not been verified, as the website does.",
+        "group": "Website"
+      },
+      {
+        "text": "To protect accounts from attackers, the sign-in and sign-up pages no longer reveal to strangers which email addresses have an account. If you sign up with an address that already has one, that address gets an email saying so.",
+        "group": "Website"
+      },
+      {
+        "text": "To stop mass sign-ups by bots, the website now caps how many new accounts can be made across the whole site each hour. The cap is far above normal sign-up numbers.",
+        "group": "Website"
+      }
     ]
   },
   {
@@ -200,8 +1044,14 @@
         "text": "Engineer bots and other class pets no longer attack crates, terminals, mailboxes and other objects you click to use.",
         "credit": "Reported by players"
       },
-      {"text": "Protogames Academy: Gromka the Flamewitch and Iruki Boldbeard have been reworked, and the standing exit portals are gone. Leave by the Exit Panel, /c leave, or at the end of the run.", "credit": "Community contribution"},
-      {"text": "Creatures stand at their attack's reach and are no longer pushed back when you walk into them. Ranged attacks are used from where the creature stands.", "credit": "Community contribution"}
+      {
+        "text": "Protogames Academy: Gromka the Flamewitch and Iruki Boldbeard have been reworked, and the standing exit portals are gone. Leave by the Exit Panel, /c leave, or at the end of the run.",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Creatures stand at their attack's reach and are no longer pushed back when you walk into them. Ranged attacks are used from where the creature stands.",
+        "credit": "Community contribution"
+      }
     ],
     "fixed": [
       "Logging out after a teleport and a walk back now saves the place where you are standing.",
@@ -301,21 +1151,66 @@
       "Changing your email address now keeps your password working, and the confirmation page asks for it. If an earlier change left you unable to sign in, use \"Forgot your password?\".",
       "Confirmation links for an email change that were sent before this release no longer work: ask for the change again.",
       "A password reset or a change of address now signs out open website pages and game connections, including at character select.",
-      {"text": "Nullifier now damages about every second while its field stands.", "credit": "Reported by players"},
-      {"text": "Engineer: Feedback becomes usable after you glance an attack.", "credit": "Reported by players"},
-      {"text": "A creature whose cast you interrupt now goes back to fighting instead of standing still.", "credit": "Reported by players"},
-      {"text": "Esper: the tier 8 Psi Charge gives its Psi Point at three stacks.", "credit": "Reported by players"},
-      {"text": "Esper: Illusionary Blades adds its extra hit to Psychic Frenzy and Blade Dance, and Illusion stacks last while you keep casting it, then fade one at a time.", "credit": "Reported by players"},
-      {"text": "Esper: the AMPs B-I-N-G-O, Quick Response, Follow Through and True Sight now do something.", "credit": "Reported by players"},
-      {"text": "Travel to Sylvan Glade now counts when you get there on your own, not only on the caravan ride.", "credit": "Reported by players"},
-      {"text": "The mount quests: Crankshaft and Throttle now also wait where the course ends, so you can hand in there.", "credit": "Reported by players"},
-      {"text": "A Sticky Situation: the tank is also located when you are where its honey is.", "credit": "Reported by players"},
-      {"text": "In a dungeon, adventure, expedition or raid you can no longer wake at the Holo-Crypt while someone in your group is still fighting there. Exit Instance is unchanged.", "credit": "Community contribution"},
-      {"text": "Creatures that die keep the way they were facing.", "credit": "Community contribution"},
-      {"text": "Shielded bosses no longer show a damage number for hits they cannot take. Interrupts still land.", "credit": "Community contribution"},
-      {"text": "Fair Trade: you can no longer hurt the Arcanist you are escorting.", "credit": "Reported by players"},
-      {"text": "Yeti Extermination: killing the Icemaw yetis now counts.", "credit": "Reported by players"},
-      {"text": "The Burned Journal: the Singed Pages can now be collected, by running into them.", "credit": "Reported by players"},
+      {
+        "text": "Nullifier now damages about every second while its field stands.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Engineer: Feedback becomes usable after you glance an attack.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "A creature whose cast you interrupt now goes back to fighting instead of standing still.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Esper: the tier 8 Psi Charge gives its Psi Point at three stacks.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Esper: Illusionary Blades adds its extra hit to Psychic Frenzy and Blade Dance, and Illusion stacks last while you keep casting it, then fade one at a time.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Esper: the AMPs B-I-N-G-O, Quick Response, Follow Through and True Sight now do something.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Travel to Sylvan Glade now counts when you get there on your own, not only on the caravan ride.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The mount quests: Crankshaft and Throttle now also wait where the course ends, so you can hand in there.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "A Sticky Situation: the tank is also located when you are where its honey is.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "In a dungeon, adventure, expedition or raid you can no longer wake at the Holo-Crypt while someone in your group is still fighting there. Exit Instance is unchanged.",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Creatures that die keep the way they were facing.",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Shielded bosses no longer show a damage number for hits they cannot take. Interrupts still land.",
+        "credit": "Community contribution"
+      },
+      {
+        "text": "Fair Trade: you can no longer hurt the Arcanist you are escorting.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "Yeti Extermination: killing the Icemaw yetis now counts.",
+        "credit": "Reported by players"
+      },
+      {
+        "text": "The Burned Journal: the Singed Pages can now be collected, by running into them.",
+        "credit": "Reported by players"
+      },
       "Facing a creature no longer disconnects you when the game saves your place."
     ],
     "known_issues": [
