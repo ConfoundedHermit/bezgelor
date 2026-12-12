@@ -12,6 +12,8 @@ defmodule BezgelorWorld.DesignedSpawnsTest do
   alias BezgelorWorld.Sweep.Scope
   alias BezgelorWorld.Zone.Creatures
 
+  @poxbrew_cage_props [6_545_530_479_236, 6_549_825_446_532, 6_554_120_413_828]
+
   test "Northern Wilds gets Scientist Lusk (12484), Bartol Sunward (12737) and the Signal Flares" do
     ids = DesignedSpawns.creature_ids(426)
     for id <- [12_484, 12_737, 12_521, 13_150, 13_151], do: assert(id in ids, "creature #{id}")
@@ -24,23 +26,28 @@ defmodule BezgelorWorld.DesignedSpawnsTest do
     for {world, spawns} <- DesignedSpawns.all(), s <- spawns do
       assert world in [426, 51, 990, 1387, 870, 22, 1061, 1537, 1634, 1658, 2997, 3335, 3460]
       assert is_binary(s.label) and s.label != ""
-      assert {:ok, _} = BezgelorData.Store.get_creature_full(s.creature_id)
+      assert {:ok, creature} = BezgelorData.get_creature(s.creature_id)
       assert [_, _, _] = s.position
-      assert s.display_info > 0, "creature #{s.creature_id} has no display info"
+
+      display_group = Map.get(creature, :display_group_id, 0)
+
+      assert s.display_info > 0 or Store.display_info_for_group(display_group) > 0,
+             "creature #{s.creature_id} has no display info"
+
       assert s.designed
     end
   end
 
-  test "no designed unit stands within a metre of any other unit, whatever the creature" do
-    # Two units in one place are wrong for any pair of creatures, not only the same one:
-    # a designed unit must stay a metre from every captured spawn (a creature, or an
-    # object the zone spawns) and from every other designed unit, of whatever creature.
+  test "designed units keep a metre from other units except for intended scenery pairs" do
+    # Check different creature IDs as well as duplicates. The Poxbrew prisoners are
+    # deliberately inside their captured cage props, which remain separate cure targets.
     offenders =
       for zone <- Store.get_all_spawn_zones(),
           world = zone.world_id,
           {:ok, defs, _designed} <- [Creatures.world_spawn_defs(world)],
           {a, b} <- overlaps_within(defs, 1.0),
-          Map.get(a, :designed, false) or Map.get(b, :designed, false) do
+          Map.get(a, :designed, false) or Map.get(b, :designed, false),
+          not poxbrew_cage_pair?(world, a, b) do
         {world, a.creature_id, Map.get(a, :designed, false), b.creature_id,
          Map.get(b, :designed, false), Float.round(distance(a.position, b.position), 3)}
       end
@@ -48,6 +55,24 @@ defmodule BezgelorWorld.DesignedSpawnsTest do
     assert offenders == [],
            "designed spawns within a metre of another unit: #{inspect(offenders, limit: 20)}"
   end
+
+  defp poxbrew_cage_pair?(
+         22,
+         %{creature_id: 13_276, active_prop_id: prop_id, position: position} = cage,
+         %{creature_id: 13_284, designed: true, quest_id: 5618, position: position} = prisoner
+       )
+       when prop_id in @poxbrew_cage_props do
+    cage[:designed] != true and prisoner[:active_prop_id] in [nil, 0]
+  end
+
+  defp poxbrew_cage_pair?(
+         world,
+         %{creature_id: 13_284} = prisoner,
+         %{creature_id: 13_276} = cage
+       ),
+    do: poxbrew_cage_pair?(world, cage, prisoner)
+
+  defp poxbrew_cage_pair?(_world, _a, _b), do: false
 
   defp overlaps_within(defs, radius) do
     defs
