@@ -404,6 +404,11 @@ def main():
             creatures[c['ID']] = c
     texts = load('texts.json')
     quests = {q['ID']: q for q in load('quests.json')}
+    # A Widow's Closure (9153) reuses Final Farewell's marker at Renzo's corpse (40430).
+    # Its quest text and the captured wife (53909) place the hand-in in Thayd instead.
+    widow_quest = quests.get(9153)
+    if widow_quest is not None and widow_quest.get('WorldLocation2IdReceiver') == 40430:
+        widow_quest['WorldLocation2IdReceiver'] = 0
     objectives = {o['ID']: o for o in load('quest_objectives.json')}
     groups = {g['ID']: g for g in load('TargetGroup.json')}
     wl = {w['ID']: w for w in load('world_locations.json')}
