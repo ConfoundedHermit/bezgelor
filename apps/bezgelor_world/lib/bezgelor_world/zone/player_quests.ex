@@ -677,13 +677,17 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
 
   @doc """
   The player bought Item2 `item_id` from vendor creature `vendor_creature_id`: VirtualCollect
-  objectives whose TargetGroup holds the vendor and whose virtual item is the item's twin
-  (`BezgelorWorld.Quest.ObjectiveRules.purchase_matches?/3`).
+  objectives whose TargetGroup holds the vendor and whose virtual item is the item's twin,
+  or scripted objectives that name the exact vendor and item
+  (`BezgelorWorld.Quest.ObjectiveRules.purchase_matches?/4`).
   """
   @spec purchased(map(), non_neg_integer(), non_neg_integer()) :: {map(), outbound()}
   def purchased(info, vendor_creature_id, item_id) do
     groups = MapSet.new(Relations.target_groups(vendor_creature_id))
-    match? = fn _quest_id, o -> ObjectiveRules.purchase_matches?(o, item_id, groups) end
+
+    match? = fn _quest_id, o ->
+      ObjectiveRules.purchase_matches?(o, item_id, groups, vendor_creature_id)
+    end
 
     run(
       info,
