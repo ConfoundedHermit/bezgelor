@@ -8,9 +8,11 @@ defmodule BezgelorWorld.DesignedSpawnsTest do
 
   alias BezgelorData.Store
   alias BezgelorWorld.DesignedSpawns
-  alias BezgelorWorld.Quest.{Info, Relations}
+  alias BezgelorWorld.Quest.{ClientActivation, Info, Relations}
   alias BezgelorWorld.Sweep.Scope
   alias BezgelorWorld.Zone.Creatures
+
+  @poxbrew_cage_props [6_545_530_479_236, 6_549_825_446_532, 6_554_120_413_828]
 
   test "Northern Wilds gets Scientist Lusk (12484), Bartol Sunward (12737) and the Signal Flares" do
     ids = DesignedSpawns.creature_ids(426)
@@ -24,23 +26,28 @@ defmodule BezgelorWorld.DesignedSpawnsTest do
     for {world, spawns} <- DesignedSpawns.all(), s <- spawns do
       assert world in [426, 51, 990, 1387, 870, 22, 1061, 1537, 1634, 1658, 2997, 3335, 3460]
       assert is_binary(s.label) and s.label != ""
-      assert {:ok, _} = BezgelorData.Store.get_creature_full(s.creature_id)
+      assert {:ok, creature} = BezgelorData.get_creature(s.creature_id)
       assert [_, _, _] = s.position
-      assert s.display_info > 0, "creature #{s.creature_id} has no display info"
+
+      display_group = Map.get(creature, :display_group_id, 0)
+
+      assert s.display_info > 0 or Store.display_info_for_group(display_group) > 0,
+             "creature #{s.creature_id} has no display info"
+
       assert s.designed
     end
   end
 
-  test "no designed unit stands within a metre of any other unit, whatever the creature" do
-    # Two units in one place are wrong for any pair of creatures, not only the same one:
-    # a designed unit must stay a metre from every captured spawn (a creature, or an
-    # object the zone spawns) and from every other designed unit, of whatever creature.
+  test "designed units keep a metre from other units except for intended scenery pairs" do
+    # Check different creature IDs as well as duplicates. The Poxbrew prisoners are
+    # deliberately inside their captured cage props, which remain separate cure targets.
     offenders =
       for zone <- Store.get_all_spawn_zones(),
           world = zone.world_id,
           {:ok, defs, _designed} <- [Creatures.world_spawn_defs(world)],
           {a, b} <- overlaps_within(defs, 1.0),
-          Map.get(a, :designed, false) or Map.get(b, :designed, false) do
+          Map.get(a, :designed, false) or Map.get(b, :designed, false),
+          not poxbrew_cage_pair?(world, a, b) do
         {world, a.creature_id, Map.get(a, :designed, false), b.creature_id,
          Map.get(b, :designed, false), Float.round(distance(a.position, b.position), 3)}
       end
@@ -48,6 +55,24 @@ defmodule BezgelorWorld.DesignedSpawnsTest do
     assert offenders == [],
            "designed spawns within a metre of another unit: #{inspect(offenders, limit: 20)}"
   end
+
+  defp poxbrew_cage_pair?(
+         22,
+         %{creature_id: 13_276, active_prop_id: prop_id, position: position} = cage,
+         %{creature_id: 13_284, designed: true, quest_id: 5618, position: position} = prisoner
+       )
+       when prop_id in @poxbrew_cage_props do
+    cage[:designed] != true and prisoner[:active_prop_id] in [nil, 0]
+  end
+
+  defp poxbrew_cage_pair?(
+         world,
+         %{creature_id: 13_284} = prisoner,
+         %{creature_id: 13_276} = cage
+       ),
+    do: poxbrew_cage_pair?(world, cage, prisoner)
+
+  defp poxbrew_cage_pair?(_world, _a, _b), do: false
 
   defp overlaps_within(defs, radius) do
     defs
@@ -571,6 +596,68 @@ defmodule BezgelorWorld.DesignedSpawnsTest do
       # the ring the tool places top-ups on is at most 12 m from the marker's centre
       assert nearest <= 12.5,
              "marker #{id}: the nearest Loose Rock is #{Float.round(nearest, 1)} m from its centre"
+    end
+  end
+
+  test "the Celestion daily Weed Zapper (8772) has its giver in Woodhaven" do
+    assert ClientActivation.dialog(31_494, %{}) == [{:new, 8772}]
+    assert {:ok, info} = Info.get(8772)
+    assert Info.communicator_received?(info)
+
+    assert {:ok, defs, _designed} = Creatures.world_spawn_defs(51)
+    assert [serge] = Enum.filter(defs, &(&1.creature_id == 31_494))
+    assert %{designed: true, quest_id: 8772, area_id: 1570} = serge
+    assert serge.position == [946.0, -954.5, -2284.0]
+  end
+
+  test "the Ellevar daily De-Probing Time (8968) has its giver at the De-Probing Center" do
+    assert ClientActivation.dialog(51_166, %{}) == [{:new, 8968}]
+    assert 51_166 in Relations.receivers(8968)
+
+    assert {:ok, defs, _designed} = Creatures.world_spawn_defs(22)
+    assert [lutton] = Enum.filter(defs, &(&1.creature_id == 51_166))
+    assert %{designed: true, quest_id: 8968, area_id: 1959} = lutton
+    assert lutton.position == [-1621.0, -731.5, -3800.0]
+  end
+
+  test "the Ellevar daily The Hottest Fashions (9427) has its giver in Larallen Lowlands" do
+    assert ClientActivation.dialog(58_644, %{}) == [{:new, 9427}]
+    assert Relations.receivers(9427) == [58_645]
+
+    assert {:ok, defs, _designed} = Creatures.world_spawn_defs(22)
+
+    assert [alexxa] = Enum.filter(defs, &(&1.creature_id == 58_644))
+    assert %{designed: true, quest_id: 9427, area_id: 410} = alexxa
+    assert alexxa.position == [-2956.0, -754.75, -2714.0]
+
+    assert Enum.any?(defs, &(&1.creature_id == 58_645 and &1.area_id == 410))
+  end
+
+  test "Ellevar's daily quest givers return after an Exile kills them" do
+    {_count, cs} = Creatures.load_spawns(Creatures.new(22), [])
+    exile = %{type: :player, faction: 167}
+    now = System.monotonic_time(:millisecond)
+
+    for id <- [51_166, 58_644] do
+      assert [{guid, %{entity: entity}}] =
+               Enum.filter(cs.creatures, fn {_guid, c} -> c.entity.creature_id == id end)
+
+      assert BezgelorWorld.Faction.units_hostile?(exile, entity)
+
+      assert {{:ok, :killed, _}, dead} =
+               Creatures.damage(cs, guid, 0x2000_0001, entity.health, now)
+
+      assert %{respawn_timer: timer} = dead.creatures[guid]
+      assert is_reference(timer), "creature #{id} must schedule a respawn"
+      assert is_integer(Process.cancel_timer(timer))
+
+      despawned = Creatures.despawn_corpse(dead, guid)
+      assert %{despawned: true} = despawned.creatures[guid]
+
+      alive = Creatures.respawn(despawned, guid)
+      assert Creatures.targetable?(alive, guid)
+      assert alive.creatures[guid].entity.position == entity.position
+      assert alive.creatures[guid].entity.health == entity.health
     end
   end
 

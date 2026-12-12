@@ -86,6 +86,7 @@ defmodule BezgelorWorld.Shiphand.FragmentZeroTest do
       veteran = for {:spawn, id, _, _} <- Expedition.phase_actions(@world, 3, :veteran), do: id
       assert 69_672 in veteran and 69_673 in veteran and 69_674 in veteran
       assert 67_526 not in veteran
+      assert [{:spawn, 69_664, _, _}] = Expedition.phase_actions(@world, 8, :veteran)
     end
   end
 
@@ -144,23 +145,33 @@ defmodule BezgelorWorld.Shiphand.FragmentZeroTest do
       move(zone, player, wl(48_717))
       await_status(zone, @event, 4427, :succeeded)
 
-      # The Biomatics Chamber (phase 4): Project "Matron", three panels, Crewmate Syrus.
+      # The Biomatics Chamber (phase 4): three panels and Crewmate Syrus arrive before the boss.
       await_status(zone, @event, 4429, :active)
 
       assert eventually(
-               fn ->
-                 count_of(zone, 69_088) == 1 and count_of(zone, 68_856) == 3 and
-                   count_of(zone, 67_931) == 1
-               end,
+               fn -> count_of(zone, 68_856) == 3 and count_of(zone, 67_931) == 1 end,
                10_000
              )
 
       move(zone, player, wl(48_712))
-      await_status(zone, @event, 4429, :succeeded)
+      await_status(zone, @event, 4420, :active)
+      assert %{status: :inactive, count: 0} = objective(zone, @event, 4417)
+
+      # Reports 2273 and 2296: killing an already-present Matron here used to strand 4417.
+      early_matrons = alive_of(zone, 69_088)
+      kill_all(zone, [69_088])
+      assert alive_of(zone, 69_088) == 0
+
       move(zone, player, wl(48_732))
-      await_status(zone, @event, 4420, :succeeded)
+      await_status(zone, @event, 4417, :active)
+
+      assert eventually(fn -> alive_of(zone, 69_088) == 1 end, 3_000),
+             "Matron is missing when 4417 opens (#{early_matrons} present before it opened)"
+
+      assert early_matrons == 0
       kill_all(zone, [69_088])
       await_status(zone, @event, 4417, :succeeded)
+      assert %{status: :active, count: 0} = objective(zone, @event, 4432)
       advance(zone, @event, 4432)
       advance(zone, @event, 4635, 3)
       await_status(zone, @event, 4635, :succeeded)

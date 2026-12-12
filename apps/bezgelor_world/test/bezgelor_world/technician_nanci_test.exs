@@ -12,7 +12,7 @@ defmodule BezgelorWorld.TechnicianNanciTest do
   """
   use ExUnit.Case, async: true
 
-  alias BezgelorWorld.DesignedSpawns
+  alias BezgelorWorld.{DesignedSpawns, PropBindings}
   alias BezgelorWorld.Zone.Creatures
 
   @galeras 51
@@ -39,6 +39,13 @@ defmodule BezgelorWorld.TechnicianNanciTest do
     placed = MapSet.new(for d <- defs, is_list(d.position), do: {d.creature_id, d.position})
     # Other designed moves of Galeras (designed_spawn_moves.json) are their own tests' business.
     moves = Map.get(DesignedSpawns.moves(), @galeras, [])
+
+    # So are the units a prop binding moves onto its prop (prop_bindings.json, `move_to`).
+    moves =
+      moves ++
+        for b <- Map.get(PropBindings.all(), @galeras, []),
+            b.move_to != nil,
+            do: %{creature_id: b.creature_id, from: b.position}
 
     missing =
       for d <- designed,

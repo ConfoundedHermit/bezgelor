@@ -225,12 +225,18 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
 
   defp creature?(id), do: match?({:ok, _}, Store.get_creature_full(id))
 
+  # Indigenous Mapping's release objectives use the subzone-gated Spell4 36553.
+  # The same ID names the Savage Coast Radar Dish in Creature2, not a credit unit for this quest.
+  @mapjabbit_steps [12_893, 12_863, 12_894, 12_895]
+
   @doc "Whether `event` advances `objective` (a `BezgelorWorld.Quest.Info` objective)."
   @spec matches?(map(), {atom(), non_neg_integer()}, [non_neg_integer()] | MapSet.t()) ::
           boolean()
   def matches?(_objective, {kind, creature_id}, _groups)
       when kind in [:activate, :interact] and creature_id in @scripted_dummies,
       do: false
+
+  def matches?(%{id: id}, _event, _groups) when id in @mapjabbit_steps, do: false
 
   # An escort or a watch is done when its unit arrives, a ride when the vehicle sets its rider down
   # (BezgelorWorld.Escorts, bez-yvb): talking to Calidor, killing the siege tank or using one of the
@@ -596,9 +602,18 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
 
   # -- designed credit units --------------------------------------------------------------
 
-  # Units that count for an objective though nothing in the client data ties them to it: our choice, not
-  # retail evidence (docs/design/designed-values.md, Quests). Objective id => [{event kinds, creature id}].
+  @recover_meadow_point_data 10_588
+
+  # Units that count for an objective instead of its own data: our choice, not retail evidence
+  # (docs/design/designed-values.md, Quests). Objective id => [{event kinds, creature id}].
   @designed_credit_units %{
+    # Dropped and Gone (6776), "Recover the Stolen Data": the captured prop's Creature2 row
+    # ties its activation spell to this quest and objective index 1. Event 304 has no client row.
+    @recover_meadow_point_data => [{[:activate], 32_206}],
+
+    # Hunter and Gatherer (5067): 7250 names only Tundra Tuber 20192 in its reward pane,
+    # but asks for tubers from Frozen Plants. A successful Pull Plant on 20191 counts too.
+    7_250 => [{[:activate], 20_191}],
     # "Rescue Webwood Captives from Webwood Cocoons" (Out For Lunch 6887): `data` and TargetGroup 4306 name
     # the cocoon 32512, which has nothing to press (no activate spell, prompt or datacube) and which both
     # factions can fight; a kill of it counts. The shape (an ActivateEntity whose `data` is an inert unit of
@@ -669,7 +684,12 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   #
   # It is kept out of `@designed_credit_units`: an objective listed there counts as completed by another rule
   # (`designed_credit_objective?/1`), which would switch the approach rule off for the step.
-  @extra_credit_units %{12_905 => [{[:activate], 33_624}]}
+  @tower_loftite_crystal 11_205
+  @extra_credit_units %{
+    12_905 => [{[:activate], 33_624}],
+    # Empowered Tower (4485) also says to jump into the crystals. Its target group names only the guardians.
+    4485 => [{[:activate], @tower_loftite_crystal}]
+  }
 
   @designed_credit_switches %{
     6_176 => :icemaw_yeti_kills,
@@ -983,12 +1003,22 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   # Radu while that step is open counts. Switch: `config :bezgelor_world, show_and_tell_stand_in: false`.
   @stand_in_steps %{40_448 => {6341, 2}, 33_624 => {5925, 3}, 22_274 => {4766, 3}}
 
+  # The Special Delivery supplies (TargetGroup 6286) check the Exile quest 5837 in the client
+  # before offering their activate spell. Dominion quest 9105 uses the same three units.
+  @special_delivery_step {9105, 0}
+  @stand_in_pickups %{
+    26_429 => @special_delivery_step,
+    26_667 => @special_delivery_step,
+    26_668 => @special_delivery_step
+  }
+  @all_stand_in_steps Map.merge(@stand_in_steps, @stand_in_pickups)
+
   # A stand-in step that has a switch of its own, beside `stand_in_steps` for all of them (default on).
   @stand_in_switches %{22_274 => :show_and_tell_stand_in}
 
   @doc "The step `{quest_id, index}` done by standing in Creature2 `creature_id`, or nil."
   @spec stand_in_step(non_neg_integer()) :: {non_neg_integer(), non_neg_integer()} | nil
-  def stand_in_step(creature_id), do: Map.get(@stand_in_steps, creature_id)
+  def stand_in_step(creature_id), do: Map.get(@all_stand_in_steps, creature_id)
 
   @doc "Is the stand-in step of Creature2 `creature_id` switched on (`@stand_in_switches`)?"
   @spec stand_in_on?(non_neg_integer()) :: boolean()
@@ -998,6 +1028,10 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
       switch -> Application.get_env(:bezgelor_world, switch, true)
     end
   end
+
+  @doc "Whether standing in the unit picks it up, using the unit up as a click would."
+  @spec stand_in_pickup?(non_neg_integer()) :: boolean()
+  def stand_in_pickup?(creature_id), do: Map.has_key?(@stand_in_pickups, creature_id)
 
   # The rule covers the steps of quests up to this level: the band the 2026-12-03 sweep read step by step.
   # Above it the same shape (28 steps) holds turret placements, a reputation threshold and steps done
@@ -1166,6 +1200,15 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
 
   # -- purchases -------------------------------------------------------------------
 
+  # Quest 9448, objective 18069 (type 5): the client text names Item2 54409 and Creature2 47172.
+  # Its WorldLocation2 marks the shop, not the action that earns credit.
+  @scripted_purchases %{18_069 => {47_172, 54_409}}
+
+  @doc "The {vendor creature, Item2} required by a scripted purchase objective, or nil."
+  @spec scripted_purchase(map()) :: {non_neg_integer(), non_neg_integer()} | nil
+  def scripted_purchase(%{type: @activate_entity, id: id}), do: Map.get(@scripted_purchases, id)
+  def scripted_purchase(_objective), do: nil
+
   @doc """
   Whether buying Item2 `item_id` from a vendor in `groups` (its TargetGroups) advances `objective`: a
   VirtualCollect (32) whose TargetGroup holds the vendor, for the item that is the virtual item's twin
@@ -1176,14 +1219,30 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   rows. They are a pair when they share the Item2Type (170, the quest item type) and the name; two
   objectives are like this (the other is "Something Old, New, Eldan, and Blue", 8319, virtual item 288
   New Lopp Energy Rod, Item2 21416). A designed reading (docs/design/designed-values.md, Quests).
+
+  Scripted purchases instead match the exact vendor creature and item the client text names.
   """
-  @spec purchase_matches?(map(), non_neg_integer(), [non_neg_integer()] | MapSet.t()) :: boolean()
-  def purchase_matches?(%{type: @virtual_collect, data: virtual_id} = objective, item_id, groups) do
+  @spec purchase_matches?(
+          map(),
+          non_neg_integer(),
+          [non_neg_integer()] | MapSet.t(),
+          non_neg_integer() | nil
+        ) ::
+          boolean()
+  def purchase_matches?(objective, item_id, groups, vendor_creature_id \\ nil)
+
+  def purchase_matches?(
+        %{type: @virtual_collect, data: virtual_id} = objective,
+        item_id,
+        groups,
+        _vendor
+      ) do
     tg = Map.get(objective, :target_group, 0)
     tg != 0 and tg in groups and virtual_twin?(virtual_id, item_id)
   end
 
-  def purchase_matches?(_objective, _item_id, _groups), do: false
+  def purchase_matches?(objective, item_id, _groups, vendor_creature_id),
+    do: scripted_purchase(objective) == {vendor_creature_id, item_id}
 
   defp virtual_twin?(virtual_id, item_id) do
     with {:ok, virtual} <- Store.get(:virtual_items, virtual_id),
@@ -1255,6 +1314,7 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
       not (Map.has_key?(event_success_objectives(), Map.get(objective, :id)) and
              Map.get(objective, :id) not in @event_success_keeps_marker) and
       not BezgelorWorld.Tutorial.unit_objective?(Map.get(objective, :id)) and
+      is_nil(scripted_purchase(objective)) and
       not MapSet.member?(anim_unit_steps(), Map.get(objective, :id)) and
       not BezgelorWorld.Quest.Abilities.spell_advanced?(Map.get(objective, :id)) and
       (objective.type == @enter_area or
@@ -1396,6 +1456,10 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
 
   def defeat_step?(_objective_id), do: false
 
+  @doc "Whether the creature is a Loftite Crystal outside Exo-Lab 729."
+  @spec tower_loftite_crystal?(non_neg_integer()) :: boolean()
+  def tower_loftite_crystal?(creature_id), do: creature_id == @tower_loftite_crystal
+
   # -- passing through ------------------------------------------------------------
 
   # An objective text that has the player move through its target: "Jump through stasis
@@ -1456,7 +1520,7 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
     case :persistent_term.get({__MODULE__, :pass_through_units}, nil) do
       nil ->
         objectives = Store.list(:quest_objectives)
-        units = build_pass_through_units(objectives)
+        units = objectives |> build_pass_through_units() |> MapSet.put(@tower_loftite_crystal)
         # Static data not loaded yet (a test without the Store): don't cache.
         if objectives != [], do: :persistent_term.put({__MODULE__, :pass_through_units}, units)
         units
@@ -1540,8 +1604,17 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   """
   def event_stand_in?(objective) do
     objective.type == @complete_event and Map.get(objective, :locations, []) != [] and
+      event_use_units(objective) == [] and
+      not BezgelorWorld.Scripts.HostileNegotiations.handles?(Map.get(objective, :id)) and
       (not event_defined?(objective.data) or unserved?(objective))
   end
+
+  @doc "Units that must actually be activated for an audited CompleteEvent objective instead of its fallback."
+  @spec event_use_units(map()) :: [non_neg_integer()]
+  def event_use_units(%{type: @complete_event, id: @recover_meadow_point_data}),
+    do: designed_use_units(@recover_meadow_point_data)
+
+  def event_use_units(_objective), do: []
 
   @expedition_quest_type 11
   @expedition_event_type 19
@@ -1627,7 +1700,7 @@ defmodule BezgelorWorld.Quest.ObjectiveRules do
   """
   def paired_event?(objective) do
     objective.type == @complete_event and Map.get(objective, :locations, []) == [] and
-      not event_runs_for_quest?(objective)
+      event_use_units(objective) == [] and not event_runs_for_quest?(objective)
   end
 
   @doc """

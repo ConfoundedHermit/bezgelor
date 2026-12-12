@@ -14,8 +14,8 @@ defmodule BezgelorWorld.Quest.EventQuestRulesTest do
   end
 
   describe "stood in by the marker" do
-    test "the Dominion levelling quests of #343: Recognition of Faith (6, event 289), Dark Moodie Magic (8, event 148), Lost In The Woods (9, event 313)" do
-      for {quest, event} <- [{6606, 289}, {5501, 148}, {6890, 313}, {6589, 285}, {6648, 293}] do
+    test "the Dominion levelling quests of #343 that still use the marker" do
+      for {quest, event} <- [{6606, 289}, {6890, 313}, {6589, 285}, {6648, 293}] do
         o = event_objective(quest, event)
         assert o.locations != [], "quest #{quest}: a marker"
         assert ObjectiveRules.event_stand_in?(o), "quest #{quest}: event #{event} is stood in for by the marker"
@@ -34,6 +34,21 @@ defmodule BezgelorWorld.Quest.EventQuestRulesTest do
       assert BezgelorWorld.PublicEvent.Definitions.get(588).id == 588
       assert ObjectiveRules.event_stand_in?(event_objective(7913, 588))
     end
+  end
+
+  test "Dark Moodie Magic waits for the final Ancient Skeleton, not the marker or Skullcano" do
+    {:ok, info} = Info.get(5501)
+    [tamper, fight] = info.objectives
+
+    assert Info.optional?(tamper)
+    assert %{id: 16_341, type: 2, data: 23_790, count: 1, locations: [17_531]} = fight
+    refute ObjectiveRules.event_stand_in?(fight)
+    refute ObjectiveRules.location_objective?(fight)
+    refute ObjectiveRules.matches?(fight, {:kill, 23_775}, [7690])
+    assert ObjectiveRules.matches?(fight, {:kill, 23_790}, [7690])
+
+    quest = %{id: 5501, state: 1, flags: 0, objectives: [0, 0], reset: nil}
+    refute QuestLog.waiting_for_event?(%QuestLog{quests: %{5501 => quest}}, 148)
   end
 
   describe "waits for the run" do

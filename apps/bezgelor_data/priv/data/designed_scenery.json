@@ -2315,6 +2315,150 @@
    "role": "scenery",
    "basis": "The Murgh huts of Storm the Gates (4670, objective 6540 'Use the rockets to destroy murgh huts in Mudraker Roost'): Creature2 17332 'Q4670 - Murgh Hut' (display group 26221, display 23634) has no spawn in the captures, the NexusForever data or the client tables the repository holds, so no hut stood in the Roost and the rockets had nothing to destroy (client test, 2026-12-11: 'I don't see any huts'). The quest's script units, Creature2 17333 'Murgh Hut - Invisible Unit - Quest Script' (the units the Rocket Barrage's rows hit, designed_spawns.json), stand at the four points of WorldLocation2 12818 (radius 170); a hut is placed on each. Retail's hut positions are not known: a guess.",
    "provenance": "guess"
+  },
+  {
+   "world_id": 22,
+   "creature_id": 58644,
+   "entity_type": 0,
+   "position": [
+    -2956.0,
+    -754.75,
+    -2714.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "area_id": 410,
+   "display_info": 26106,
+   "faction1": 170,
+   "faction2": 170,
+   "level": 50,
+   "respawn_time_ms": 300000,
+   "quest_id": 9427,
+   "role": "giver",
+   "basis": "Fashion Designer Alexxa (Creature2 58644, questIdGiven00 = 9427) in Larallen Lowlands. X/Z from Jabbithole creature 11783 (jabbithole_positions.json). Y from the client terrain tile Western.3A3A.area, 4.75 m below the sighting.",
+   "provenance": "derived"
+  },
+  {
+   "world_id": 51,
+   "creature_id": 31494,
+   "entity_type": 0,
+   "position": [
+    946.0,
+    -954.5,
+    -2284.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "area_id": 1570,
+   "display_info": 29283,
+   "faction1": 219,
+   "faction2": 219,
+   "level": 10,
+   "respawn_time_ms": 0,
+   "quest_id": 8772,
+   "role": "giver",
+   "basis": "Reaper Serge (Creature2 31494, questIdGiven00 = 8772) in Woodhaven, the town named by Weed Zapper. X/Z from Jabbithole creature 5331 (jabbithole_positions.json). Y from the client terrain tile Eastern.3B41.area, 0.5 m below the sighting.",
+   "provenance": "derived"
+  },
+  {
+   "world_id": 22,
+   "creature_id": 51166,
+   "entity_type": 0,
+   "position": [
+    -1621.0,
+    -731.5,
+    -3800.0
+   ],
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "area_id": 1959,
+   "display_info": 27275,
+   "faction1": 170,
+   "faction2": 170,
+   "level": 14,
+   "respawn_time_ms": 300000,
+   "quest_id": 8968,
+   "role": "giver",
+   "basis": "Field Medic Lutton (Creature2 51166, questIdGiven00 = 8968) at the De-Probing Center. X/Z from Jabbithole creature 13537 (jabbithole_positions.json). Y from the client terrain tile Western.383C.area, 5.5 m below the sighting. The quest receiver marker 40661 is about 9 m away at a captured collision unit.",
+   "provenance": "derived"
+  },
+  {
+   "world_id": 22,
+   "creature_id": 13284,
+   "entity_type": 0,
+   "position": [
+    -2058.15,
+    -1017.536,
+    -1658.374
+   ],
+   "rotation": [
+    -3.141593,
+    0,
+    0
+   ],
+   "area_id": 386,
+   "faction1": 219,
+   "faction2": 219,
+   "level": 13,
+   "quest_id": 5618,
+   "role": "scenery",
+   "basis": "Enclave Prisoner (Creature2 13284 is named for The New Plague, and shares animation prerequisite 8402 with Black Hoods Cage 13276). One prisoner at the origin and facing of captured cage prop 6554120413828 in the Poxbrew Enclave. The cage retains its prop binding and remains the cure target. Exact prisoner placement is a guess.",
+   "provenance": "guess"
+  },
+  {
+   "world_id": 22,
+   "creature_id": 13284,
+   "entity_type": 0,
+   "position": [
+    -2056.473,
+    -1017.55,
+    -1661.373
+   ],
+   "rotation": [
+    -2.769115,
+    0.00155705,
+    0.005625191
+   ],
+   "area_id": 386,
+   "faction1": 219,
+   "faction2": 219,
+   "level": 13,
+   "quest_id": 5618,
+   "role": "scenery",
+   "basis": "Enclave Prisoner (Creature2 13284 is named for The New Plague, and shares animation prerequisite 8402 with Black Hoods Cage 13276). One prisoner at the origin and facing of captured cage prop 6549825446532 in the Poxbrew Enclave. The cage retains its prop binding and remains the cure target. Exact prisoner placement is a guess.",
+   "provenance": "guess"
+  },
+  {
+   "world_id": 22,
+   "creature_id": 13284,
+   "entity_type": 0,
+   "position": [
+    -2068.224,
+    -1017.415,
+    -1656.843
+   ],
+   "rotation": [
+    -3.141593,
+    0,
+    0
+   ],
+   "area_id": 386,
+   "faction1": 219,
+   "faction2": 219,
+   "level": 13,
+   "quest_id": 5618,
+   "role": "scenery",
+   "basis": "Enclave Prisoner (Creature2 13284 is named for The New Plague, and shares animation prerequisite 8402 with Black Hoods Cage 13276). One prisoner at the origin and facing of captured cage prop 6545530479236 in the Poxbrew Enclave. The cage retains its prop binding and remains the cure target. Exact prisoner placement is a guess.",
+   "provenance": "guess"
   }
  ]
 }

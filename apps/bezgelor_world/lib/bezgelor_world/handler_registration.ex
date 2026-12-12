@@ -168,6 +168,7 @@ defmodule BezgelorWorld.HandlerRegistration do
     # Quests (NexusForever Handler/Quest)
     {:client_quest_accept, QuestHandler.Accept},
     {:client_quest_abandon, QuestHandler.Abandon},
+    {:client_quest_retry, QuestHandler.Retry},
     {:client_quest_complete, QuestHandler.Complete},
     {:client_quest_set_tracked, QuestHandler.SetTracked},
     {:client_quest_set_ignore, QuestHandler.SetIgnore},

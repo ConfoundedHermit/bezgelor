@@ -15,7 +15,8 @@ defmodule BezgelorWorld.PropBindings do
   not the prop, so the cinematic's ship landed on a ship already there.
 
   `apply/2` sets `active_prop_id` on the spawn definitions of a world that a binding names
-  (same creature, within 0.05 m) and that have none. Missing file: no bindings.
+  (same creature, within 0.05 m) and that have none. A binding can move the unit onto
+  the prop and use a display that matches its furniture. Missing file: no bindings.
   """
 
   require Logger
@@ -41,8 +42,14 @@ defmodule BezgelorWorld.PropBindings do
              bindings,
              &(&1.creature_id == creature_id and distance(&1.position, position) <= @near)
            ) do
-        nil -> spawn_def
-        b -> spawn_def |> Map.put(:active_prop_id, b.active_prop_id) |> move(b)
+        nil ->
+          spawn_def
+
+        b ->
+          spawn_def
+          |> Map.put(:active_prop_id, b.active_prop_id)
+          |> move(b)
+          |> set_display(b)
       end
     end
   end
@@ -55,6 +62,11 @@ defmodule BezgelorWorld.PropBindings do
     do: %{spawn_def | position: to} |> Map.put(:rotation, [yaw, 0.0, 0.0])
 
   defp move(spawn_def, _binding), do: spawn_def
+
+  defp set_display(spawn_def, %{display_info: display}) when is_integer(display) and display > 0,
+    do: Map.put(spawn_def, :display_info, display)
+
+  defp set_display(spawn_def, _binding), do: spawn_def
 
   defp distance(a, b) do
     a |> Enum.zip(b) |> Enum.map(fn {x, y} -> (x - y) * (x - y) end) |> Enum.sum() |> :math.sqrt()
@@ -105,7 +117,8 @@ defmodule BezgelorWorld.PropBindings do
         position: Enum.map(b["position"], &(&1 * 1.0)),
         active_prop_id: b["active_prop_id"],
         move_to: b["move_to"] && Enum.map(b["move_to"], &(&1 * 1.0)),
-        yaw: (b["yaw"] || 0) * 1.0
+        yaw: (b["yaw"] || 0) * 1.0,
+        display_info: b["display_info"]
       }
     end)
     |> Enum.group_by(& &1.world_id)

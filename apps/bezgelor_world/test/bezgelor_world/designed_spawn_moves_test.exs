@@ -50,6 +50,25 @@ defmodule BezgelorWorld.DesignedSpawnMovesTest do
     assert :math.sqrt((x - cx) ** 2 + (z - cz) ** 2) < 5.0
   end
 
+  test "Pristine Snow of A Frosty Request moves only the collectable under the Wigwalli tree" do
+    from = [3240.855, -949.1599, -287.5357]
+    to = [3252.855, -951.976, -279.536]
+    {:ok, %{object_spawns: objects}} = BezgelorData.Store.get_creature_spawns(51)
+    captured = Enum.filter(objects, &(&1.creature_id == 24_538))
+
+    assert [%{entity_type: 8, rotation: rotation, display_info: display}] =
+             Enum.filter(captured, &(&1.position == from))
+
+    {:ok, defs, _designed} = Creatures.world_spawn_defs(51)
+    snow = Enum.filter(defs, &(&1.creature_id == 24_538))
+    expected = for s <- captured, do: if(s.position == from, do: to, else: s.position)
+
+    assert Enum.sort(Enum.map(snow, & &1.position)) == Enum.sort(expected)
+
+    assert [%{entity_type: 8, rotation: ^rotation, display_info: ^display}] =
+             Enum.filter(snow, &(&1.position == to))
+  end
+
   test "a move takes only the captured spawn it names" do
     moves =
       DesignedSpawns.parse_moves(%{

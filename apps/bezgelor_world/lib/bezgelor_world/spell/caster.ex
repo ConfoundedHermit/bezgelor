@@ -244,6 +244,9 @@ defmodule BezgelorWorld.Spell.Caster do
   # Creature2: 8,194 of 8,658 spells have the row, always on the primary target,
   # targetFlags 2). When the spell succeeds on the unit, the unit was used.
   @effect_activate 0x07
+  @incendiary_grenade_activate 43_805
+  # Spell4Visual 6562 attaches VisualEffect 9280 to the shack for 2 seconds.
+  @incendiary_grenade_visual_ms 2_000
   @effect_pet_cast_spell 0x6F
   @effect_teleport 0x41
   @effect_rapid_transport 0x8B
@@ -364,6 +367,7 @@ defmodule BezgelorWorld.Spell.Caster do
           optional(:spell4_id) => non_neg_integer(),
           optional(:refuse_on_global_cooldown) => boolean(),
           optional(:ground_position) => {number(), number(), number()},
+          optional(:place_field_unit) => boolean(),
           optional(:origin_unit) => %{
             guid: non_neg_integer(),
             position: {number(), number(), number()}
@@ -394,8 +398,10 @@ defmodule BezgelorWorld.Spell.Caster do
           | {:quest_advance_by_unit, non_neg_integer(), non_neg_integer(), non_neg_integer(),
              pos_integer(), non_neg_integer()}
           | {:unit_activated, non_neg_integer(), non_neg_integer()}
+          | {:unit_activated, non_neg_integer(), non_neg_integer(), pos_integer()}
           | {:set_busy, non_neg_integer(), boolean(), non_neg_integer()}
           | {:despawn_unit, non_neg_integer(), non_neg_integer()}
+          | {:fuel_tank_blast, non_neg_integer()}
           | {:title_grant, non_neg_integer(), non_neg_integer()}
           | {:appearance_effect, non_neg_integer(), atom(), non_neg_integer()}
           | {:schedule_recharge, non_neg_integer(), non_neg_integer()}
@@ -1578,7 +1584,11 @@ defmodule BezgelorWorld.Spell.Caster do
               action
           end)
 
-        effect_actions = activation_actions(effect_actions, cast, spell4, unit, index)
+        effect_actions =
+          effect_actions
+          |> activation_actions(cast, spell4, unit, index)
+          |> couple_fuel_tank_activation(spell4)
+
         {caster, effect_actions} = dedupe_activations(caster, cast_id, cast, effect_actions)
 
         # ModifySpellCooldown effects change the caster's own cooldowns. The
@@ -1704,6 +1714,11 @@ defmodule BezgelorWorld.Spell.Caster do
               uniq: true,
               do: t.unit.guid
 
+        # Create Projection (33665) only signals the quest script. Its Go-stage
+        # hologram visuals (group 5493) are caster-bound. Keep the lifecycle and
+        # quest credit, but show the hologram on the copy instead.
+        go_actions = if spell4.id == 33_665, do: [], else: go_packet(cast, hit, go)
+
         {caster, next} =
           cond do
             not last? and index >= length(steps) - 1 ->
@@ -1726,7 +1741,7 @@ defmodule BezgelorWorld.Spell.Caster do
            cooldown_actions ++
            modify_actions ++
            effect_actions ++
-           go_packet(cast, hit, go) ++
+           go_actions ++
            deflected(targets, cast_id) ++
            out_of_sight(missed, unit, root_spell4_id(cast, spell4)) ++
            cooldown_changes ++
@@ -1753,7 +1768,7 @@ defmodule BezgelorWorld.Spell.Caster do
     # The Activate row did not name the unit: the spell has none (464 of 8,658), or it
     # targets "yourself or an ally" (169; the unit named by the client is not the
     # spell's target then, `select_targets/4`).
-    if index == 0 and not Enum.any?(actions, &match?({:unit_activated, _, ^unit_id}, &1)),
+    if index == 0 and not Enum.any?(actions, &(activation_target(&1) == unit_id)),
       do: actions ++ [{:unit_activated, unit.guid, unit_id}],
       else: actions
   end
@@ -1766,19 +1781,57 @@ defmodule BezgelorWorld.Spell.Caster do
   defp activation_actions(
          actions,
          %{item_use: %{item_id: item_id}, target_id: unit_id},
-         _spell4,
+         %{id: spell4_id},
          unit,
          index
        )
        when is_integer(item_id) and is_integer(unit_id) and unit_id > 0 do
+    actions = item_advances_by_unit(actions, spell4_id, item_id, unit.guid, unit_id)
+
     if index == 0 and Map.get(unit, :type) == :player and
          Store.item_quest_activation_required(item_id) > 0 and
-         not Enum.any?(actions, &match?({:unit_activated, _, ^unit_id}, &1)),
+         not Enum.any?(actions, &(activation_target(&1) == unit_id)),
        do: actions ++ [{:unit_activated, unit.guid, unit_id}],
        else: actions
   end
 
   defp activation_actions(actions, _cast, _spell4, _unit, _index), do: actions
+
+  # A tank's proxy action owns its activation credit. If two arming casts finish
+  # during the fuse, only the one the zone accepted may credit the shared tank.
+  defp couple_fuel_tank_activation(actions, %{id: 34_728}) do
+    case Enum.find(actions, &match?({:fuel_tank_blast, _}, &1)) do
+      {:fuel_tank_blast, tank} -> Enum.reject(actions, &match?({:unit_activated, _, ^tank}, &1))
+      nil -> actions
+    end
+  end
+
+  defp couple_fuel_tank_activation(actions, _spell4), do: actions
+
+  # The Loftite Railgun and Targeting Laser also advance their own objective
+  # directly. Key that credit to the target, just like ordinary unit activation,
+  # so both paths can run without counting that unit twice.
+  defp item_advances_by_unit(actions, spell4_id, item_id, caster_guid, unit_id) do
+    case item_advance_quest(spell4_id, item_id) do
+      nil ->
+        actions
+
+      quest_id ->
+        Enum.map(actions, fn
+          {:quest_advance_step, ^caster_guid, ^quest_id, index, amount} ->
+            {:quest_advance_by_unit, caster_guid, quest_id, index, amount, unit_id}
+
+          action ->
+            action
+        end)
+    end
+  end
+
+  # Reverse Polarity Beam (12635) shares 24501 but relies on generic activation.
+  # The Railgun's separate credit for 3785 is not part of its own activation.
+  defp item_advance_quest(24_501, item_id) when item_id in [6938, 12_639], do: 3769
+  defp item_advance_quest(27_724, 12_689), do: 4982
+  defp item_advance_quest(_spell4_id, _item_id), do: nil
 
   # One cast credits a unit once: the casts a spell proxies (`activate_root`) and a
   # channel's or multiphase cast's later executions repeat the Activate row (15 spells
@@ -1789,18 +1842,24 @@ defmodule BezgelorWorld.Spell.Caster do
     root = Map.get(cast, :activate_root) || cast_id
 
     {kept, activated} =
-      Enum.reduce(actions, {[], caster.activated}, fn
-        {:unit_activated, _player, unit} = action, {acc, seen} ->
-          if {root, unit} in seen,
-            do: {acc, seen},
-            else: {[action | acc], [{root, unit} | seen]}
+      Enum.reduce(actions, {[], caster.activated}, fn action, {acc, seen} ->
+        case activation_target(action) do
+          nil ->
+            {[action | acc], seen}
 
-        action, {acc, seen} ->
-          {[action | acc], seen}
+          unit ->
+            if {root, unit} in seen,
+              do: {acc, seen},
+              else: {[action | acc], [{root, unit} | seen]}
+        end
       end)
 
     {%{caster | activated: Enum.take(activated, @activated_kept)}, Enum.reverse(kept)}
   end
+
+  defp activation_target({:unit_activated, _player, unit}), do: unit
+  defp activation_target({:unit_activated, _player, unit, _hide_delay}), do: unit
+  defp activation_target(_action), do: nil
 
   # -- ServerSpellFinish (#392) -------------------------------------------------------
 
@@ -2790,14 +2849,14 @@ defmodule BezgelorWorld.Spell.Caster do
        [{:schedule, if(csi?, do: @csi_open_limit_ms, else: hd(schedule.steps).at), cast_id}]}
   end
 
-  # A ground-targeted cast the player placed (`ground_position/3` took the client's point) whose
-  # spell names a positional unit gets its own field unit at the point, as its primary target
-  # (Spell.FieldUnit). A cast it proxies at that unit carries the unit on (`with_ground_position/3`).
+  # A ground cast placed by the player or by an explicit scripted request gets the spell's
+  # positional unit at that point (Spell.FieldUnit) as its primary target. A proxy that already
+  # carries the parent's field unit does not allocate another one.
   defp field_unit(_spell4, %{field_unit: %{guid: _} = field} = request, _ground, _unit),
     do: {request, field, false}
 
   defp field_unit(spell4, request, {_, _, _} = ground, unit) do
-    with true <- user_initiated?(request),
+    with true <- user_initiated?(request) or Map.get(request, :place_field_unit, false),
          %{} = field <- FieldUnit.new(spell4, ground, unit) do
       {Map.merge(request, %{target_id: field.guid, field_unit: field}), field, true}
     else
@@ -3732,12 +3791,29 @@ defmodule BezgelorWorld.Spell.Caster do
         {targets, actions ++ pet_casts, proxies}
 
       type == @effect_activate and Map.get(caster_unit, :type) == :player ->
-        activations =
-          for t <- targets,
-              Bitwise.band(t.flags, flags) != 0 and Map.get(t.unit, :type) == :creature,
-              do: {:unit_activated, caster_unit.guid, t.unit.guid}
+        fire? = Map.get(effect, :id) == @incendiary_grenade_activate
 
-        {targets, actions ++ activations, proxies}
+        {targets, activations} =
+          Enum.map_reduce(targets, [], fn t, activations ->
+            if Bitwise.band(t.flags, flags) != 0 and Map.get(t.unit, :type) == :creature do
+              if fire? do
+                # SpellGo omits units without effects. Report the grenade hit and keep the
+                # shack in view through its attached visual, but credit the activation now.
+                info = %{entry: effect, effect_unique_id: next_effect_id(world)}
+
+                action =
+                  {:unit_activated, caster_unit.guid, t.unit.guid, @incendiary_grenade_visual_ms}
+
+                {%{t | effects: t.effects ++ [info]}, [action | activations]}
+              else
+                {t, [{:unit_activated, caster_unit.guid, t.unit.guid} | activations]}
+              end
+            else
+              {t, activations}
+            end
+          end)
+
+        {targets, actions ++ Enum.reverse(activations), proxies}
 
       # NPCForceAIMovement (NexusForever has no handler): the player's pets go to the cast's
       # ground point and hold it (Go To Location 41693, its only player spell; Zone.Pets).
@@ -4242,6 +4318,24 @@ defmodule BezgelorWorld.Spell.Caster do
   # `Spell.AuraEffects` and is not checked here.
   defp proxy_target_holds?(id, target, caster),
     do: id in [0, nil] or not Prerequisite.handled?(id) or Prerequisite.met?(id, target, caster)
+
+  # Soldier mission 1712: Plant Explosives proxies a ground hazard from the Fuel Tank,
+  # not a player attack. The ordinary proxy moves the blast to the player and cannot hit them.
+  defp apply_effect(
+         @effect_proxy,
+         %{id: 69_065, dataBits00: 34_729} = effect,
+         effect_id,
+         %{unit: %{creature_id: 31_125, guid: tank}} = target,
+         index,
+         %{id: 34_728},
+         %{type: :player},
+         _opts,
+         {targets, actions, proxies}
+       ) do
+    info = %{entry: effect, effect_unique_id: effect_id, proxy: true}
+    targets = List.replace_at(targets, index, %{target | effects: target.effects ++ [info]})
+    {targets, actions ++ [{:fuel_tank_blast, tank}], proxies}
+  end
 
   # A proxy makes the caster cast another spell (NexusForever has the *target*
   # cast it; the tables disagree: spells proxied from telegraph targets put

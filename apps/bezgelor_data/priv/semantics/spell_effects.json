@@ -6124,6 +6124,36 @@
           ],
           "issue": "#238",
           "reason": "Pounce (26865) with no foe in reach casts Blink no Target (26867) of the same tier, which no client row casts (designed, switch pounce_without_foe, on by default (issue 1001); player reports 596, 599, 1143, 1428); a rule would need the client's link between the two"
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "id == 33_665",
+          "issue": "#1723",
+          "reason": "Designed: the Dominion Reserves hologram spell shows its units on the copy."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "couple_fuel_tank_activation(actions, %{id: 34_728})",
+          "issue": "#1714",
+          "reason": "Designed: the Point Firestorm fuel tank's arming cast owns its activation credit."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "in [6938, 12_639]",
+          "issue": "#1684",
+          "reason": "Designed: the Loftite Railgun and Targeting Laser advance their own objective, keyed to the target unit."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "item_advance_quest(24_501",
+          "issue": "#1684",
+          "reason": "Designed: Reverse Polarity Beam shares spell 24501; only the Railgun and Targeting Laser items advance the quest."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "item_advance_quest(27_724",
+          "issue": "#1684",
+          "reason": "Designed: the item that advances quest 4982 through spell 27724."
         }
       ],
       "next_experiment": "Read the 111 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
@@ -12190,8 +12220,8 @@
     },
     "82": {
       "name": "ChangeDisplayName",
-      "meaning": "Named ChangeDisplayName by the client's SpellEffectType enum; what it does and how its data columns are read is not established.",
-      "status": "unknown",
+      "meaning": "Renames the unit it lands on: the client sets the text dataBits00 names as the unit's name and keeps the old one to put back. The server only lists the row in ServerSpellGo for its target; the client does the rest.",
+      "status": "established",
       "hypotheses": [],
       "evidence": [
         {
@@ -12209,29 +12239,54 @@
           "kind": "data-correlation",
           "source": "Spell4Effects.tbl (Spell4Effects.json)",
           "note": "268 rows in 251 spells; 10 with a duration, 0 with a tickTime, 0 with parameters"
+        },
+        {
+          "kind": "client-decompile",
+          "address": "0x1405d9db0",
+          "source": "WildStar64.exe 1.7.8.16042: the reader of a ServerSpellGo target's effect entries (0x140718120) switches on the row's effect type and has a case of its own for 82 (0x14071852e, an effect object of 0x158 bytes); its setup 0x1405d9db0 passes the row's field at +0x40 (dataBits00; flags is at +0x3c) to 0x14034bdd0, finds the unit by the effect's target id (0x1403d90d0), copies the unit's name (+0x88) into the effect (+0x150) and calls 0x14045b030 with the unit and the text",
+          "note": "the client renames the unit itself from a listed entry; no other message is involved"
+        },
+        {
+          "kind": "data-correlation",
+          "source": "Spell4Effects.json and texts.json",
+          "note": "dataBits00 of Spell4 31094 \"Q5697 - Freeing Scientist Scanbot\" (row 57386) is text 213169 \"Scanbot\", the freed Trapped Scanbot's name; other rows name \"Commandeered Suppressionbot\", \"Hacked Dominion Turret\", \"Captured Dominion Airman\""
         }
       ],
-      "consumers": [],
+      "consumers": [
+        "BezgelorWorld.Spell.SupportEffects (ChangeDisplayName, listed for the client)"
+      ],
       "tests": [
-        "apps/bezgelor_world/test/semantics/generalisation_test.exs"
+        "apps/bezgelor_world/test/semantics/generalisation_test.exs",
+        "apps/bezgelor_world/test/bezgelor_world/spell/support_effects_display_name_test.exs",
+        "apps/bezgelor_world/test/quest/checklist_progress_test.exs"
       ],
       "special_cases": [],
-      "next_experiment": "No tooltip names its columns: find the client code that reads the type, or a retail capture of one of its 251 spells.",
+      "next_experiment": "When the client takes the effect off and puts the old name back (the effect object's removal) is not traced; 255 of the 268 rows have flag 0x2, which the client keeps until removed.",
       "columns": {
         "dataBits00": {
           "name": "dataBits00",
-          "meaning": "Not established.",
-          "status": "unknown",
+          "meaning": "The text (texts.json id) the unit is renamed to.",
+          "status": "established",
           "hypotheses": [],
           "evidence": [
             {
               "kind": "data-correlation",
               "source": "Spell4Effects.tbl (Spell4Effects.json), effect type 82",
               "note": "268 of 268 rows non-zero, 232 distinct values, 0 look like floats; top values: 614297 x15, 188822 x3, 758462 x3, 162976 x2, 216120 x2"
+            },
+            {
+              "kind": "client-decompile",
+              "address": "0x1405d9db0",
+              "source": "WildStar64.exe 1.7.8.16042, ChangeDisplayName's setup",
+              "note": "the row's +0x40 goes to the text lookup 0x14034bdd0 and the result becomes the unit's name"
             }
           ],
-          "consumers": [],
-          "tests": [],
+          "consumers": [
+            "the client"
+          ],
+          "tests": [
+            "apps/bezgelor_world/test/bezgelor_world/spell/support_effects_display_name_test.exs"
+          ],
           "special_cases": [],
           "next_experiment": ""
         },

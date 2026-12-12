@@ -203,6 +203,9 @@ class Lint:
         self.service |= {v['creature_id'] for v in qp.load('npc_vendors.json')}
         with open(qp._path('designed_collect_drops.json'), encoding='utf-8') as f:
             self.designed_drops = {(d['quest_id'], d['objective_id']): d['creature_ids'] for d in json.load(f)['drops']}
+        with open(qp._path('escort_routes.json'), encoding='utf-8') as f:
+            self.watch_routes = {(r['quest_id'], r['objective_id']): r for r in json.load(f)['escort_routes']
+                                 if r['kind'] == 'watch' and (r.get('spline_ids') or r.get('points'))}
         self.by_world = {}
         for w in self.g.locations.values():
             self.by_world.setdefault(w['worldId'], []).append(w)
@@ -239,6 +242,11 @@ class Lint:
                              'creature for either (%s)' % (t, o['data'], o['targetGroupIdRewardPane'], self._why_empty(o)))
                 return
             standing, worlds = self.spawns(creatures)
+            # The watch script spawns its actor for this objective, not as world scenery.
+            watch = self.watch_routes.get((qid, o['ID']))
+            if watch and watch['creature_id'] in creatures:
+                standing.add(watch['creature_id'])
+                worlds.add(watch['world_id'])
             if not standing:
                 absent = [c for c in sorted(creatures) if c not in g.creature_ids]
                 self.add('no-spawn', qid, o['ID'], 'creatures %s: no spawn in `creature_spawns.json`, `designed_spawns.json` or '

@@ -219,6 +219,14 @@ defmodule BezgelorWorld.Inventory do
     end
   end
 
+  @doc "An item of the given Item2 id in the player's bags, or nil."
+  def find_bag_item(%__MODULE__{bags: bags}, item_id) do
+    Enum.find_value(bags[@inventory].items, fn
+      {_index, %{item_id: ^item_id} = item} -> item
+      _ -> nil
+    end)
+  end
+
   @doc "The item with a guid (database id), or nil."
   def get_item_by_guid(%__MODULE__{bags: bags}, guid) do
     Enum.find_value(bags, fn {_location, bag} ->

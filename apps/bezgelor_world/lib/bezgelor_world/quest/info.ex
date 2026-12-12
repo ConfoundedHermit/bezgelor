@@ -156,6 +156,7 @@ defmodule BezgelorWorld.Quest.Info do
             # worldLocationsIdIndicator00-03: WorldLocation2 map markers.
             locations: for(k <- @indicator_keys, l = Map.get(o, k, 0), l != 0, do: l)
           }
+          |> put_dark_moodie_magic_fight()
           |> put_direction(o)
           |> put_designed_area()
           |> put_reputation_faction(entry)
@@ -179,6 +180,16 @@ defmodule BezgelorWorld.Quest.Info do
        }}
     end
   end
+
+  # Dark Moodie Magic (5501) names the unrelated Skullcano event 148. Its own TargetGroup 7690
+  # names the two Ancient Skeletons in the catacombs. Credit the final skeleton from the local
+  # script instead. Keep the client objective ID, marker, flags, and count.
+  defp put_dark_moodie_magic_fight(
+         %{quest_id: 5501, id: 16_341, type: 25, data: 148} = objective
+       ),
+       do: %{objective | type: 2, data: 23_790, target_group: 0}
+
+  defp put_dark_moodie_magic_fight(objective), do: objective
 
   # QuestObjective questDirectionId: the client's direction arrow for the objective, a QuestDirection of
   # QuestDirectionEntry rows, each a WorldLocation2 in a WorldZone (zone 0 = anywhere else). While the
