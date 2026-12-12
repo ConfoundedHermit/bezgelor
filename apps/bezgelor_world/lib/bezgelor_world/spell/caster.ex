@@ -1691,6 +1691,11 @@ defmodule BezgelorWorld.Spell.Caster do
               uniq: true,
               do: t.unit.guid
 
+        # Create Projection (33665) only signals the quest script. Its Go-stage
+        # hologram visuals (group 5493) are caster-bound. Keep the lifecycle and
+        # quest credit, but show the hologram on the copy instead.
+        go_actions = if spell4.id == 33_665, do: [], else: go_packet(cast, hit, go)
+
         {caster, next} =
           cond do
             not last? and index >= length(steps) - 1 ->
@@ -1713,7 +1718,7 @@ defmodule BezgelorWorld.Spell.Caster do
            cooldown_actions ++
            modify_actions ++
            effect_actions ++
-           go_packet(cast, hit, go) ++
+           go_actions ++
            deflected(targets, cast_id) ++
            out_of_sight(missed, unit, root_spell4_id(cast, spell4)) ++
            cooldown_changes ++

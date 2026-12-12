@@ -3820,9 +3820,16 @@ Evidence for everything here: `docs/research/2026-10-13-sprint-and-dash.md`.
   vehicle bars, so the spell is put on the quest tracker like the Call of the
   Guardian: the same press, the same reach rule (30 m, the spell's
   `targetMaxRange`), the nearest unused unit counts as activated. The rule is
-  in `tools/quest_zone_abilities.py` (second rule); what a cast does beyond
-  the credit (the projection clones 29400, 29401) is not modelled. Status:
-  designed, client check pending.
+  in `tools/quest_zone_abilities.py` (second rule). On a successful cast, the
+  quest script creates a copy (Creature2 29398, 29400 or 29401) next to the
+  credited unit. The copies' action set 503 supplies the persistent blue
+  hologram effects 12398 and 12401 (Creature2Action rows 930 and 931). Spell4
+  visual group 5493 would play the same assets on the caster at the Go stage,
+  so that packet is omitted for this spell. Confirmation, cooldown and finish
+  still go out. The copy stands 1.5 m to the side for 3 s (designed, based on
+  the spell's 3 s RavelSignal); the original remains in view and cannot be
+  credited twice. Status: designed placement and lifetime, derived effects,
+  client check pending.
 - **A spell whose cast group is an ActivateTargetGroup objective's own group is
   its quest ability (Rowsdower at Stake 7000, "Round up some Rowsdowers").**
   QuestObjective 12751 is ActivateTargetGroup (23) on TargetGroup 4015: Rowsdower
