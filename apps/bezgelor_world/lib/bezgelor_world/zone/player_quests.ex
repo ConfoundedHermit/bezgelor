@@ -781,11 +781,27 @@ defmodule BezgelorWorld.Zone.PlayerQuests do
   # keeps the every-activation-counts behaviour, and so do kills.
   defp creature_event(info, {kind, creature_id} = event, unit_key, checklist_bit \\ nil) do
     groups = MapSet.new(Relations.target_groups(creature_id))
+
     match? = fn quest_id, o ->
       ObjectiveRules.matches?(o, event, groups) and imbuement_worn?(info, quest_id)
     end
 
-    credit_unit(info, kind, creature_id, match?, unit_key, checklist_bit)
+    {info, out} = credit_unit(info, kind, creature_id, match?, unit_key, checklist_bit)
+
+    # In A Meeting in Darkness, the successful totem activation opens the demonstration.
+    # Give it the existing totem credit even if the player stands still after the cast.
+    if event == {:activate, 33_624} and out != [] do
+      demonstration? = fn quest_id, objective ->
+        quest_id == 5925 and objective.id == 12_905 and match?.(quest_id, objective)
+      end
+
+      {info, follow_up} =
+        credit_unit(info, kind, creature_id, demonstration?, unit_key, checklist_bit)
+
+      {info, out ++ follow_up}
+    else
+      {info, out}
+    end
   end
 
   defp credit_unit(info, kind, creature_id, match?, unit_key, checklist_bit) do
