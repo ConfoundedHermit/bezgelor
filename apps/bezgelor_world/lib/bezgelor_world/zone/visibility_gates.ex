@@ -13,7 +13,9 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   QuestState (6), QuestObjective (68), IsObjectiveActive (43), the objective progress
   types (22, 23, 33-36), or another prerequisite (11) made of those
   (`BezgelorWorld.Spell.Prerequisite`). A gate with any other condition (a level, a
-  faction, a public event) is not applied and the unit stays in view, as before. Derived
+  faction, a public event) is not generally applied and the unit stays in view, as before.
+  The Fiery Distraction flame (16726) is an exception: prerequisite 8589 reads objective 1's
+  checklist bit on the individual spawn, so the zone evaluates it per unit. Derived
   (docs/design/designed-values.md, Quests: "Quest-state copies of an NPC").
 
   The zone indexes its creatures' gates when it loads (`index/1`, the creature ids that
@@ -79,6 +81,7 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @completed 3
   @canister_spray 22_259
   @spray_visibility 24_400
+  @hut_flame 16_726
   @quest_types [6, 68, 43, 22, 23, 33, 34, 35, 36]
   @nested 11
   @max_depth 4
@@ -142,7 +145,8 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @doc "The visibility prerequisite of Creature2 `creature_id` when the server applies it (see the moduledoc), else nil."
   @spec gate(non_neg_integer() | nil) ::
           non_neg_integer()
-          | {:objective_active | :checklist_clear, non_neg_integer(), non_neg_integer()}
+          | {:objective_active | :checklist_clear | :checklist_set, non_neg_integer(),
+             non_neg_integer()}
           | {:quest_held, non_neg_integer()}
           | {:from_step, non_neg_integer(), non_neg_integer()}
           | {:not, non_neg_integer()}
@@ -155,6 +159,8 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
       do: nil,
       else: Map.fetch!(@step_gates, creature_id)
   end
+
+  def gate(@hut_flame), do: {:checklist_set, 3886, 1}
 
   def gate(creature_id) when is_integer(creature_id) do
     with {:ok, row} <- Store.get_creature_full(creature_id),
@@ -187,7 +193,8 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   @doc "Does a player with quest log `log` see units of a creature whose gate is `prerequisite`?"
   @spec shown?(
           non_neg_integer()
-          | {:objective_active | :checklist_clear, non_neg_integer(), non_neg_integer()}
+          | {:objective_active | :checklist_clear | :checklist_set, non_neg_integer(),
+             non_neg_integer()}
           | {:quest_held, non_neg_integer()}
           | {:from_step, non_neg_integer(), non_neg_integer()}
           | {:not, non_neg_integer()},
@@ -215,6 +222,9 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
   # Without a spawn index only the quest-wide part of this gate can be evaluated.
   def shown?({:checklist_clear, quest_id, _index}, %QuestLog{} = log),
     do: QuestLog.quest_state(log, quest_id) not in [@achieved, @completed]
+
+  # A checklist gate needs a spawn index. Its per-unit check is in hidden/3.
+  def shown?({:checklist_set, _, _}, _log), do: false
 
   def shown?(prerequisite, log), do: Prerequisite.met?(prerequisite, %{quests: log})
 
@@ -252,6 +262,29 @@ defmodule BezgelorWorld.Zone.VisibilityGates do
           into: hidden,
           do: unit_id
     end
+  end
+
+  def hidden(
+        %{creatures: creatures} = zone,
+        %{@hut_flame => {:checklist_set, quest_id, index}} = gates,
+        %QuestLog{} = log
+      ) do
+    hidden = hidden(zone, Map.delete(gates, @hut_flame), log)
+
+    objective =
+      with %{state: state} when state in [@accepted, @achieved] <- log.quests[quest_id],
+           {:ok, info} <- Info.get(quest_id) do
+        Enum.at(info.objectives, index)
+      else
+        _ -> nil
+      end
+
+    for {unit_id, %{entity: %{creature_id: @hut_flame}} = creature} <- creatures,
+        bit = get_in(creature, [:spawn_def, :quest_checklist_idx]),
+        is_nil(objective) or
+          not QuestLog.checklist_bit?(log.quests[quest_id], objective, index, bit),
+        into: hidden,
+        do: unit_id
   end
 
   def hidden(%{creatures: creatures}, gates, log) do

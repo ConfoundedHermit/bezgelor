@@ -21,6 +21,7 @@ defmodule BezgelorWorld.Zone.Creatures do
   alias BezgelorProtocol.CreatureMovement
   alias BezgelorWorld.{CreatureViewers, WorldManager}
   alias BezgelorWorld.Spell.{AuraPackets, Auras, InterruptArmor}
+
   alias BezgelorWorld.Zone.{
     CorpseFall,
     CreatureActivity,
@@ -102,7 +103,13 @@ defmodule BezgelorWorld.Zone.Creatures do
     case Keyword.fetch(opts, :spawns) do
       {:ok, spawns} ->
         spawns = BezgelorWorld.Quest.ChecklistIndex.assign(spawns)
-        spawns = spawns |> mark_harvest_units() |> excluding(opts[:exclude]) |> with_entity_types(opts[:entity_types])
+
+        spawns =
+          spawns
+          |> mark_harvest_units()
+          |> excluding(opts[:exclude])
+          |> with_entity_types(opts[:entity_types])
+
         {count, cs} = spawn_from_definitions(cs, spawns)
         Logger.info("Loaded #{count} instance spawns for world #{cs.world_id}")
         {count, %{cs | loaded: true}}
@@ -195,13 +202,27 @@ defmodule BezgelorWorld.Zone.Creatures do
         occupants = BezgelorWorld.Quest.Decontamination.spawn_defs(world_id, defs)
 
         # Captured units on a world prop the capture didn't bind them to (BezgelorWorld.PropBindings).
-        {:ok, BezgelorWorld.PropBindings.apply(defs ++ occupants, world_id),
-         designed ++ occupants}
+        defs = BezgelorWorld.PropBindings.apply(defs ++ occupants, world_id)
+        flames = skeech_hut_flames(defs, world_id)
+        {:ok, defs ++ flames, designed ++ occupants ++ flames}
 
       :error ->
         :error
     end
   end
+
+  # Fiery Distraction (3886): the capture has the huts (13623) but not their flame
+  # model (16726, DisplayInfo 25428). The fire uses the hut's position and captured
+  # checklist index; its Creature2 visibility prerequisite 8589 reads that bit.
+  defp skeech_hut_flames(defs, 426) do
+    for %{creature_id: 13_623, quest_checklist_idx: bit} = hut <- defs, bit in 0..31 do
+      hut
+      |> Map.take([:position, :rotation, :quest_checklist_idx])
+      |> Map.merge(%{creature_id: 16_726, entity_type: 10, designed: true})
+    end
+  end
+
+  defp skeech_hut_flames(_defs, _world_id), do: []
 
   # The world's captured spawn data; a world without any but with designed spawns gets empty data.
   defp captured_or_empty(world_id, designed) do
@@ -556,7 +577,15 @@ defmodule BezgelorWorld.Zone.Creatures do
   are looked at, not all of the zone's (28,000 on world 51); off, every creature is. The sampled check runs both
   and logs a difference, and the walk's answer is the one given.
   """
-  @spec view_diff(t(), {float(), float(), float()}, float(), float(), MapSet.t(), MapSet.t(), integer()) ::
+  @spec view_diff(
+          t(),
+          {float(), float(), float()},
+          float(),
+          float(),
+          MapSet.t(),
+          MapSet.t(),
+          integer()
+        ) ::
           {[{non_neg_integer(), creature_state()}], [non_neg_integer()]}
   def view_diff(%__MODULE__{} = cs, position, view_range, forget_range, known, hidden, now) do
     %{use: use?, check_every: every} = CreatureIndex.settings()
@@ -580,11 +609,26 @@ defmodule BezgelorWorld.Zone.Creatures do
   `view_diff/7` as a full walk of every creature (the answer before the index). Exposed for the equality tests and the
   check; `view_diff/7` chooses between the two.
   """
-  @spec view_diff_walk(t(), {float(), float(), float()}, float(), float(), MapSet.t(), MapSet.t(), integer()) ::
+  @spec view_diff_walk(
+          t(),
+          {float(), float(), float()},
+          float(),
+          float(),
+          MapSet.t(),
+          MapSet.t(),
+          integer()
+        ) ::
           {[{non_neg_integer(), creature_state()}], [non_neg_integer()]}
   def view_diff_walk(%__MODULE__{} = cs, position, view_range, forget_range, known, hidden, now) do
     step = view_step(position, view_range, forget_range, known, hidden, now)
-    acc = :maps.fold(fn _guid, creature_state, acc -> step.(creature_state, acc) end, {%{}, %{}}, cs.creatures)
+
+    acc =
+      :maps.fold(
+        fn _guid, creature_state, acc -> step.(creature_state, acc) end,
+        {%{}, %{}},
+        cs.creatures
+      )
+
     view_result(acc, known)
   end
 
@@ -593,7 +637,15 @@ defmodule BezgelorWorld.Zone.Creatures do
   with the same test as the walk, and the answer is the walk's, newcomers in the same order. A range so wide that
   the walk is cheaper, or a struct without an index, walks.
   """
-  @spec view_diff_index(t(), {float(), float(), float()}, float(), float(), MapSet.t(), MapSet.t(), integer()) ::
+  @spec view_diff_index(
+          t(),
+          {float(), float(), float()},
+          float(),
+          float(),
+          MapSet.t(),
+          MapSet.t(),
+          integer()
+        ) ::
           {[{non_neg_integer(), creature_state()}], [non_neg_integer()]}
   def view_diff_index(%__MODULE__{} = cs, position, view_range, forget_range, known, hidden, now) do
     case grid_candidates(cs, position, forget_range) do
@@ -656,7 +708,9 @@ defmodule BezgelorWorld.Zone.Creatures do
   # The creature index check compares lists of creatures by guid and position: a view's newcomers are creatures, its
   # leavers are guids (marked, so a guid that is a newcomer in one answer and a leaver in the other differs).
   defp view_diff_key({entering, leaving}),
-    do: Enum.map(entering, &elem(&1, 1)) ++ Enum.map(leaving, &%{entity: %{guid: &1, position: :leaving}})
+    do:
+      Enum.map(entering, &elem(&1, 1)) ++
+        Enum.map(leaving, &%{entity: %{guid: &1, position: :leaving}})
 
   # `CreatureCombat.current_position/2` without its work for a creature that isn't moving: no combat
   # move, and no wander, patrol or spline leg under way (`AI.current_position/2` needs a start time for
@@ -1025,7 +1079,10 @@ defmodule BezgelorWorld.Zone.Creatures do
             broadcast_entity_commands(
               guid,
               CreatureMovement.stop_commands(died_at) ++
-                CreatureMovement.face_commands(CreatureCombat.death_rotation(creature_state, died_at), false)
+                CreatureMovement.face_commands(
+                  CreatureCombat.death_rotation(creature_state, died_at),
+                  false
+                )
             )
           end
 
@@ -1074,7 +1131,12 @@ defmodule BezgelorWorld.Zone.Creatures do
 
     broadcast_entity_commands(
       entity.guid,
-      CorpseFall.commands(died_at, landing, fall_ms, CreatureCombat.death_rotation(creature_state, died_at))
+      CorpseFall.commands(
+        died_at,
+        landing,
+        fall_ms,
+        CreatureCombat.death_rotation(creature_state, died_at)
+      )
     )
 
     Logger.debug(
@@ -1123,20 +1185,34 @@ defmodule BezgelorWorld.Zone.Creatures do
 
   # Taunt and Pacify diminish (Spell.DiminishingReturns).
   defp apply_diminished(cs, c, guid, aura, now) do
-    case BezgelorWorld.Spell.DiminishingReturns.apply(Map.get(c, :cc_dr, %{}), aura[:cc_state], now) do
+    case BezgelorWorld.Spell.DiminishingReturns.apply(
+           Map.get(c, :cc_dr, %{}),
+           aura[:cc_state],
+           now
+         ) do
       {:immune, dr} ->
         refuse_cc(guid, aura, AuraPackets.cc_result(:diminishing_returns_trigger_cap))
         put(cs, Map.put(c, :cc_dr, dr))
 
       {:ok, factor, dr} ->
-        aura = if factor < 1.0, do: Map.update(aura, :duration, 0, &trunc(&1 * factor)), else: aura
+        aura =
+          if factor < 1.0, do: Map.update(aura, :duration, 0, &trunc(&1 * factor)), else: aura
+
         add_aura(cs, Map.put(c, :cc_dr, dr), guid, aura, now)
     end
   end
 
   # Its viewers' combat log says why it did not land.
   defp refuse_cc(guid, %{cc_state: cc} = aura, result) when is_integer(cc),
-    do: broadcast_to_viewers(guid, AuraPackets.cc_log(guid, Map.get(aura, :caster_guid) || 0, Map.get(aura, :spell4_id) || 0, cc, result: result))
+    do:
+      broadcast_to_viewers(
+        guid,
+        AuraPackets.cc_log(
+          guid,
+          Map.get(aura, :caster_guid) || 0,
+          Map.get(aura, :spell4_id) || 0,
+          cc, result: result)
+      )
 
   defp refuse_cc(_guid, _aura, _result), do: :ok
 
@@ -1408,7 +1484,9 @@ defmodule BezgelorWorld.Zone.Creatures do
   def fire_procs(%__MODULE__{} = cs, guid, trigger, other, now, opts \\ []) do
     case Map.get(cs.creatures, guid) do
       %{auras: auras} = c when map_size(auras) > 0 ->
-        {auras, events, casts} = BezgelorWorld.Spell.Procs.fire(auras, trigger, guid, other, now, opts)
+        {auras, events, casts} =
+          BezgelorWorld.Spell.Procs.fire(auras, trigger, guid, other, now, opts)
+
         announce(guid, events, auras)
         {put(cs, Map.put(c, :auras, auras)), casts}
 
@@ -1479,7 +1557,15 @@ defmodule BezgelorWorld.Zone.Creatures do
           map(),
           tuple()
         ) :: {{:ok, non_neg_integer()} | {:error, term()}, t()}
-  def spawn_pet(%__MODULE__{} = cs, creature_id, {x, y, z}, level, faction, pet, rotation \\ {0.0, 0.0, 0.0}) do
+  def spawn_pet(
+        %__MODULE__{} = cs,
+        creature_id,
+        {x, y, z},
+        level,
+        faction,
+        pet,
+        rotation \\ {0.0, 0.0, 0.0}
+      ) do
     spawn_def = %{
       creature_id: creature_id,
       position: [x, y, z],
@@ -1513,7 +1599,11 @@ defmodule BezgelorWorld.Zone.Creatures do
         commands =
           if Keyword.get(opts, :blend, true),
             do: CreatureMovement.stop_commands(position),
-            else: [%{type: :set_state_default}, %{type: :set_move_defaults, blend: false}, %{type: :set_position, position: position, blend: false}]
+            else: [
+              %{type: :set_state_default},
+              %{type: :set_move_defaults, blend: false},
+              %{type: :set_position, position: position, blend: false}
+            ]
 
         broadcast_entity_commands(guid, commands)
         put(cs, %{c | entity: %{c.entity | position: position}})
@@ -1587,7 +1677,9 @@ defmodule BezgelorWorld.Zone.Creatures do
   @doc false
   # The tick's mode from the config (`CREATURE_TICK_CULL`, read in config/runtime.exs).
   def tick_mode do
-    if Application.get_env(:bezgelor_world, :creature_tick_cull, false), do: :relevant, else: :walk
+    if Application.get_env(:bezgelor_world, :creature_tick_cull, false),
+      do: :relevant,
+      else: :walk
   end
 
   defp tick_ctx(players, opts) do
@@ -1668,7 +1760,11 @@ defmodule BezgelorWorld.Zone.Creatures do
   # The creatures filed within the aggro reach of a player: `ctx.near`. Only these can find anyone to attack, so
   # only these look at the players (`idle_ai_tick/5`). Without players there are none.
   defp with_near(cs, %{players?: true} = ctx) do
-    near = Enum.reduce(ctx.players, %{}, fn {_guid, p}, acc -> near_players(cs, p, acc, ctx.near_margin) end)
+    near =
+      Enum.reduce(ctx.players, %{}, fn {_guid, p}, acc ->
+        near_players(cs, p, acc, ctx.near_margin)
+      end)
+
     %{ctx | near: near}
   end
 
@@ -1736,7 +1832,9 @@ defmodule BezgelorWorld.Zone.Creatures do
       idle? ->
         if CreatureActivity.awake?(cells, creature_state.entity.position, range) and
              not quiet_idle?(creature_state, scan?(ctx, guid, creature_state), now),
-           do: {idle_tick(cs, creature_state, players, now, scan?(ctx, guid, creature_state)), casts},
+           do:
+             {idle_tick(cs, creature_state, players, now, scan?(ctx, guid, creature_state)),
+              casts},
            else: {cs, casts}
 
       # Between idle ticks, creatures already patrolling or wandering still
@@ -1829,7 +1927,8 @@ defmodule BezgelorWorld.Zone.Creatures do
   defp quiet_idle?(%{ai: %{state: :dead}}, _scan?, _now), do: true
 
   defp quiet_idle?(%{ai: %{state: :idle} = ai} = c, scan?, now) do
-    not scan? and not ai.patrol_enabled and not ai.wander_enabled and not Map.has_key?(c, :spar_partner) and
+    not scan? and not ai.patrol_enabled and not ai.wander_enabled and
+      not Map.has_key?(c, :spar_partner) and
       ((is_integer(Map.get(c, :next_emote_at)) and c.next_emote_at > now) or
          BezgelorData.AmbientEmotes.get(c.entity.creature_id) == nil)
   end
@@ -1839,7 +1938,9 @@ defmodule BezgelorWorld.Zone.Creatures do
   # Whether a creature looks at the players this tick: all do, unless the tick knows who is within reach of one
   # (`with_near/2`); a scripted unit's `aggro_range` may be wider, so it always does.
   defp scan?(%{near: nil}, _guid, _c), do: true
-  defp scan?(%{near: near}, guid, c), do: Map.has_key?(near, guid) or Map.has_key?(c, :script_flags)
+
+  defp scan?(%{near: near}, guid, c),
+    do: Map.has_key?(near, guid) or Map.has_key?(c, :script_flags)
 
   defp idle_ai_tick(cs, %{ai: ai} = creature_state, players, now, scan?) do
     # What the scan learns of the creature is kept with it (CreatureCombat.aggro_scan_target/3).
@@ -1878,7 +1979,8 @@ defmodule BezgelorWorld.Zone.Creatures do
   # BezgelorCore.AmbientEmotes) to whoever sees it. Not a scripted or busy unit, one under crowd
   # control, or a quest scene's (its pose is the scene).
   defp ambient_emote(cs, guid, now) do
-    with %{ai: %{state: state}, entity: %{creature_id: creature_id}} = c when state in [:idle, :patrol, :wandering] <-
+    with %{ai: %{state: state}, entity: %{creature_id: creature_id}} = c
+         when state in [:idle, :patrol, :wandering] <-
            Map.get(cs.creatures, guid),
          # Not due yet: `AmbientEmotes.step/3` waits and keeps the time, whoever may emote.
          false <- emote_not_due?(c, now),
@@ -1919,7 +2021,12 @@ defmodule BezgelorWorld.Zone.Creatures do
       silent: true
     }
 
-    {:ok, writer} = BezgelorProtocol.Packets.World.ServerEmote.write(packet, BezgelorProtocol.PacketWriter.new())
+    {:ok, writer} =
+      BezgelorProtocol.Packets.World.ServerEmote.write(
+        packet,
+        BezgelorProtocol.PacketWriter.new()
+      )
+
     data = BezgelorProtocol.PacketWriter.to_binary(writer)
 
     for pid <- CreatureViewers.viewers(guid),
@@ -2255,7 +2362,8 @@ defmodule BezgelorWorld.Zone.Creatures do
   end
 
   defp model_walk_speed(creature_id) when is_integer(creature_id) do
-    with {:ok, %{model_info_id: id}} when is_integer(id) and id > 0 <- BezgelorData.Store.get(:creatures, creature_id) do
+    with {:ok, %{model_info_id: id}} when is_integer(id) and id > 0 <-
+           BezgelorData.Store.get(:creatures, creature_id) do
       BezgelorData.Store.get_model_walk_speed(id)
     else
       _ -> nil
@@ -2556,7 +2664,11 @@ defmodule BezgelorWorld.Zone.Creatures do
     old = Map.get(cs.creatures, guid)
 
     grid_index(
-      index_entries(%{cs | creatures: Map.put(cs.creatures, guid, creature_state)}, guid, creature_state),
+      index_entries(
+        %{cs | creatures: Map.put(cs.creatures, guid, creature_state)},
+        guid,
+        creature_state
+      ),
       old,
       creature_state
     )
@@ -2885,7 +2997,10 @@ defmodule BezgelorWorld.Zone.Creatures do
   comes back after it was gathered): nothing for any other spawn.
   """
   @spec spawn_harvest_companion(%__MODULE__{}, map()) :: %__MODULE__{}
-  def spawn_harvest_companion(%__MODULE__{} = cs, %{entity_type: @harvest_unit, creature_id: creature_id} = s)
+  def spawn_harvest_companion(
+        %__MODULE__{} = cs,
+        %{entity_type: @harvest_unit, creature_id: creature_id} = s
+      )
       when is_integer(creature_id) do
     # Only a gathering node (Mining, Survivalist, Relic Hunter, Farmer) is gathered by a press; the other units
     # of this type (the Fallen Trees of "A Fiery Escape") are quest objects with their own prompt.
