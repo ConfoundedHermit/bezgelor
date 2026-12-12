@@ -13,7 +13,7 @@ defmodule BezgelorWorld.YoungMigisiTest do
   """
   use ExUnit.Case, async: true
 
-  alias BezgelorWorld.DesignedSpawns
+  alias BezgelorWorld.{DesignedSpawns, PropBindings}
   alias BezgelorWorld.Zone.Creatures
 
   @whitevale 51
@@ -45,6 +45,13 @@ defmodule BezgelorWorld.YoungMigisiTest do
     placed = MapSet.new(for d <- defs, is_list(d.position), do: {d.creature_id, d.position})
     # Other designed moves of the world (designed_spawn_moves.json) are their own tests' business.
     moves = Map.get(DesignedSpawns.moves(), @whitevale, [])
+
+    # So are the units a prop binding moves onto its prop (prop_bindings.json, `move_to`).
+    moves =
+      moves ++
+        for b <- Map.get(PropBindings.all(), @whitevale, []),
+            b.move_to != nil,
+            do: %{creature_id: b.creature_id, from: b.position}
 
     missing =
       for d <- designed,
