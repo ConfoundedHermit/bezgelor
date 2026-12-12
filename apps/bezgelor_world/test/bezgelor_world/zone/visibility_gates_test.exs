@@ -180,7 +180,37 @@ defmodule BezgelorWorld.Zone.VisibilityGatesTest do
       unit = after_the_cube.entity.guid
       assert_receive {:connection_message, {:unhide_creature, ^unit}}, 1_000
     end
+
+    test "the copy a player's quest state hides stays out of their view when it respawns",
+         %{id: id, zone: {world_id, instance_id} = zone} do
+      [after_the_cube] = creatures_of(zone, @artemis_after_the_cube, @exo_lab, 10.0)
+      unit = after_the_cube.entity.guid
+
+      guid =
+        enter(zone, connection(),
+          id: id,
+          position: @exo_lab,
+          character: [level: 5, faction_id: 166]
+        )
+
+      assert MapSet.member?(Instance.hidden_units(zone, guid), unit)
+      collect_packets(200)
+
+      # Its next life is not sent to the player its gate keeps it from; the zone sent the
+      # respawned unit to every player in range.
+      send(
+        GenServer.whereis(Instance.via_tuple(world_id, instance_id)),
+        {:respawn_creature, unit}
+      )
+
+      _ = Instance.info(zone)
+      refute Enum.any?(collect_packets(500), &created?(&1, unit))
+      assert MapSet.member?(Instance.hidden_units(zone, guid), unit)
+    end
   end
+
+  defp created?({:server_entity_create, <<unit::little-32, _::bits>>}, guid), do: unit == guid
+  defp created?(_packet, _guid), do: false
 
   defp artemis_zins(zone) do
     zone

@@ -7,7 +7,8 @@ defmodule BezgelorWorld.Zone.DiscoveriesTest do
   """
   use BezgelorWorld.ScriptCase, async: false
 
-  alias BezgelorProtocol.PacketReader
+  alias BezgelorCore.Entity
+  alias BezgelorProtocol.{CreatureView, PacketReader}
   alias BezgelorWorld.Quest.MemoryStore
   alias BezgelorWorld.Zone.{Discoveries, Instance}
 
@@ -64,6 +65,19 @@ defmodule BezgelorWorld.Zone.DiscoveriesTest do
       {:ok, _cast, reader} = PacketReader.read_uint32(PacketReader.new(data))
       {:ok, spell4_id, _} = PacketReader.read_bits(reader, 18)
       spell4_id
+    end
+  end
+
+  # The units of the ServerEntityCreates the view sent this process (`CreatureView.maybe_sync/1`).
+  defp sent_creates do
+    receive do
+      {:"$gen_cast", {:send_packet, :server_entity_create, <<unit::little-32, _::bits>>}} ->
+        [unit | sent_creates()]
+
+      {:"$gen_cast", {:send_packet, _, _}} ->
+        sent_creates()
+    after
+      50 -> []
     end
   end
 
@@ -142,6 +156,65 @@ defmodule BezgelorWorld.Zone.DiscoveriesTest do
     assert :server_spell_go in ops
     refute :server_loot_notify in ops
     assert [%{entity: %{guid: ^stash}}] = stashes(zone)
+  end
+
+  test "a stash shows only to the player who uncovered it",
+       %{id: id, zone: {world_id, instance_id} = zone} do
+    owner =
+      enter(zone, quiet_connection(),
+        id: id,
+        position: @at_hand,
+        character: [level: 5, active_path: @soldier],
+        health: 10_000
+      )
+
+    other =
+      enter(zone, connection(),
+        id: id + 1,
+        position: @at_hand,
+        character: [level: 5, active_path: @soldier],
+        health: 10_000
+      )
+
+    collect_packets(200)
+    uncover(zone, owner)
+    stash = await_stash(zone)
+
+    # The other player beside it is not sent it. It stood for everyone, and only its owner could
+    # open it.
+    refute Enum.any?(collect_packets(500), &created?(&1, stash))
+
+    # Nor does it come into the view of a player who enters the zone, or walks up, while it stands:
+    # the view leaves it out for everyone but its owner.
+    late = player_guid(id + 2)
+    session = fn guid -> %{entity_guid: guid, instance_id: instance_id} end
+
+    entering = fn guid ->
+      {packets, _} = CreatureView.enter_world(session.(guid), world_id, @at_hand)
+      Enum.any?(packets, &created?(&1, stash))
+    end
+
+    walking_up = fn guid ->
+      CreatureView.clear(%{})
+
+      CreatureView.maybe_sync(%{
+        session_data:
+          Map.merge(session.(guid), %{
+            world_id: world_id,
+            entity: %Entity{guid: guid, type: :player, position: @at_hand}
+          })
+      })
+
+      Enum.any?(sent_creates(), &(&1 == stash))
+    end
+
+    refute entering.(other)
+    refute entering.(late)
+    assert entering.(owner)
+    refute walking_up.(other)
+    refute walking_up.(late)
+    assert walking_up.(owner)
+    CreatureView.clear(%{})
   end
 
   test "a player uncovers an indicator once", %{id: id, zone: zone} do
@@ -257,6 +330,36 @@ defmodule BezgelorWorld.Zone.DiscoveriesTest do
     # A later uncovering drops the ones whose hour is up.
     assert Discoveries.uncover(uncovered, 8, 1_000 + 3_600_000) == %{8 => 1_000 + 7_200_000}
     assert Discoveries.spent_ms() == 3_600_000
+  end
+
+  test "the zone's record of uncovered indicators keeps only what is still spent" do
+    by_player = %{1 => %{7 => 2_000, 8 => 500}, 2 => %{9 => 900}}
+    # A player whose hours are all up has no place in it.
+    assert Discoveries.prune(by_player, 1_000) == %{1 => %{7 => 2_000}}
+    assert Discoveries.prune(nil, 1_000) == %{}
+  end
+
+  test "an uncovering drops from the zone's record what is no longer spent, for every player",
+       %{id: id, zone: {world_id, instance_id} = zone} do
+    instance = GenServer.whereis(Instance.via_tuple(world_id, instance_id))
+    # A player gone since, whose hour is up: their entry stayed for as long as the zone ran.
+    gone = player_guid(id + 1)
+    up = System.monotonic_time(:millisecond) - 1
+    :sys.replace_state(instance, &Map.put(&1, :uncovered_discoveries, %{gone => %{1 => up}}))
+
+    guid =
+      enter(zone, quiet_connection(),
+        id: id,
+        position: @beside,
+        character: [level: 5, active_path: @soldier],
+        health: 10_000
+      )
+
+    unit = uncover(zone, guid)
+    await_stash(zone)
+
+    assert %{^guid => %{^unit => _}} = record = :sys.get_state(instance).uncovered_discoveries
+    assert Map.keys(record) == [guid]
   end
 
   test "the stash by the player's level, its loot profile and the designed values" do
