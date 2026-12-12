@@ -182,6 +182,8 @@ defmodule BezgelorWorld.Zone.Instance do
   # (CastResult CasterMovement: what a player the server is flying is told for a cast)
   @cast_result_in_flight 0x22
 
+  @migisis_stinkbomb 30_832
+
   # Per-player data the instance needs besides the entity.
   @type player_info :: %{
           connection: pid(),
@@ -4099,7 +4101,7 @@ defmodule BezgelorWorld.Zone.Instance do
 
   # Quest objectives from casts (SpellSuccess, QuestAdvanceObjective).
   # A unit hit counts once per player for a SpellSuccess objective with a TargetGroup, and
-  # is taken out of their view when it has nothing left for them, as a used unit is
+  # can be taken out of their view when it has nothing left for them, as a used unit is
   # (`hide_spent_unit/3`): the Suspicious Bush the Decloaking Grenade searched ("Flush the
   # Ambush" 6625; Spell4 34684's Damage is 200% of the target's maximum health, so in
   # retail the bush is gone).
@@ -4120,8 +4122,9 @@ defmodule BezgelorWorld.Zone.Instance do
     state =
       update_quests(state, guid, &PlayerQuests.spell_succeeded(&1, spell4_id, targets))
 
-    # (Only a quest spell can have spent a unit: an ordinary ability hit hides nothing.)
-    if(quest_spell?, do: units, else: [])
+    # Redmoon's Reekage leaves the Marauders alive for the stinkbomb impact and
+    # its follow-up Stinked Marauder cast (38442). Their quest credit still counts once per unit.
+    if(quest_spell? and spell4_id != @migisis_stinkbomb, do: units, else: [])
     |> Enum.reduce(state, fn {target, _id}, state -> hide_spent_unit(state, guid, target) end)
     |> spell_cast_hooks(guid, spell4_id, hit)
     |> ActivityHooks.cast(guid, spell4_id, &script_effect/2)
