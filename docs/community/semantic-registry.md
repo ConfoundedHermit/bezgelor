@@ -10,9 +10,9 @@ Statuses: **established** (the client's code or several independent sources agre
 
 | subsystem | values | established | probable | hypothesis | unknown | handled generically | special cases |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Quest objective types | 40 | 8 | 18 | 10 | 4 | 7797 of 10031 (78%) | 20 |
+| Quest objective types | 40 | 8 | 18 | 10 | 4 | 7797 of 10031 (78%) | 27 |
 | Prerequisites | 273 | 35 | 21 | 172 | 45 | 36737 of 49184 (75%) | 1 |
-| Spell effects | 151 | 16 | 40 | 17 | 78 | 124037 of 131010 (95%) | 13 |
+| Spell effects | 151 | 16 | 40 | 17 | 78 | 124037 of 131010 (95%) | 18 |
 | Public event objectives | 33 | 11 | 16 | 6 | 0 | 1291 of 3703 (35%) | 162 |
 | Creature default properties (max health) | 2 | 2 | 0 | 0 | 0 | 8616 of 8734 (99%) | 0 |
 
@@ -31,7 +31,7 @@ Coverage (data rows our implementation handles generically, from the generalisat
 
 * all rows: **7797 of 10031** (78%);
 * rows of established or probable values: **7715 of 9648** (80%);
-* special cases: **20** registered; the lint finds 20 per-id code paths in the implementation (0 unlisted).
+* special cases: **27** registered; the lint finds 27 per-id code paths in the implementation (0 unlisted).
 
 Handled means our code has a generic route that could complete the row; whether that route is right is what the status says (a hypothesis can be handled by a reading the evidence contradicts).
 
@@ -110,26 +110,33 @@ Handled means our code has a generic route that could complete the row; whether 
 
 | where | kind | ids | issue |
 |---|---|---|---|
+| `apps/bezgelor_world/lib/bezgelor_world/quest/abilities.ex:70` | id list attribute `@item_objectives` | 4849, 6938, 12_639, 5205, 7142, 6434, 12_397, 6553 ... | #1684 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/abilities.ex:310` | function head with a literal id `defp objective_spell(%{id: 8388})` | 8388 | #1779 |
 | `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:89` | id list attribute `@scripted_dummies` | 70_966, 70_967, 70_968, 70_975, 71_382, 71_386 | #220 |
 | `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:100` | id list attribute `@event_success_keeps_marker` | 19_346 | bez-ftow |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:601` | id list attribute `@designed_credit_units` | 12_584, 32_512 | bez-bchk |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:672` | id list attribute `@extra_credit_units` | 12_905, 33_624 | bez-6t8 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:674` | id list attribute `@designed_credit_switches` | 6_176, 12_905, 14_398, 14_588, 7_898, 7_911 | bez-6t8 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:928` | id list attribute `@listed_approach_units` | 6_159, 16_595, 9_737, 28_198, 14_639, 28_198 | bez-6t8 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:941` | id list attribute `@designed_approach_units` | 8_204, 24_218 | bez-6t8 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:951` | id list attribute `@construction_units` | 13_760, 36_601 | bez-6t8 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:984` | id list attribute `@stand_in_steps` | 40_448, 6341, 33_624, 5925, 22_274, 4766 | bez-6t8 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:987` | id list attribute `@stand_in_switches` | 22_274 | #1585 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1171` | id list attribute `@scripted_purchases` | 18_069, 47_172, 54_409 | #1532 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1678` | id list attribute `@sole_step_stand_ins` | 4855 | bez-8fzv |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1691` | id list attribute `@follow_up_stand_ins` | 13_062, 6459, 13_692, 21_182, 21_183 | bez-83i0 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1762` | id list attribute `@delivery_tallies` | 12_833, 12_834 | bez-6t8 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1776` | id list attribute `@lure_reunions` | 15_813, 15_826 | #969 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1793` | id list attribute `@scouting_tallies` | 8_565 | #959 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1810` | id list attribute `@communique_steps` | 9_998 | #972 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/zone_abilities.ex:62` | id list attribute `@designed` | 9_447, 32_541 | #826 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/zone_abilities.ex:71` | id list attribute `@aimed` | 40_662 | #826 |
-| `apps/bezgelor_world/lib/bezgelor_world/quest/zone_abilities.ex:79` | id list attribute `@counted_by_unit` | 9588, 9589 | #826 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:230` | id list attribute `@mapjabbit_steps` | 12_893, 12_863, 12_894, 12_895 | #1707 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:609` | id list attribute `@designed_credit_units` | 32_206 | bez-bchk |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:688` | id list attribute `@extra_credit_units` | 12_905, 33_624 | bez-6t8 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:694` | id list attribute `@designed_credit_switches` | 6_176, 12_905, 14_398, 14_588, 7_898, 7_911 | bez-6t8 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:948` | id list attribute `@listed_approach_units` | 6_159, 16_595, 9_737, 28_198, 14_639, 28_198 | bez-6t8 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:961` | id list attribute `@designed_approach_units` | 8_204, 24_218 | bez-6t8 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:971` | id list attribute `@construction_units` | 13_760, 36_601 | bez-6t8 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1004` | id list attribute `@stand_in_steps` | 40_448, 6341, 33_624, 5925, 22_274, 4766 | bez-6t8 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1009` | id list attribute `@stand_in_pickups` | 26_429, 26_667, 26_668 | #1581 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1017` | id list attribute `@stand_in_switches` | 22_274 | #1585 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1205` | id list attribute `@scripted_purchases` | 18_069, 47_172, 54_409 | #1532 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1725` | id list attribute `@sole_step_stand_ins` | 4855 | bez-8fzv |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1738` | id list attribute `@follow_up_stand_ins` | 13_062, 6459, 13_692, 21_182, 21_183 | bez-83i0 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1809` | id list attribute `@delivery_tallies` | 12_833, 12_834 | bez-6t8 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1823` | id list attribute `@lure_reunions` | 15_813, 15_826 | #969 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1840` | id list attribute `@scouting_tallies` | 8_565 | #959 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex:1857` | id list attribute `@communique_steps` | 9_998 | #972 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/zone_abilities.ex:66` | id list attribute `@designed` | 9_447, 32_541 | #826 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/zone_abilities.ex:76` | id list attribute `@aimed` | 40_662, 29_062 | #826 |
+| `apps/bezgelor_world/lib/bezgelor_world/quest/zone_abilities.ex:84` | id list attribute `@counted_by_unit` | 9588, 9589 | #826 |
+| `apps/bezgelor_world/lib/bezgelor_world/zone/player_quests.ex:643` | map keyed by ids `%{18_341 =>` | 18_341 | #1775 |
+| `apps/bezgelor_world/lib/bezgelor_world/zone/player_quests.ex:795` | comparison with an id `quest_id == 5925` | 5925 | #1778 |
+| `apps/bezgelor_world/lib/bezgelor_world/zone/player_quests.ex:795` | comparison with an id `id == 12_905` | 12_905 | #1778 |
 
 ### Open questions: values the data uses whose meaning is unknown
 
@@ -463,7 +470,7 @@ Coverage (data rows our implementation handles generically, from the generalisat
 
 * all rows: **124037 of 131010** (95%);
 * rows of established or probable values: **112869 of 113962** (99%);
-* special cases: **12** registered; the lint finds 13 per-id code paths in the implementation (1 unlisted).
+* special cases: **17** registered; the lint finds 18 per-id code paths in the implementation (1 unlisted).
 
 Handled means our code has a generic route that could complete the row; whether that route is right is what the status says (a hypothesis can be handled by a reading the evidence contradicts).
 
@@ -709,7 +716,12 @@ Every type's used columns have an entry in the registry (with the data's statist
 | where | kind | ids | issue |
 |---|---|---|---|
 | `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:191` | id list attribute `@round_caster_spells` | 40_599 | #837 |
-| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:2818` | id list attribute `@fields_at_caster` | 35_526 | #238 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:1701` | comparison with an id `id == 33_665` | 33_665 | #1723 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:1783` | function head with a literal id `defp couple_fuel_tank_activation(actions, %{id: 34_728})` | 34_728 | #1714 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:1813` | membership in literal ids `in [6938, 12_639]` | 6938, 12_639 | #1684 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:1813` | function head with a literal id `defp item_advance_quest(24_501, item_id)` | 24_501 | #1684 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:1814` | function head with a literal id `defp item_advance_quest(27_724, 12_689)` | 27_724, 12_689 | #1684 |
+| `apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex:2877` | id list attribute `@fields_at_caster` | 35_526 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:60` | id list attribute `@links` | 22522, 42148, 25951, 78061 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:66` | id list attribute `@volatility_links` | 25626, 35741, 25538, 35967 | #238 |
 | `apps/bezgelor_world/lib/bezgelor_world/spell/designed_links.ex:84` | id list attribute `@marker_returns` | 23_592 | #238 |

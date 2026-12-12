@@ -878,6 +878,42 @@
      ],
      "issue": "#826",
      "reason": "Designed (docs/design/designed-values.md, the effigy quests' torch): step 0 of the Shade's Eve quests 9588 and 9589 is advanced by the torch spell 72901's own QuestAdvanceObjective rows and also by its unit, so the unit's count is the one that stands (switch effigy_torch, off)."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/quest/abilities.ex",
+     "match": "@item_objectives",
+     "issue": "#1684",
+     "reason": "Designed: quest items whose use credits a named objective when the client data has no spell link (restored item shortcuts, deduplicated against the unit credit)."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/quest/abilities.ex",
+     "match": "%{id: 8388}",
+     "issue": "#1779",
+     "reason": "Designed: Small Modifications (objective 8388) is advanced by the enhancement ability on the replaced Pumera."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/quest/objective_rules.ex",
+     "match": "@mapjabbit_steps",
+     "issue": "#1707",
+     "reason": "Designed: Indigenous Mapping steps that need Release Mapjabbit first."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/zone/player_quests.ex",
+     "match": "18_341 =>",
+     "issue": "#1775",
+     "reason": "Workaround: the Exo-Lab defense stalled after console use; the step is advanced from the console."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/zone/player_quests.ex",
+     "match": "quest_id == 5925",
+     "issue": "#1778",
+     "reason": "Workaround: the Bonebound Totem stall in A Meeting in Darkness."
+    },
+    {
+     "where": "apps/bezgelor_world/lib/bezgelor_world/zone/player_quests.ex",
+     "match": "id == 12_905",
+     "issue": "#1778",
+     "reason": "Workaround: the Bonebound Totem stall in A Meeting in Darkness."
     }
    ],
    "next_experiment": "Client test Q1 (does 'Investigate ship wreckage' complete where the client shows it?) and find the client's activation trigger for data-0 rows.",

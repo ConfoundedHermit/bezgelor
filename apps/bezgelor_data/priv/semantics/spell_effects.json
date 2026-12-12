@@ -6124,6 +6124,36 @@
           ],
           "issue": "#238",
           "reason": "Pounce (26865) with no foe in reach casts Blink no Target (26867) of the same tier, which no client row casts (designed, switch pounce_without_foe, on by default (issue 1001); player reports 596, 599, 1143, 1428); a rule would need the client's link between the two"
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "id == 33_665",
+          "issue": "#1723",
+          "reason": "Designed: the Dominion Reserves hologram spell shows its units on the copy."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "couple_fuel_tank_activation(actions, %{id: 34_728})",
+          "issue": "#1714",
+          "reason": "Designed: the Point Firestorm fuel tank's arming cast owns its activation credit."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "in [6938, 12_639]",
+          "issue": "#1684",
+          "reason": "Designed: the Loftite Railgun and Targeting Laser advance their own objective, keyed to the target unit."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "item_advance_quest(24_501",
+          "issue": "#1684",
+          "reason": "Designed: Reverse Polarity Beam shares spell 24501; only the Railgun and Targeting Laser items advance the quest."
+        },
+        {
+          "where": "apps/bezgelor_world/lib/bezgelor_world/spell/caster.ex",
+          "match": "item_advance_quest(27_724",
+          "issue": "#1684",
+          "reason": "Designed: the item that advances quest 4982 through spell 27724."
         }
       ],
       "next_experiment": "Read the 111 tooltip references to its columns (quoted in the column entries), then find the client code that reads the type.",
