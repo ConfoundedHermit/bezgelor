@@ -10,6 +10,7 @@ defmodule BezgelorWorld.Zone.ChallengePassThroughTest do
 
   @moduletag timeout: 180_000
 
+  alias BezgelorWorld.TestHelpers
   alias BezgelorWorld.Zone.Instance
 
   @challenge 40
@@ -44,13 +45,23 @@ defmodule BezgelorWorld.Zone.ChallengePassThroughTest do
     assert crystal.entity.creature_id == @crystal
   end
 
-  test "jumping through a crystal counts for the running challenge, once", %{
+  test "a crystal counts once for the running challenge, disappears, and respawns", %{
     zone: zone,
     crystal: crystal
   } do
     {x, y, z} = crystal.entity.position
-    far = {x, y, z - 15.0}
+    far = {x, y, z - 6.0}
     guid = join(zone, far)
+    crystal_guid = crystal.entity.guid
+    {world, instance} = zone
+    via = Instance.via_tuple(world, instance)
+
+    # Use a fixed delay in this instance so the follow-up move precedes the next spawn.
+    :ok =
+      Instance.update_creature(zone, crystal_guid, fn creature ->
+        put_in(creature.spawn_def.respawn_time_ms, 5_000)
+      end)
+
     assert count(zone, guid) == 0
 
     Instance.player_moved(zone, guid, far, nil)
@@ -58,9 +69,21 @@ defmodule BezgelorWorld.Zone.ChallengePassThroughTest do
     _ = Instance.info(zone)
     assert count(zone, guid) == 1, "passing through the crystal did not count for the challenge"
 
+    assert %{despawned: true, incarnation: life} =
+             :sys.get_state(via).zone_creatures.creatures[crystal_guid]
+
     Instance.player_moved(zone, guid, far, nil)
     Instance.player_moved(zone, guid, crystal.entity.position, nil)
     _ = Instance.info(zone)
     assert count(zone, guid) == 1
+
+    TestHelpers.wait_until(
+      fn -> :sys.get_state(via).zone_creatures.creatures[crystal_guid].incarnation != life end,
+      10_000
+    )
+
+    Instance.player_moved(zone, guid, far, nil)
+    Instance.player_moved(zone, guid, crystal.entity.position, nil)
+    assert count(zone, guid) == 2
   end
 end
