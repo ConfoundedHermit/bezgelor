@@ -222,6 +222,10 @@ defmodule BezgelorProtocol.ClientOracle.VendorPacketsTest do
     })
   end
 
+  test "ServerBuybackItems (0x00BC) with an empty list" do
+    check(:server_buyback_items, ServerBuybackItems, %ServerBuybackItems{items: []})
+  end
+
   test "ServerBuybackItemRemoved (0x00BD)" do
     check(:server_buyback_item_removed, ServerBuybackItemRemoved, %ServerBuybackItemRemoved{
       unique_id: 3

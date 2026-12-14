@@ -10,11 +10,18 @@ defmodule BezgelorWorld.VendorCharacterSelectTest do
   use BezgelorDb.DataCase
 
   alias BezgelorDb.{Accounts, Characters, Realms}
-  alias BezgelorProtocol.Connection
+  alias BezgelorProtocol.{Connection, PacketWriter}
   alias BezgelorProtocol.Handler.CharacterSelectHandler
-  alias BezgelorProtocol.Packets.World.ServerBuybackItems
+
+  alias BezgelorProtocol.Packets.World.{
+    ServerBuybackItems,
+    ServerBuybackItemUpdated,
+    ServerVendorItemsUpdated
+  }
+
+  alias BezgelorWorld.Handler.NpcHandler
   alias BezgelorWorld.{Inventory, Vendor}
-  alias BezgelorWorld.Zone.InstanceSupervisor
+  alias BezgelorWorld.Zone.{Instance, InstanceSupervisor}
 
   # A small real world without creature spawns.
   @world 625
@@ -81,8 +88,8 @@ defmodule BezgelorWorld.VendorCharacterSelectTest do
   end
 
   # A sale to Mazzu, as the vendor handlers make it (the inventory model is not saved here).
-  defp sell_one do
-    {:ok, _} = Vendor.open(@mazzu, 77)
+  defp sell_one(guid \\ 77) do
+    {:ok, _} = Vendor.open(@mazzu, guid)
 
     model =
       Inventory.new(1, [
@@ -99,6 +106,41 @@ defmodule BezgelorWorld.VendorCharacterSelectTest do
       ])
 
     {:ok, _model, _, _} = Vendor.sell(model, %{location: 1, bag_index: 2}, 1)
+  end
+
+  defp reopen(guid) do
+    :ok = NpcHandler.handle_vendor(self(), guid, {@world, 1})
+
+    # Take the sends in order. Matching each packet type in the receive would skip over a reversal.
+    assert_received {:send_packet, stock}
+    assert_received {:send_packet, list}
+    refute_received {:send_packet, _}
+    assert %ServerVendorItemsUpdated{guid: ^guid} = stock
+    assert %ServerBuybackItems{} = list
+    {:ok, writer} = ServerBuybackItems.write(list, PacketWriter.new())
+    PacketWriter.to_binary(writer)
+  end
+
+  test "reopening sends stock then the whole buyback list even after the last sale expires", %{
+    a: a,
+    state: state
+  } do
+    select(state, a)
+    {:ok, _} = InstanceSupervisor.start_instance(@world, 1)
+    {:ok, guid} = Instance.spawn_creature({@world, 1}, 1, {10.0, 20.0, 30.0})
+    :ok = Instance.update_creature({@world, 1}, guid, &put_in(&1.entity.creature_id, @mazzu))
+
+    {:ok, _, _, [update]} = sell_one(guid)
+    {:ok, writer} = ServerBuybackItemUpdated.write(update, PacketWriter.new())
+    row = PacketWriter.to_binary(writer)
+    assert <<1::little-32, ^row::binary>> = reopen(guid)
+
+    # Same character and vendor, with only the age of the sale changed.
+    session = Vendor.session()
+    [sale] = session.buyback
+    Vendor.restore_session(%{session | buyback: [%{sale | sold_at: sale.sold_at - 1_800_000}]})
+    assert <<0::little-32>> = reopen(guid)
+    assert Vendor.session().buyback == []
   end
 
   test "the next character on the connection starts with an empty buyback list", %{
